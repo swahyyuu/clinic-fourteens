@@ -65,7 +65,18 @@ export function StorefrontFooter() {
                     <li key={link.label}>
                       <Link
                         href={link.href}
-                        prefetch={link.href === '/pharmacy' || link.href === '/login' ? undefined : false}
+                        prefetch={
+                          link.href === '/pharmacy' ||
+                          link.href === '/pharmacy?classification=OBAT_KERAS' ||
+                          link.href === '/doctors' ||
+                          link.href === '/articles' ||
+                          link.href === '/guide' ||
+                          link.href === '/faq' ||
+                          link.href === '/login' ||
+                          link.href.startsWith('/guide#')
+                            ? undefined
+                            : false
+                        }
                         className="text-sm text-cf-muted transition-colors duration-micro hover:text-cf-navy"
                       >
                         {link.label}

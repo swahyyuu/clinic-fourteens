@@ -7,6 +7,7 @@ export interface ProviderLogoEntry {
   label: string;
   shortCode: string;
   assetPath: string;
+  hasAsset?: boolean;
   kind: 'payment' | 'courier';
   accentClass: string;
 }

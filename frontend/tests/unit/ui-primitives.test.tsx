@@ -316,7 +316,7 @@ describe('GolonganObatBadge & ProviderLogoSlot', () => {
       ]),
     );
 
-    render(<ProviderLogoSlot provider="OVO" width={64} height={32} showLabel />);
+    render(<ProviderLogoSlot provider="OVO" width={64} height={32} showLabel hasAsset />);
     const slot = container.querySelector('[data-provider-slot="OVO"]') as HTMLElement;
     expect(slot.style.width).toBe('64px');
     expect(slot.style.height).toBe('32px');
@@ -327,5 +327,10 @@ describe('GolonganObatBadge & ProviderLogoSlot', () => {
     });
     expect(slot.querySelector('img')).toBeNull();
     expect(slot.textContent).toBe('OVO');
+
+    render(<ProviderLogoSlot provider="GOPAY" width={56} height={28} />);
+    const defaultSlot = container.querySelector('[data-provider-slot="GOPAY"]') as HTMLElement;
+    expect(defaultSlot.querySelector('img')).toBeNull();
+    expect(defaultSlot.textContent).toBe('GP');
   });
 });
