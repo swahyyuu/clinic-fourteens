@@ -112,3 +112,9 @@ body {
   outline-offset: 2px;
 }
 
+@media print {
+  .cf-credential-preview {
+    display: none !important;
+  }
+}
+

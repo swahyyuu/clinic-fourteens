@@ -30,6 +30,12 @@ async function assertCleanCopy(page: Page): Promise<void> {
 }
 
 async function assertAxeClean(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const finite = document
+      .getAnimations()
+      .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
+    return Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+  });
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
     .analyze();
@@ -84,8 +90,9 @@ test('landing navbar scroll shadow, BackToTop visibility, and mobile drawer', as
   await page.evaluate(() => window.scrollTo(0, 600));
   const backToTop = page.getByRole('button', { name: 'Back to top' });
   await expect(backToTop).toBeVisible();
-  const shadowScrolled = await nav.evaluate((el) => getComputedStyle(el).boxShadow);
-  expect(shadowScrolled).not.toBe(shadowAtTop);
+  await expect
+    .poll(() => nav.evaluate((el) => getComputedStyle(el).boxShadow))
+    .not.toBe(shadowAtTop);
 
   await backToTop.click();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeLessThanOrEqual(4);

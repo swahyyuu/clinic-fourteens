@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   opsec-and-checks:
-    name: OpSec, Secret Scan, Lint, Typecheck & Tests
+    name: OpSec, Secret Scan, Lint, Typecheck, Build, Tests & E2E
     runs-on: ubuntu-latest
 
     services:
@@ -36,6 +36,15 @@ jobs:
       DATABASE_ADMIN_URL: postgres://postgres:ci_postgres_password@localhost:5432/clinic_fourteens
       DATABASE_URL: postgres://clinic_app:ci_clinic_app_password@localhost:5432/clinic_fourteens
       CLINIC_APP_DB_PASSWORD: ci_clinic_app_password
+      ADMIN_ROUTE_PREFIX: ci-stealth-portal-9f8a7b6c5d4e
+      APP_BASE_URL: http://127.0.0.1:3000
+      BACKEND_INTERNAL_URL: http://127.0.0.1:4000
+      PORT: '4000'
+      HOST: 127.0.0.1
+      MEDIA_STORAGE_DRIVER: local
+      MEDIA_LOCAL_DIR: ${{ github.workspace }}/media-storage
+      EMAIL_ADAPTER: mailpit
+      EMAIL_FROM_ADDRESS: no-reply@clinicfourteens.local
 
     steps:
       - name: Checkout repository
@@ -47,7 +56,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BLOCKED=$(git ls-files | grep -E '(^\.worktrees/|^tmp/|(^|/)\.env|^docs/THREAT_MODEL_APP\.md$|^docs/THREAT_MODEL_DEVOPS\.md$|^docs/THREAT_MODEL_.*\.md$|^docs/releases/test-reports/|^\.agents/rules/|^CHANGELOG\.md$|\.dev\.config\.ts$|/tests/dev/|\.dev\.test\.ts$|\.dev\.spec\.ts$|\.local\.test\.ts$|\.local\.spec\.ts$|^secrets/|\.pem$|\.key$|^playwright-report/|^test-results/)' || true)
+          BLOCKED=$(git ls-files | grep -E '(^\.worktrees/|^tmp/|^media-storage/|(^|/)\.env(\.|$)|^docs/THREAT_MODEL_APP\.md$|^docs/THREAT_MODEL_DEVOPS\.md$|^docs/THREAT_MODEL_.*\.md$|^docs/releases/test-reports/|^\.agents/rules/|^CHANGELOG\.md$|\.dev\.config\.ts$|/tests/dev/|\.dev\.test\.ts$|\.dev\.spec\.ts$|\.local\.test\.ts$|\.local\.spec\.ts$|^secrets/|\.pem$|\.key$|^playwright-report/|^test-results/|/playwright-report/|/test-results/)' || true)
           if [ -n "$BLOCKED" ]; then
             echo "ERROR: Blocked OpSec files are tracked in git:"
             echo "$BLOCKED"
@@ -78,6 +87,22 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
+      - name: Generate ephemeral CI cryptographic keys
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "SESSION_SECRET=$(openssl rand -base64 36 | tr -d '\n')" >> "$GITHUB_ENV"
+          echo "AEAD_MASTER_KEY_V1=$(openssl rand -base64 32 | tr -d '\n')" >> "$GITHUB_ENV"
+          echo "HMAC_PEPPER_KEY=$(openssl rand -base64 32 | tr -d '\n')" >> "$GITHUB_ENV"
+          node -e '
+            const crypto = require("node:crypto");
+            const { privateKey, publicKey } = crypto.generateKeyPairSync("ed25519");
+            const priv = Buffer.from(privateKey.export({ type: "pkcs8", format: "pem" })).toString("base64");
+            const pub = Buffer.from(publicKey.export({ type: "spki", format: "pem" })).toString("base64");
+            const fs = require("node:fs");
+            fs.appendFileSync(process.env.GITHUB_ENV, `RX_SIGNING_PRIVATE_KEY_V1=${priv}\nRX_SIGNING_PUBLIC_KEY_V1=${pub}\n`);
+          '
+
       - name: Install dependencies
         run: npm ci
 
@@ -87,10 +112,55 @@ jobs:
       - name: Typecheck (shared, backend, frontend)
         run: npm run typecheck
 
+      - name: Build (shared, backend, frontend)
+        run: npm run build
+
+      - name: Public .next/static chunk ADMIN_ROUTE_PREFIX isolation check
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -d "frontend/.next/static" ] && grep -rF "$ADMIN_ROUTE_PREFIX" frontend/.next/static; then
+            echo "ERROR: ADMIN_ROUTE_PREFIX leaked into public .next/static chunks!"
+            exit 1
+          fi
+          echo "Public static bundle isolation check passed."
+
       - name: Apply DB migration & seed
         run: |
           npm run db:migrate
           npm run db:seed
 
-      - name: Run tracked production-safe test suites
+      - name: Run tracked production-safe test suites (unit + integration)
         run: npm run test:prod
+
+      - name: Cache Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package.json') }}
+
+      - name: Install Playwright Chromium browser
+        run: npx playwright install --with-deps chromium
+        working-directory: frontend
+
+      - name: Run Playwright E2E (visual-shells + j1-public-discovery)
+        shell: bash
+        env:
+          CI: 'true'
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:3000
+        run: |
+          set -euo pipefail
+          node backend/dist/server.js > /tmp/cf-backend.log 2>&1 &
+          BACKEND_PID=$!
+          trap 'kill $BACKEND_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:4000/readyz > /dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -sf http://127.0.0.1:4000/readyz > /dev/null
+
+          cd frontend
+          npx playwright test tests/e2e/visual-shells.spec.ts tests/e2e/j1-public-discovery.spec.ts

@@ -8,6 +8,7 @@ interface ProviderLogoSlotProps {
   width?: number;
   height?: number;
   showLabel?: boolean;
+  hasAsset?: boolean;
   className?: string;
 }
 
@@ -16,10 +17,12 @@ export function ProviderLogoSlot({
   width = 56,
   height = 28,
   showLabel = false,
+  hasAsset,
   className = '',
 }: ProviderLogoSlotProps) {
   const [imageFailed, setImageFailed] = useState(false);
   const entry = getProviderLogo(provider);
+  const renderImg = (hasAsset ?? entry.hasAsset ?? false) && !imageFailed;
 
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
@@ -30,7 +33,7 @@ export function ProviderLogoSlot({
         aria-label={entry.label}
         title={entry.label}
       >
-        {imageFailed ? (
+        {!renderImg ? (
           <span>{entry.shortCode}</span>
         ) : (
           <img

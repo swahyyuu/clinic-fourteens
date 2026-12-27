@@ -7,6 +7,7 @@ import { getEnv } from './config/env.js';
 import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
 import { createStealthAdminHook } from './security/stealth-guard.js';
+import { publicSeoRoutes } from './modules/public-seo/routes.js';
 
 const GRACEFUL_SHUTDOWN_MS = 15_000;
 
@@ -25,7 +26,10 @@ export async function buildServer() {
           return {
             id: req.id,
             method: req.method,
-            url: sanitizeLogPayload({ url: req.url }).url,
+            url: String(sanitizeLogPayload({ url: req.url }).url ?? '').replace(
+              /([?&]token=)[^&]+/gi,
+              '$1[REDACTED]',
+            ),
           };
         },
       },
@@ -66,6 +70,8 @@ export async function buildServer() {
 
   // Layer 3 Uniform 404 stealth guard for hidden admin API prefix
   app.addHook('onRequest', createStealthAdminHook(env.ADMIN_ROUTE_PREFIX));
+
+  await app.register(publicSeoRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({

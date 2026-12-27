@@ -1,14 +1,28 @@
+import { formatIdr } from '@clinic-fourteens/shared';
 import {
   ArrowRight,
+  BookOpen,
   CalendarClock,
   MessageSquareHeart,
   Pill,
+  ShieldAlert,
   ShieldCheck,
   Stethoscope,
 } from 'lucide-react';
 import Link from 'next/link';
+import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
+import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
+import { RetryPageButton } from '@/components/ui/RetryPageButton';
 import { ScrollReveal } from '@/components/ui/ScrollReveal';
-import { EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
+import { EmptyState } from '@/components/ui/UiStates';
+import {
+  fetchServerPublicJson,
+  formatWibDate,
+  type LandingResponse,
+} from '@/lib/public-api';
+
+export const dynamic = 'force-dynamic';
 
 const PILLARS = [
   {
@@ -34,13 +48,19 @@ const PILLARS = [
     title: '30-Minute Clinic Visits',
     description:
       'Book guaranteed in-clinic appointments at least 2 days ahead in WIB with doctor confirmation and 24-hour payment holds.',
-    href: '/appointments',
-    cta: 'View schedule',
+    href: '/login?next=%2Fappointments',
+    cta: 'Sign in to book',
     tone: 'bg-cf-cyan text-cf-navy',
   },
 ] as const;
 
-export default function LandingPage() {
+const PAYMENT_SLOTS = ['OVO', 'GOPAY', 'DANA', 'QRIS', 'BCA_VA', 'MANDIRI_VA', 'BNI_VA', 'BRI_VA', 'CARD'] as const;
+const COURIER_SLOTS = ['REGULAR', 'INSTANT', 'SAME_DAY', 'CLINIC_SELF_PICKUP'] as const;
+
+export default async function LandingPage() {
+  const result = await fetchServerPublicJson<LandingResponse>('/api/public/landing');
+  const landing = result.ok ? result.data : null;
+
   return (
     <div className="mx-auto max-w-[1200px] px-4 pb-8 pt-10 sm:px-6 lg:pt-14">
       <section className="rounded-lg border border-cf-border bg-cf-surface/90 px-6 py-12 shadow-card sm:px-10 lg:px-14 lg:py-16">
@@ -72,9 +92,33 @@ export default function LandingPage() {
               <Stethoscope className="h-4 w-4" aria-hidden="true" />
               <span>Consult a Specialist</span>
             </Link>
+            <Link
+              href="/login?next=%2Fcheckout"
+              className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-5 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/50"
+            >
+              <span>Patient Sign In</span>
+            </Link>
           </div>
         </div>
       </section>
+
+      {!result.ok ? (
+        <div
+          role="alert"
+          className="mt-8 flex flex-col items-start justify-between gap-3 rounded-lg border border-[#F5C690] bg-cf-apricot px-4 py-3.5 text-cf-umber sm:flex-row sm:items-center"
+        >
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" />
+            <div>
+              <p className="text-sm font-semibold">Live clinic data is temporarily unavailable</p>
+              <p className="text-xs opacity-90">
+                You can still browse the usage guide and FAQ while we reconnect.
+              </p>
+            </div>
+          </div>
+          <RetryPageButton />
+        </div>
+      ) : null}
 
       <section aria-labelledby="pillars-heading" className="mt-12">
         <div className="mb-6 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
@@ -89,9 +133,14 @@ export default function LandingPage() {
               One unified platform for everyday medicines, remote consultations, and in-clinic visits.
             </p>
           </div>
-          <Link href="/guide" className="text-sm font-semibold text-cf-navy hover:underline">
-            Read usage guide
-          </Link>
+          <div className="flex items-center gap-4 text-sm font-semibold text-cf-navy">
+            <Link href="/guide" className="hover:underline">
+              Usage Guide
+            </Link>
+            <Link href="/faq" className="hover:underline">
+              FAQ Center
+            </Link>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
@@ -125,37 +174,251 @@ export default function LandingPage() {
         </div>
       </section>
 
-      <section aria-labelledby="featured-heading" className="mt-12 grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 id="featured-heading" className="font-display text-lg font-semibold text-cf-ink">
-              Featured Specialists
-            </h2>
-            <Link href="/doctors" className="text-xs font-semibold text-cf-navy hover:underline">
-              View all
-            </Link>
-          </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <LoadingSkeleton heightClass="h-24" label="Loading specialist directory preview" />
-            <LoadingSkeleton heightClass="h-24" label="Loading specialist directory preview" />
-          </div>
-          <p className="mt-3 text-xs text-cf-muted">
-            Live specialist availability and STR/SIP credential previews connect in the public SEO wave.
-          </p>
+      <section aria-labelledby="categories-heading" className="mt-12">
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <h2
+            id="categories-heading"
+            className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
+          >
+            Featured Medicine Categories
+          </h2>
+          <Link href="/pharmacy" className="text-sm font-semibold text-cf-navy hover:underline">
+            All categories
+          </Link>
         </div>
 
-        <EmptyState
-          title="Health Guide Articles Coming Soon"
-          description="Published editorial health guides with canonical SEO metadata and medical review attribution will appear here once published."
-          action={
-            <Link
-              href="/pharmacy"
-              className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+        {landing && landing.categories.length > 0 ? (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {landing.categories.map((cat) => (
+              <Link
+                key={cat.id}
+                href={`/pharmacy?category=${encodeURIComponent(cat.slug)}`}
+                className="flex min-h-[84px] flex-col justify-between rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card transition-colors duration-micro hover:border-cf-border-strong hover:bg-cf-cyan/30"
+              >
+                <span className="font-display text-sm font-semibold text-cf-ink">{cat.name}</span>
+                <span className="mt-2 text-xs text-cf-muted">Browse</span>
+              </Link>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="Categories unavailable"
+            description="Medicine categories will display here once published in the catalog."
+          />
+        )}
+      </section>
+
+      <section aria-labelledby="otc-heading" className="mt-12">
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <h2
+              id="otc-heading"
+              className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
             >
-              Browse OTC Pharmacy
-            </Link>
-          }
-        />
+              Top-Rated OTC Pharmacy
+            </h2>
+            <p className="mt-1 text-sm text-cf-muted">
+              Verified BPOM NIE with unexpired FEFO batch availability.
+            </p>
+          </div>
+          <Link href="/pharmacy" className="text-sm font-semibold text-cf-navy hover:underline">
+            View catalog
+          </Link>
+        </div>
+
+        {landing && landing.otcProducts.length > 0 ? (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+            {landing.otcProducts.map((product, index) => (
+              <ScrollReveal key={product.id} index={index}>
+                <article className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong">
+                  <div className="flex items-center justify-between gap-2">
+                    <GolonganObatBadge classification={product.classification.code} compact />
+                    <span className="font-mono text-[11px] font-medium text-cf-muted tabular-nums">
+                      {product.availableStock > 0 ? `${product.availableStock} in stock` : 'Restocking'}
+                    </span>
+                  </div>
+                  <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
+                    {product.name}
+                  </h3>
+                  <p className="mt-1 text-xs text-cf-muted">
+                    {product.manufacturerName} · {product.dosageForm}
+                  </p>
+                  <p className="mt-2 font-mono text-[11px] text-cf-muted tabular-nums">
+                    NIE {product.bpomNie}
+                  </p>
+                  <div className="mt-4 flex items-center justify-between border-t border-cf-border pt-3">
+                    <span className="font-mono text-base font-semibold text-cf-ink tabular-nums">
+                      {formatIdr(product.priceIdr)}
+                    </span>
+                    <Link
+                      href={`/pharmacy?q=${encodeURIComponent(product.name)}`}
+                      className="rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                    >
+                      Inspect
+                    </Link>
+                  </div>
+                </article>
+              </ScrollReveal>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="No published OTC medicines yet"
+            description="BPOM-verified over-the-counter medicines will appear here once published."
+          />
+        )}
+      </section>
+
+      <section aria-labelledby="doctors-heading" className="mt-12">
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <h2
+              id="doctors-heading"
+              className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
+            >
+              Featured Specialists
+            </h2>
+            <p className="mt-1 text-sm text-cf-muted">
+              STR &amp; Clinic Fourteens SIP verified clinicians evaluated live in WIB.
+            </p>
+          </div>
+          <Link href="/doctors" className="text-sm font-semibold text-cf-navy hover:underline">
+            View all doctors
+          </Link>
+        </div>
+
+        {landing && landing.doctors.length > 0 ? (
+          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+            {landing.doctors.map((doctor) => (
+              <article
+                key={doctor.id}
+                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <DoctorStatusBadge
+                    status={doctor.availabilityStatus}
+                    activeChatCount={doctor.activeChatCount}
+                    maxActiveChats={doctor.maxActiveChats}
+                  />
+                </div>
+                <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
+                  {doctor.fullName}
+                </h3>
+                <p className="mt-0.5 text-xs font-medium text-cf-navy">
+                  {doctor.specialization.name}
+                </p>
+                <div className="mt-3 space-y-1 text-xs text-cf-muted">
+                  <p className="flex items-center justify-between">
+                    <span>Live chat</span>
+                    <span className="font-mono font-semibold text-cf-ink tabular-nums">
+                      {formatIdr(doctor.generalChatFeeIdr)}
+                    </span>
+                  </p>
+                  <p className="flex items-center justify-between">
+                    <span>Active load</span>
+                    <span className="font-mono text-cf-ink tabular-nums">
+                      {doctor.activeChatCount}/{doctor.maxActiveChats}
+                    </span>
+                  </p>
+                </div>
+                <Link
+                  href={`/doctors/${doctor.id}`}
+                  className="mt-4 inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                >
+                  View Profile &amp; STR/SIP
+                </Link>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="Specialists unavailable"
+            description="Active specialist profiles will appear here when available."
+          />
+        )}
+      </section>
+
+      <section aria-labelledby="articles-heading" className="mt-12">
+        <div className="mb-5 flex items-end justify-between gap-4">
+          <div>
+            <h2
+              id="articles-heading"
+              className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
+            >
+              Latest Health Guide Articles
+            </h2>
+            <p className="mt-1 text-sm text-cf-muted">
+              Medically reviewed articles published exclusively after editorial approval.
+            </p>
+          </div>
+          <Link href="/articles" className="text-sm font-semibold text-cf-navy hover:underline">
+            All articles
+          </Link>
+        </div>
+
+        {landing && landing.articles.length > 0 ? (
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+            {landing.articles.map((article) => (
+              <article
+                key={article.id}
+                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+              >
+                <div className="flex items-center justify-between gap-2 text-xs text-cf-muted">
+                  <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 font-semibold text-cf-navy">
+                    <BookOpen className="h-3 w-3" aria-hidden="true" />
+                    {article.category}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {article.readingTimeMinutes} min read
+                  </span>
+                </div>
+                <h3 className="mt-3 font-display text-lg font-semibold leading-snug text-cf-ink">
+                  <Link href={`/articles/${article.slug}`} className="hover:text-cf-navy hover:underline">
+                    {article.title}
+                  </Link>
+                </h3>
+                <p className="mt-2 flex-1 text-sm text-cf-muted">{article.excerpt}</p>
+                <div className="mt-4 flex items-center justify-between border-t border-cf-border pt-3 text-xs text-cf-muted">
+                  <span>{article.authorName}</span>
+                  <span>{formatWibDate(article.publishedAt)}</span>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <EmptyState
+            title="No published articles yet"
+            description="Published health guide articles will appear here once approved by our editorial team."
+          />
+        )}
+      </section>
+
+      <section
+        aria-labelledby="partners-heading"
+        className="mt-12 rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card"
+      >
+        <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 id="partners-heading" className="font-display text-base font-semibold text-cf-ink">
+              Supported Indonesian Payment &amp; Delivery Options
+            </h2>
+            <p className="mt-1 text-xs text-cf-muted">
+              Standardized asset slots ready for linked e-wallets, QRIS, virtual accounts, cards, and nationwide couriers.
+            </p>
+          </div>
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {PAYMENT_SLOTS.map((provider) => (
+                <ProviderLogoSlot key={provider} provider={provider} width={52} height={26} />
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {COURIER_SLOTS.map((courier) => (
+                <ProviderLogoSlot key={courier} provider={courier} width={58} height={26} showLabel />
+              ))}
+            </div>
+          </div>
+        </div>
       </section>
     </div>
   );
