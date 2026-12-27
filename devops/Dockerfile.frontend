@@ -1,0 +1,36 @@
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+ARG BACKEND_INTERNAL_URL=http://backend:4000
+ENV BACKEND_INTERNAL_URL=${BACKEND_INTERNAL_URL}
+
+COPY package.json tsconfig.base.json ./
+COPY shared/package.json ./shared/
+COPY backend/package.json ./backend/
+COPY frontend/package.json ./frontend/
+
+RUN npm install --workspace=@clinic-fourteens/shared --workspace=@clinic-fourteens/frontend --include-workspace-root=true
+
+COPY shared ./shared
+COPY frontend ./frontend
+
+RUN npm run build -w @clinic-fourteens/shared && npm run build -w @clinic-fourteens/frontend
+
+FROM node:22-alpine AS runner
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+
+RUN addgroup -S clinic && adduser -S clinic -G clinic
+
+COPY --from=builder /app/package.json ./
+COPY --from=builder /app/node_modules ./node_modules
+COPY --from=builder /app/shared/package.json ./shared/
+COPY --from=builder /app/shared/dist ./shared/dist
+COPY --from=builder /app/frontend/package.json ./frontend/
+COPY --from=builder /app/frontend/.next ./frontend/.next
+COPY --from=builder /app/frontend/next.config.ts ./frontend/next.config.ts
+
+USER clinic
+EXPOSE 3000
+CMD ["npm", "run", "start", "-w", "@clinic-fourteens/frontend"]

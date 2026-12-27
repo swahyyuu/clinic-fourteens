@@ -1,0 +1,96 @@
+name: Clinic Fourteens CI
+
+on:
+  push:
+    branches:
+      - 'release/**'
+      - 'wave/**'
+  pull_request:
+    branches:
+      - 'release/**'
+
+permissions:
+  contents: read
+
+jobs:
+  opsec-and-checks:
+    name: OpSec, Secret Scan, Lint, Typecheck & Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: clinic_fourteens
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_postgres_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d clinic_fourteens"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_ADMIN_URL: postgres://postgres:ci_postgres_password@localhost:5432/clinic_fourteens
+      DATABASE_URL: postgres://clinic_app:ci_clinic_app_password@localhost:5432/clinic_fourteens
+      CLINIC_APP_DB_PASSWORD: ci_clinic_app_password
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: OpSec Exclusion Check
+        shell: bash
+        run: |
+          set -euo pipefail
+          BLOCKED=$(git ls-files | grep -E '(^\.worktrees/|^tmp/|(^|/)\.env|^docs/THREAT_MODEL_APP\.md$|^docs/THREAT_MODEL_DEVOPS\.md$|^docs/THREAT_MODEL_.*\.md$|^docs/releases/test-reports/|^\.agents/rules/|^CHANGELOG\.md$|\.dev\.config\.ts$|/tests/dev/|\.dev\.test\.ts$|\.dev\.spec\.ts$|\.local\.test\.ts$|\.local\.spec\.ts$|^secrets/|\.pem$|\.key$|^playwright-report/|^test-results/)' || true)
+          if [ -n "$BLOCKED" ]; then
+            echo "ERROR: Blocked OpSec files are tracked in git:"
+            echo "$BLOCKED"
+            exit 1
+          fi
+          echo "OpSec exclusion check passed."
+
+      - name: Zero-Sandbox UI/API String Guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          MATCHES=$(git grep -inE '\b(sandbox|mock|fake)\b' -- 'frontend/src' 'backend/src' 'shared/src' || true)
+          if [ -n "$MATCHES" ]; then
+            echo "ERROR: Forbidden sandbox/mock/fake string found in application code:"
+            echo "$MATCHES"
+            exit 1
+          fi
+          echo "Zero-sandbox string guard passed."
+
+      - name: Run gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Typecheck (shared, backend, frontend)
+        run: npm run typecheck
+
+      - name: Apply DB migration & seed
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Run tracked production-safe test suites
+        run: npm run test:prod

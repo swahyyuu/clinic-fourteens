@@ -1,0 +1,156 @@
+import Fastify from 'fastify';
+import cookie from '@fastify/cookie';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import rateLimit from '@fastify/rate-limit';
+import { getEnv } from './config/env.js';
+import { pool } from './db/client.js';
+import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
+import { createStealthAdminHook } from './security/stealth-guard.js';
+
+const GRACEFUL_SHUTDOWN_MS = 15_000;
+
+export async function buildServer() {
+  const env = getEnv();
+
+  const app = Fastify({
+    logger: {
+      level: env.NODE_ENV === 'production' ? 'info' : 'debug',
+      redact: {
+        paths: LOG_REDACT_PATHS,
+        censor: '[REDACTED]',
+      },
+      serializers: {
+        req(req) {
+          return {
+            id: req.id,
+            method: req.method,
+            url: sanitizeLogPayload({ url: req.url }).url,
+          };
+        },
+      },
+    },
+    genReqId: (req) => {
+      const incoming = req.headers['x-request-id'];
+      return typeof incoming === 'string' && incoming.length > 0 && incoming.length <= 128
+        ? incoming
+        : crypto.randomUUID();
+    },
+    trustProxy: true,
+  });
+
+  await app.register(helmet, {
+    contentSecurityPolicy: false,
+    referrerPolicy: { policy: 'no-referrer' },
+  });
+
+  await app.register(cors, {
+    origin: env.APP_BASE_URL,
+    credentials: true,
+  });
+
+  await app.register(cookie, {
+    secret: env.SESSION_SECRET,
+  });
+
+  await app.register(rateLimit, {
+    max: 120,
+    timeWindow: '1 minute',
+  });
+
+  app.addHook('onSend', async (_req, reply, payload) => {
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    return payload;
+  });
+
+  // Layer 3 Uniform 404 stealth guard for hidden admin API prefix
+  app.addHook('onRequest', createStealthAdminHook(env.ADMIN_ROUTE_PREFIX));
+
+  app.get('/healthz', async (_req, reply) => {
+    return reply.code(200).send({
+      status: 'ok',
+      service: 'clinic-fourteens-backend',
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  app.get('/readyz', async (_req, reply) => {
+    try {
+      const result = await pool.query('SELECT 1 AS ok');
+      if (result.rows[0]?.ok !== 1) {
+        return reply.code(503).send({ status: 'not_ready', db: 'unexpected' });
+      }
+      return reply.code(200).send({
+        status: 'ready',
+        db: 'ok',
+        timestamp: new Date().toISOString(),
+      });
+    } catch {
+      return reply.code(503).send({ status: 'not_ready', db: 'unreachable' });
+    }
+  });
+
+  app.setNotFoundHandler(async (_req, reply) => {
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', 'no-store, private');
+    return reply.code(404).send({ error: 'NOT_FOUND', message: 'Resource not found' });
+  });
+
+  app.setErrorHandler(async (error, req, reply) => {
+    req.log.error({ err: error }, 'Unhandled request error');
+    const statusCode =
+      typeof (error as { statusCode?: number }).statusCode === 'number'
+        ? (error as { statusCode: number }).statusCode
+        : 500;
+    const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
+    return reply.code(safeStatus).send({
+      error: safeStatus === 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',
+      message: safeStatus === 500 ? 'An unexpected error occurred' : 'Request could not be completed',
+      requestId: req.id,
+    });
+  });
+
+  return app;
+}
+
+async function start() {
+  const env = getEnv();
+  const app = await buildServer();
+
+  let shuttingDown = false;
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    app.log.info({ signal }, 'Starting graceful shutdown (15s drain)');
+
+    const timer = setTimeout(() => {
+      app.log.error('Graceful shutdown timed out; forcing exit');
+      process.exit(1);
+    }, GRACEFUL_SHUTDOWN_MS);
+    timer.unref();
+
+    try {
+      await app.close();
+      await pool.end();
+      clearTimeout(timer);
+      app.log.info('Graceful shutdown complete');
+      process.exit(0);
+    } catch (err) {
+      app.log.error({ err }, 'Error during graceful shutdown');
+      process.exit(1);
+    }
+  };
+
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+
+  await app.listen({ port: env.PORT, host: env.HOST });
+}
+
+if (import.meta.url === `file://${process.argv[1]}` || process.argv[1]?.endsWith('server.js')) {
+  start().catch((err) => {
+    console.error('Failed to start backend server:', err);
+    process.exit(1);
+  });
+}
