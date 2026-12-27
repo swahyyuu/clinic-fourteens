@@ -139,13 +139,25 @@ test('invalid admin prefix probe returns stealth 404 with Referrer-Policy: no-re
   expect(bodyText).not.toMatch(/Store Dashboard|Audit Logs|Orders Ops|Pickup Slips Counter/i);
 });
 
-test('admin overview shell: accordion, KPI tooltips, filter panel, and a11y', async ({
+test('admin overview shell: stealth 404 for guests, then authenticated accordion, KPI tooltips, filter panel, and a11y', async ({
   page,
 }, testInfo) => {
   const adminPrefix = process.env.ADMIN_ROUTE_PREFIX;
   test.skip(!adminPrefix, 'ADMIN_ROUTE_PREFIX unset; skipped cleanly for public environments');
 
+  // Unauthenticated probe to valid admin prefix must return uniform stealth 404
+  const unauthRes = await page.goto(`/${adminPrefix}/overview`, { waitUntil: 'load' });
+  expect(unauthRes?.status()).toBe(404);
+  expect(unauthRes?.headers()['referrer-policy']).toBe('no-referrer');
+
+  // Sign in as seeded ADMIN_MANAGER via /login before verifying the Store Dashboard shell
   const errors = attachErrorCollectors(page);
+  await page.goto('/login', { waitUntil: 'load' });
+  await page.getByLabel('Email address').fill('manager@clinicfourteens.local');
+  await page.getByLabel('Password', { exact: true }).fill('ClinicFourteens#2026');
+  await page.getByRole('button', { name: /^Sign In$/i }).click();
+  await page.waitForURL((url) => url.pathname === '/');
+
   const response = await page.goto(`/${adminPrefix}/overview`, { waitUntil: 'load' });
   expect(response?.status()).toBe(200);
   expect(response?.headers()['referrer-policy']).toBe('no-referrer');

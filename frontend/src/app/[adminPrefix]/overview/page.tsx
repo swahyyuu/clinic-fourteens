@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/AdminTableFilterExportPanel';
 import { LoadingSkeleton } from '@/components/ui/UiStates';
 import { AdminKpiStrip, type AdminKpiItem } from '../_components/AdminKpiStrip';
+import { useAdminRole } from '../_components/AdminShell';
 
 const OVERVIEW_KPIS: readonly AdminKpiItem[] = [
   {
@@ -85,6 +86,7 @@ const STATIC_QUEUE_ROWS = [
 ] as const;
 
 export default function AdminOverviewPage() {
+  const role = useAdminRole();
   const [statusFilter, setStatusFilter] = useState<'All' | 'Processing' | 'Confirmed' | 'Awaiting Payment'>('All');
 
   const activeFilters: ActiveFilterChip[] =
@@ -128,7 +130,7 @@ export default function AdminOverviewPage() {
 
             <AdminTableFilterExportPanel
               moduleSlug="overview-operations"
-              role="ADMIN_MANAGER"
+              role={role}
               activeFilters={activeFilters}
               onRemoveFilter={() => setStatusFilter('All')}
               onClearAllFilters={() => setStatusFilter('All')}

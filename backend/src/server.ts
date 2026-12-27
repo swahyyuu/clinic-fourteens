@@ -2,11 +2,14 @@ import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
+import multipart from '@fastify/multipart';
 import rateLimit from '@fastify/rate-limit';
+import { MAX_MEDIA_BYTES } from '@clinic-fourteens/shared';
 import { getEnv } from './config/env.js';
 import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
 import { createStealthAdminHook } from './security/stealth-guard.js';
+import { authIdentityRoutes } from './modules/auth-identity/routes.js';
 import { publicSeoRoutes } from './modules/public-seo/routes.js';
 
 const GRACEFUL_SHUTDOWN_MS = 15_000;
@@ -26,10 +29,9 @@ export async function buildServer() {
           return {
             id: req.id,
             method: req.method,
-            url: String(sanitizeLogPayload({ url: req.url }).url ?? '').replace(
-              /([?&]token=)[^&]+/gi,
-              '$1[REDACTED]',
-            ),
+            url: String(sanitizeLogPayload({ url: req.url }).url ?? '')
+              .replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]')
+              .replaceAll(env.ADMIN_ROUTE_PREFIX, '<ADMIN_ROUTE_PREFIX>'),
           };
         },
       },
@@ -58,8 +60,15 @@ export async function buildServer() {
   });
 
   await app.register(rateLimit, {
-    max: 120,
+    max: 600,
     timeWindow: '1 minute',
+  });
+
+  await app.register(multipart, {
+    limits: {
+      fileSize: MAX_MEDIA_BYTES,
+      files: 1,
+    },
   });
 
   app.addHook('onSend', async (_req, reply, payload) => {
@@ -72,6 +81,7 @@ export async function buildServer() {
   app.addHook('onRequest', createStealthAdminHook(env.ADMIN_ROUTE_PREFIX));
 
   await app.register(publicSeoRoutes);
+  await app.register(authIdentityRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({
