@@ -1,0 +1,342 @@
+'use client';
+
+import {
+  Bell,
+  Heart,
+  Menu,
+  Search,
+  ShoppingCart,
+  Stethoscope,
+  User,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { BrandLogo } from '@/components/ui/BrandLogo';
+
+const NAV_LINKS = [
+  { href: '/pharmacy', label: 'Catalog' },
+  { href: '/doctors', label: 'Doctors' },
+  { href: '/appointments', label: 'Appointments' },
+  { href: '/articles', label: 'Health Guide' },
+] as const;
+
+export interface StorefrontNavbarProps {
+  cartCount?: number;
+  unreadNotifications?: number;
+  isDoctor?: boolean;
+  userLabel?: string;
+}
+
+export function StorefrontNavbar({
+  cartCount = 0,
+  unreadNotifications = 0,
+  isDoctor = false,
+  userLabel,
+}: StorefrontNavbarProps) {
+  const pathname = usePathname();
+  const router = useRouter();
+  const drawerId = useId();
+  const bellPanelId = useId();
+
+  const [scrolled, setScrolled] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [bellOpen, setBellOpen] = useState(false);
+
+  const bellRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onScroll = () => setScrolled(window.scrollY > 16);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setBellOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (!bellOpen) return;
+    const onClickOutside = (event: MouseEvent) => {
+      if (bellRef.current && !bellRef.current.contains(event.target as Node)) {
+        setBellOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setBellOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [bellOpen]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [mobileOpen]);
+
+  const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const trimmed = searchQuery.trim();
+    setSearchOpen(false);
+    setMobileOpen(false);
+    router.push(trimmed ? `/pharmacy?q=${encodeURIComponent(trimmed)}` : '/pharmacy');
+  };
+
+  return (
+    <header className="sticky top-4 z-40 px-3 sm:px-6">
+      <div className="mx-auto max-w-[1200px]">
+        <nav
+          aria-label="Primary navigation"
+          className={`flex items-center justify-between gap-2 rounded-pill border border-cf-border bg-[rgba(251,251,251,0.86)] px-3 py-2 backdrop-blur-[14px] transition-shadow duration-base ease-clinical sm:px-5 ${
+            scrolled ? 'shadow-nav' : 'shadow-card'
+          }`}
+        >
+          <div className="flex shrink-0 items-center">
+            <BrandLogo size="sm" href="/" />
+          </div>
+
+          <div className="hidden items-center gap-1 lg:flex">
+            {NAV_LINKS.map((item) => {
+              const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={active ? 'page' : undefined}
+                  className={`rounded-pill px-3.5 py-2 text-sm font-medium transition-colors duration-micro ${
+                    active
+                      ? 'bg-cf-sky text-cf-navy font-semibold'
+                      : 'text-cf-muted hover:bg-cf-cyan/70 hover:text-cf-navy'
+                  }`}
+                >
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 sm:gap-1.5">
+            <div className="hidden items-center sm:flex">
+              {searchOpen ? (
+                <form onSubmit={handleSearchSubmit} className="flex items-center gap-1">
+                  <input
+                    ref={searchInputRef}
+                    type="search"
+                    value={searchQuery}
+                    onChange={(event) => setSearchQuery(event.target.value)}
+                    placeholder="Search medicine..."
+                    aria-label="Search medicine or symptoms"
+                    className="w-40 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSearchOpen(false)}
+                    aria-label="Close search"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-cf-muted hover:bg-cf-cyan hover:text-cf-navy"
+                  >
+                    <X className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </form>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setSearchOpen(true)}
+                  aria-label="Open catalog search"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
+                >
+                  <Search className="h-4 w-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            <Link
+              href="/account/wishlist"
+              aria-label="Wishlist"
+              className="hidden h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan sm:inline-flex"
+            >
+              <Heart className="h-4 w-4" aria-hidden="true" />
+            </Link>
+
+            <div ref={bellRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setBellOpen((prev) => !prev)}
+                aria-label="Notifications"
+                aria-expanded={bellOpen}
+                aria-controls={bellPanelId}
+                className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
+              >
+                <Bell className="h-4 w-4" aria-hidden="true" />
+                {unreadNotifications > 0 ? (
+                  <span className="absolute right-1 top-1 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-apricot px-1 font-mono text-[10px] font-bold leading-none text-cf-umber tabular-nums">
+                    {unreadNotifications}
+                  </span>
+                ) : null}
+              </button>
+
+              {bellOpen ? (
+                <div
+                  id={bellPanelId}
+                  role="region"
+                  aria-label="Notification summary"
+                  className="absolute right-0 top-11 z-50 w-72 rounded-lg border border-cf-border-strong bg-cf-surface p-4 shadow-modal"
+                >
+                  <p className="font-display text-sm font-semibold text-cf-ink">Notifications</p>
+                  <p className="mt-1 text-xs text-cf-muted">
+                    Orders, prescriptions, appointments, and doctor availability alerts appear here
+                    once you sign in.
+                  </p>
+                  <Link
+                    href="/login"
+                    className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                  >
+                    Sign in to view alerts
+                  </Link>
+                </div>
+              ) : null}
+            </div>
+
+            <Link
+              href="/cart"
+              aria-label={`Shopping cart (${cartCount} items)`}
+              className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
+            >
+              <ShoppingCart className="h-4 w-4" aria-hidden="true" />
+              {cartCount > 0 ? (
+                <span className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-navy px-1 font-mono text-[10px] font-semibold leading-none text-white tabular-nums">
+                  {cartCount}
+                </span>
+              ) : null}
+            </Link>
+
+            {isDoctor ? (
+              <Link
+                href="/doctor/workspace"
+                className="hidden items-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-1.5 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover md:inline-flex"
+              >
+                <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Doctor Workspace</span>
+              </Link>
+            ) : null}
+
+            <Link
+              href={userLabel ? '/account/profile' : '/login'}
+              className="hidden items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky/50 sm:inline-flex"
+            >
+              <User className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{userLabel ?? 'Sign In'}</span>
+              {isDoctor ? (
+                <span className="rounded-pill bg-cf-cyan px-1.5 py-0.5 text-[10px] font-semibold text-cf-navy">
+                  Doctor
+                </span>
+              ) : null}
+            </Link>
+
+            <button
+              type="button"
+              onClick={() => setMobileOpen((prev) => !prev)}
+              aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={mobileOpen}
+              aria-controls={drawerId}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan lg:hidden"
+            >
+              {mobileOpen ? (
+                <X className="h-5 w-5" aria-hidden="true" />
+              ) : (
+                <Menu className="h-5 w-5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </nav>
+
+        {mobileOpen ? (
+          <div
+            id={drawerId}
+            className="mt-2 rounded-lg border border-cf-border-strong bg-cf-surface p-4 shadow-modal lg:hidden"
+          >
+            <form onSubmit={handleSearchSubmit} className="mb-3 flex items-center gap-2">
+              <div className="relative flex-1">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(event) => setSearchQuery(event.target.value)}
+                  placeholder="Search medicine or symptoms..."
+                  aria-label="Search medicine or symptoms"
+                  className="w-full rounded-pill border border-cf-border-strong bg-white py-2 pl-9 pr-3 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none"
+                />
+              </div>
+              <button
+                type="submit"
+                className="rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy"
+              >
+                Go
+              </button>
+            </form>
+
+            <div className="flex flex-col gap-1">
+              {NAV_LINKS.map((item) => {
+                const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`rounded-md px-3 py-2.5 text-sm font-medium ${
+                      active ? 'bg-cf-sky text-cf-navy font-semibold' : 'text-cf-ink hover:bg-cf-cyan/60'
+                    }`}
+                  >
+                    {item.label}
+                  </Link>
+                );
+              })}
+              <Link
+                href="/account/wishlist"
+                className="rounded-md px-3 py-2.5 text-sm font-medium text-cf-ink hover:bg-cf-cyan/60"
+              >
+                Wishlist
+              </Link>
+              {isDoctor ? (
+                <Link
+                  href="/doctor/workspace"
+                  className="mt-1 inline-flex items-center gap-2 rounded-md bg-cf-apricot px-3 py-2.5 text-sm font-semibold text-cf-umber"
+                >
+                  <Stethoscope className="h-4 w-4" aria-hidden="true" />
+                  <span>Doctor Workspace</span>
+                </Link>
+              ) : null}
+              <Link
+                href={userLabel ? '/account/profile' : '/login'}
+                className="mt-2 inline-flex items-center justify-center rounded-pill bg-cf-sky px-4 py-2.5 text-sm font-semibold text-cf-navy"
+              >
+                {userLabel ?? 'Sign In / Register'}
+              </Link>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </header>
+  );
+}
