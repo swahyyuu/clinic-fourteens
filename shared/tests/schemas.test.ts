@@ -6,10 +6,17 @@ import {
   couponScopeSchema,
   formatIdr,
   indonesiaCoordsSchema,
+  indonesianPhoneSchema,
+  isSafeRelativeRedirect,
+  maskIndonesianPhone,
   nikSchema,
+  normalizeIndonesianPhone,
+  otpCodeSchema,
   parseIdrToBigInt,
+  pinSchema,
   sipNumberSchema,
   strNumberSchema,
+  strongPasswordSchema,
 } from '../src/index.js';
 
 describe('Shared Zod schemas and domain invariants', () => {
@@ -53,5 +60,34 @@ describe('Shared Zod schemas and domain invariants', () => {
     expect(joined).not.toMatch(/REFUND/i);
     expect(couponScopeSchema.safeParse('OTC_ONLY').success).toBe(true);
     expect(couponScopeSchema.safeParse('ALL').success).toBe(false);
+  });
+
+  it('validates, normalizes, and masks Indonesian phone numbers (+62 / 08, 10-15 digits)', () => {
+    expect(indonesianPhoneSchema.safeParse('+6281234567890').success).toBe(true);
+    expect(indonesianPhoneSchema.safeParse('081234567890').success).toBe(true);
+    expect(indonesianPhoneSchema.safeParse('0812-3456-7890').success).toBe(true);
+    expect(indonesianPhoneSchema.safeParse('071234567890').success).toBe(false);
+    expect(indonesianPhoneSchema.safeParse('08123').success).toBe(false);
+    expect(normalizeIndonesianPhone('+62 812-3456-7890')).toBe('081234567890');
+    expect(maskIndonesianPhone('+6281234567890')).toBe('0812****890');
+  });
+
+  it('validates strong passwords, 6-digit PINs, OTP codes, and safe relative redirects', () => {
+    expect(strongPasswordSchema.safeParse('ClinicPass2026').success).toBe(true);
+    expect(strongPasswordSchema.safeParse('short1A').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('alllowercase123').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('NoNumbersHere').success).toBe(false);
+
+    expect(pinSchema.safeParse('123456').success).toBe(true);
+    expect(pinSchema.safeParse('12345').success).toBe(false);
+    expect(otpCodeSchema.safeParse('009911').success).toBe(true);
+    expect(otpCodeSchema.safeParse('12a456').success).toBe(false);
+
+    expect(isSafeRelativeRedirect('/account/profile')).toBe(true);
+    expect(isSafeRelativeRedirect('/pharmacy?q=paracetamol')).toBe(true);
+    expect(isSafeRelativeRedirect('https://evil.example')).toBe(false);
+    expect(isSafeRelativeRedirect('//evil.example/path')).toBe(false);
+    expect(isSafeRelativeRedirect('/\\evil.example')).toBe(false);
+    expect(isSafeRelativeRedirect('javascript:alert(1)')).toBe(false);
   });
 });

@@ -3,9 +3,10 @@
 import type { UserRole } from '@clinic-fourteens/shared';
 import { Bell, ChevronDown, LogOut, Menu, Search, UserCheck, X } from 'lucide-react';
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { apiRequest } from '@/lib/auth-api';
 import {
   ADMIN_BELL_CATEGORIES_BY_ROLE,
   filterAdminNavByRole,
@@ -13,6 +14,12 @@ import {
   formatRoleLabel,
   getGroupAlertTone,
 } from './admin-nav-config';
+
+const AdminRoleContext = createContext<UserRole>('BASIC_ADMIN');
+
+export function useAdminRole(): UserRole {
+  return useContext(AdminRoleContext);
+}
 
 export interface AdminShellProps {
   adminPrefix: string;
@@ -30,10 +37,20 @@ export function AdminShell({
   children,
 }: AdminShellProps) {
   const pathname = usePathname() ?? '';
+  const router = useRouter();
   const bellId = useId();
   const menuId = useId();
   const bellRef = useRef<HTMLDivElement | null>(null);
   const staffMenuRef = useRef<HTMLDivElement | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
+
+  const handleSignOut = async () => {
+    if (signingOut) return;
+    setSigningOut(true);
+    await apiRequest('/api/auth/logout', { method: 'POST' });
+    router.replace('/login');
+    router.refresh();
+  };
 
   const navGroups = useMemo(() => filterAdminNavByRole(role), [role]);
   const bellCategories = ADMIN_BELL_CATEGORIES_BY_ROLE[role];
@@ -199,8 +216,10 @@ export function AdminShell({
         </div>
         <button
           type="button"
+          onClick={() => void handleSignOut()}
+          disabled={signingOut}
           aria-label="Sign out of Store Dashboard"
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-cf-muted transition-colors duration-micro hover:bg-cf-cyan hover:text-cf-navy"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-cf-muted transition-colors duration-micro hover:bg-cf-cyan hover:text-cf-navy disabled:opacity-50"
         >
           <LogOut className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -209,7 +228,8 @@ export function AdminShell({
   );
 
   return (
-    <div className="flex min-h-screen bg-gradient-to-b from-cf-cyan/70 to-cf-surface overflow-x-clip">
+    <AdminRoleContext.Provider value={role}>
+      <div className="flex min-h-screen bg-gradient-to-b from-cf-cyan/70 to-cf-surface overflow-x-clip">
       <aside className="hidden w-[260px] shrink-0 border-r border-cf-border lg:block">
         <div className="sticky top-0 h-screen">{sidebarContent}</div>
       </aside>
@@ -352,8 +372,12 @@ export function AdminShell({
                     <button
                       type="button"
                       role="menuitem"
-                      onClick={() => setStaffMenuOpen(false)}
-                      className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-xs font-medium text-cf-ink hover:bg-cf-cyan/60"
+                      disabled={signingOut}
+                      onClick={() => {
+                        setStaffMenuOpen(false);
+                        void handleSignOut();
+                      }}
+                      className="flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-xs font-medium text-cf-ink hover:bg-cf-cyan/60 disabled:opacity-50"
                     >
                       <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Sign Out</span>
@@ -391,5 +415,6 @@ export function AdminShell({
         </main>
       </div>
     </div>
+    </AdminRoleContext.Provider>
   );
 }

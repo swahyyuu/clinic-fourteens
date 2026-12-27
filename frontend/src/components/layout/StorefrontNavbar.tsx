@@ -3,6 +3,7 @@
 import {
   Bell,
   Heart,
+  LogOut,
   Menu,
   Search,
   ShoppingCart,
@@ -14,6 +15,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 
 const NAV_LINKS = [
   { href: '/pharmacy', label: 'Catalog' },
@@ -39,15 +41,37 @@ export function StorefrontNavbar({
   const router = useRouter();
   const drawerId = useId();
   const bellPanelId = useId();
+  const accountMenuId = useId();
 
   const [scrolled, setScrolled] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [bellOpen, setBellOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   const bellRef = useRef<HTMLDivElement | null>(null);
+  const accountRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const activeIsDoctor = isDoctor || Boolean(sessionUser?.doctorBadge);
+  const activeUserLabel =
+    userLabel ??
+    (sessionUser
+      ? sessionUser.fullName.replace(/^dr\.\s+/i, '').split(' ')[0] || sessionUser.fullName
+      : undefined);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetchCurrentUser().then((user) => {
+      if (!cancelled) setSessionUser(user);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);
@@ -59,7 +83,38 @@ export function StorefrontNavbar({
   useEffect(() => {
     setMobileOpen(false);
     setBellOpen(false);
+    setAccountMenuOpen(false);
   }, [pathname]);
+
+  useEffect(() => {
+    if (!accountMenuOpen) return;
+    const onClickOutside = (event: MouseEvent) => {
+      if (accountRef.current && !accountRef.current.contains(event.target as Node)) {
+        setAccountMenuOpen(false);
+      }
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setAccountMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onClickOutside);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onClickOutside);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [accountMenuOpen]);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    await apiRequest('/api/auth/logout', { method: 'POST' });
+    setSessionUser(null);
+    setAccountMenuOpen(false);
+    setMobileOpen(false);
+    setLoggingOut(false);
+    router.push('/login');
+    router.refresh();
+  };
 
   useEffect(() => {
     if (searchOpen) {
@@ -206,14 +261,23 @@ export function StorefrontNavbar({
                   <p className="font-display text-sm font-semibold text-cf-ink">Notifications</p>
                   <p className="mt-1 text-xs text-cf-muted">
                     Orders, prescriptions, appointments, and doctor availability alerts appear here
-                    once you sign in.
+                    {activeUserLabel ? '.' : ' once you sign in.'}
                   </p>
-                  <Link
-                    href="/login"
-                    className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
-                  >
-                    Sign in to view alerts
-                  </Link>
+                  {activeUserLabel ? (
+                    <Link
+                      href="/account/profile"
+                      className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                    >
+                      Open account settings
+                    </Link>
+                  ) : (
+                    <Link
+                      href="/login"
+                      className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                    >
+                      Sign in to view alerts
+                    </Link>
+                  )}
                 </div>
               ) : null}
             </div>
@@ -232,9 +296,10 @@ export function StorefrontNavbar({
               ) : null}
             </Link>
 
-            {isDoctor ? (
+            {activeIsDoctor ? (
               <Link
                 href="/doctor/workspace"
+                prefetch={false}
                 className="hidden items-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-1.5 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover md:inline-flex"
               >
                 <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
@@ -242,18 +307,65 @@ export function StorefrontNavbar({
               </Link>
             ) : null}
 
-            <Link
-              href={userLabel ? '/account/profile' : '/login'}
-              className="hidden items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky/50 sm:inline-flex"
-            >
-              <User className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{userLabel ?? 'Sign In'}</span>
-              {isDoctor ? (
-                <span className="rounded-pill bg-cf-cyan px-1.5 py-0.5 text-[10px] font-semibold text-cf-navy">
-                  Doctor
-                </span>
-              ) : null}
-            </Link>
+            {activeUserLabel ? (
+              <div ref={accountRef} className="relative hidden sm:block">
+                <button
+                  type="button"
+                  onClick={() => setAccountMenuOpen((prev) => !prev)}
+                  aria-expanded={accountMenuOpen}
+                  aria-controls={accountMenuId}
+                  aria-label={`Account menu (${activeUserLabel})`}
+                  className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky/50"
+                >
+                  <User className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{activeUserLabel}</span>
+                  {activeIsDoctor ? (
+                    <span className="rounded-pill bg-cf-cyan px-1.5 py-0.5 text-[10px] font-semibold text-cf-navy">
+                      Doctor
+                    </span>
+                  ) : null}
+                </button>
+                {accountMenuOpen ? (
+                  <div
+                    id={accountMenuId}
+                    role="menu"
+                    className="absolute right-0 top-10 z-50 w-52 rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal"
+                  >
+                    <Link href="/account/profile" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Profile
+                    </Link>
+                    <Link href="/account/security" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Security &amp; PIN
+                    </Link>
+                    <Link href="/account/addresses" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Addresses
+                    </Link>
+                    <Link href="/account/wallets" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Linked Wallets
+                    </Link>
+                    <div className="my-1 border-t border-cf-border" />
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={loggingOut}
+                      onClick={() => void handleLogout()}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-xs font-medium text-cf-danger hover:bg-[#FEE2E2]/60 disabled:opacity-50"
+                    >
+                      <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Sign Out</span>
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ) : (
+              <Link
+                href="/login"
+                className="hidden items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky/50 sm:inline-flex"
+              >
+                <User className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Sign In</span>
+              </Link>
+            )}
 
             <button
               type="button"
@@ -323,21 +435,47 @@ export function StorefrontNavbar({
               >
                 Wishlist
               </Link>
-              {isDoctor ? (
+              {activeIsDoctor ? (
                 <Link
                   href="/doctor/workspace"
+                  prefetch={false}
                   className="mt-1 inline-flex items-center gap-2 rounded-md bg-cf-apricot px-3 py-2.5 text-sm font-semibold text-cf-umber"
                 >
                   <Stethoscope className="h-4 w-4" aria-hidden="true" />
                   <span>Doctor Workspace</span>
                 </Link>
               ) : null}
-              <Link
-                href={userLabel ? '/account/profile' : '/login'}
-                className="mt-2 inline-flex items-center justify-center rounded-pill bg-cf-sky px-4 py-2.5 text-sm font-semibold text-cf-navy"
-              >
-                {userLabel ?? 'Sign In / Register'}
-              </Link>
+              {activeUserLabel ? (
+                <>
+                  <Link
+                    href="/account/profile"
+                    className="mt-2 inline-flex items-center justify-center gap-2 rounded-pill bg-cf-sky px-4 py-2.5 text-sm font-semibold text-cf-navy"
+                  >
+                    <span>{activeUserLabel} · Account</span>
+                    {activeIsDoctor ? (
+                      <span className="rounded-pill bg-cf-surface px-1.5 py-0.5 text-[10px] font-semibold text-cf-navy">
+                        Doctor
+                      </span>
+                    ) : null}
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={loggingOut}
+                    onClick={() => void handleLogout()}
+                    className="mt-1 inline-flex items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-sm font-medium text-cf-danger"
+                  >
+                    <LogOut className="h-4 w-4" aria-hidden="true" />
+                    <span>Sign Out</span>
+                  </button>
+                </>
+              ) : (
+                <Link
+                  href="/login"
+                  className="mt-2 inline-flex items-center justify-center rounded-pill bg-cf-sky px-4 py-2.5 text-sm font-semibold text-cf-navy"
+                >
+                  Sign In / Register
+                </Link>
+              )}
             </div>
           </div>
         ) : null}
