@@ -1,20 +1,11 @@
-export interface ModalLocatorLike {
-  waitFor: (options?: { state?: 'visible' | 'hidden' }) => Promise<void>;
-  getByRole: (role: string, options?: { name?: string }) => ModalLocatorLike;
-  fill: (value: string) => Promise<void>;
-  click: () => Promise<void>;
-}
+import type { Locator, Page } from '@playwright/test';
 
-export interface ModalPageLike {
-  getByRole: (role: string, options?: { name?: string }) => ModalLocatorLike;
-}
-
-export function getConfirmDialog(page: ModalPageLike): ModalLocatorLike {
+export function getConfirmDialog(page: Page): Locator {
   return page.getByRole('dialog');
 }
 
 export async function confirmStandardModal(
-  page: ModalPageLike,
+  page: Page,
   confirmLabel = 'Confirm',
 ): Promise<void> {
   const dialog = getConfirmDialog(page);
@@ -23,7 +14,7 @@ export async function confirmStandardModal(
 }
 
 export async function confirmTypedPhraseModal(
-  page: ModalPageLike,
+  page: Page,
   phrase: string,
   confirmLabel = 'Confirm',
 ): Promise<void> {
@@ -34,7 +25,7 @@ export async function confirmTypedPhraseModal(
 }
 
 export async function cancelConfirmModal(
-  page: ModalPageLike,
+  page: Page,
   cancelLabel = 'Cancel',
 ): Promise<void> {
   const dialog = getConfirmDialog(page);

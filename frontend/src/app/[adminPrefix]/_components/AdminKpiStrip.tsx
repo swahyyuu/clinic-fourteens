@@ -1,7 +1,7 @@
 'use client';
 
 import { Info } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 export interface AdminKpiItem {
   id: string;
@@ -29,6 +29,16 @@ const TREND_PILL: Record<NonNullable<AdminKpiItem['tone']>, string> = {
 
 export function AdminKpiStrip({ items }: { items: readonly AdminKpiItem[] }) {
   const [openTooltipId, setOpenTooltipId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!openTooltipId) return;
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpenTooltipId(null);
+    };
+    document.addEventListener('keydown', onEsc);
+    return () => document.removeEventListener('keydown', onEsc);
+  }, [openTooltipId]);
+
   const gridCols =
     items.length <= 3 ? 'sm:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4';
 
@@ -70,7 +80,7 @@ export function AdminKpiStrip({ items }: { items: readonly AdminKpiItem[] }) {
                     event.stopPropagation();
                     setOpenTooltipId((prev) => (prev === item.id ? null : item.id));
                   }}
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-full text-cf-muted transition-colors duration-micro hover:bg-cf-cyan hover:text-cf-navy"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-full text-cf-muted transition-colors duration-micro hover:bg-cf-cyan hover:text-cf-navy"
                 >
                   <Info className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>

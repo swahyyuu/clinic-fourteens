@@ -33,6 +33,7 @@ export function AdminShell({
   const bellId = useId();
   const menuId = useId();
   const bellRef = useRef<HTMLDivElement | null>(null);
+  const staffMenuRef = useRef<HTMLDivElement | null>(null);
 
   const navGroups = useMemo(() => filterAdminNavByRole(role), [role]);
   const bellCategories = ADMIN_BELL_CATEGORIES_BY_ROLE[role];
@@ -76,6 +77,33 @@ export function AdminShell({
     };
   }, [bellOpen]);
 
+  useEffect(() => {
+    if (!staffMenuOpen) return;
+    const onOutside = (event: MouseEvent) => {
+      if (staffMenuRef.current && !staffMenuRef.current.contains(event.target as Node)) {
+        setStaffMenuOpen(false);
+      }
+    };
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setStaffMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, [staffMenuOpen]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onEsc = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMobileOpen(false);
+    };
+    document.addEventListener('keydown', onEsc);
+    return () => document.removeEventListener('keydown', onEsc);
+  }, [mobileOpen]);
+
   const toggleGroup = (id: string) => {
     setExpandedGroups((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
@@ -85,7 +113,7 @@ export function AdminShell({
   const roleLabel = formatRoleLabel(role);
 
   const sidebarContent = (
-    <div className="flex h-full flex-col bg-gradient-to-b from-cf-cyan via-cf-sky/80 to-cf-sky/60 p-4">
+    <div className="flex h-full flex-col bg-cf-surface bg-gradient-to-b from-cf-cyan via-cf-sky/80 to-cf-sky/60 p-4">
       <div className="rounded-lg border border-cf-border bg-cf-surface p-3.5 shadow-card">
         <BrandLogo size="sm" href={`/${adminPrefix}/overview`} />
       </div>
@@ -109,11 +137,14 @@ export function AdminShell({
                 <span className="flex shrink-0 items-center gap-1.5">
                   {!isExpanded && alertTone ? (
                     <span
-                      aria-label={alertTone === 'danger' ? 'Urgent queue alert' : 'Queue warning'}
                       className={`h-2 w-2 rounded-full ${
                         alertTone === 'danger' ? 'bg-[#DC2626]' : 'bg-[#D97706]'
                       }`}
-                    />
+                    >
+                      <span className="sr-only">
+                        {alertTone === 'danger' ? 'Urgent queue alert' : 'Queue warning'}
+                      </span>
+                    </span>
                   ) : null}
                   <ChevronDown
                     className={`h-3.5 w-3.5 transition-transform duration-panel ease-clinical ${
@@ -133,6 +164,7 @@ export function AdminShell({
                       <li key={item.id}>
                         <Link
                           href={href}
+                          prefetch={item.slug === 'overview' ? undefined : false}
                           aria-current={active ? 'page' : undefined}
                           className={`flex items-center justify-between gap-2 rounded-md px-2.5 py-2 text-xs font-medium transition-colors duration-micro ${
                             active
@@ -189,7 +221,12 @@ export function AdminShell({
             aria-hidden="true"
             onClick={() => setMobileOpen(false)}
           />
-          <aside className="relative z-10 h-full w-[260px] max-w-[85vw] shadow-modal">
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label="Store Dashboard navigation drawer"
+            className="relative z-10 h-full w-[260px] max-w-[85vw] bg-cf-surface shadow-modal"
+          >
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
@@ -286,10 +323,11 @@ export function AdminShell({
                 ) : null}
               </div>
 
-              <div className="relative">
+              <div ref={staffMenuRef} className="relative">
                 <button
                   type="button"
                   onClick={() => setStaffMenuOpen((prev) => !prev)}
+                  aria-label={`Account menu (${roleLabel})`}
                   aria-expanded={staffMenuOpen}
                   aria-controls={menuId}
                   className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
