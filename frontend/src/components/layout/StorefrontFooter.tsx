@@ -15,7 +15,7 @@ const FOOTER_COLUMNS = [
   {
     heading: 'Resources',
     links: [
-      { href: '/articles', label: 'SEO Health Articles' },
+      { href: '/articles', label: 'Health Articles' },
       { href: '/guide', label: 'Usage Guide' },
       { href: '/faq', label: 'FAQ Center' },
     ],
@@ -65,6 +65,7 @@ export function StorefrontFooter() {
                     <li key={link.label}>
                       <Link
                         href={link.href}
+                        prefetch={link.href === '/pharmacy' || link.href === '/login' ? undefined : false}
                         className="text-sm text-cf-muted transition-colors duration-micro hover:text-cf-navy"
                       >
                         {link.label}

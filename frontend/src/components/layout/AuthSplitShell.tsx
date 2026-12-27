@@ -32,10 +32,12 @@ export function AuthSplitShell({
 }) {
   return (
     <div className="grid min-h-screen grid-cols-1 bg-cf-surface lg:grid-cols-2">
-      <aside className="flex flex-col justify-between bg-gradient-to-br from-cf-cyan via-cf-sky/70 to-cf-surface p-6 sm:p-10 lg:p-14">
+      <aside className="order-2 flex flex-col justify-between bg-gradient-to-br from-cf-cyan via-cf-sky/70 to-cf-surface p-6 sm:p-10 lg:order-1 lg:p-14">
         <div>
-          <BrandLogo size="md" href="/" />
-          <p className="mt-10 font-mono text-xs font-semibold uppercase tracking-wider text-cf-navy/80">
+          <div className="hidden lg:block">
+            <BrandLogo size="md" href="/" />
+          </div>
+          <p className="font-mono text-xs font-semibold uppercase tracking-wider text-cf-navy/80 lg:mt-10">
             Clinic Fourteens · Patient &amp; Clinician Access
           </p>
           <h1 className="mt-3 max-w-md font-display text-3xl font-bold leading-tight tracking-tight text-cf-navy lg:text-4xl">
@@ -74,8 +76,11 @@ export function AuthSplitShell({
         </p>
       </aside>
 
-      <main className="flex items-center justify-center bg-cf-surface px-5 py-12 sm:px-10">
+      <main className="order-1 flex items-center justify-center bg-cf-surface px-5 py-10 sm:px-10 lg:order-2 lg:py-12">
         <div className="w-full max-w-md">
+          <div className="mb-6 lg:hidden">
+            <BrandLogo size="sm" href="/" />
+          </div>
           <h2 className="font-display text-2xl font-bold tracking-tight text-cf-ink">{title}</h2>
           <p className="mt-2 text-sm text-cf-muted">{subtitle}</p>
           <div className="mt-7">{children}</div>

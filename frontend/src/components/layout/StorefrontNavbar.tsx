@@ -122,6 +122,7 @@ export function StorefrontNavbar({
                 <Link
                   key={item.href}
                   href={item.href}
+                  prefetch={item.href === '/pharmacy' ? undefined : false}
                   aria-current={active ? 'page' : undefined}
                   className={`rounded-pill px-3.5 py-2 text-sm font-medium transition-colors duration-micro ${
                     active
@@ -171,6 +172,7 @@ export function StorefrontNavbar({
 
             <Link
               href="/account/wishlist"
+              prefetch={false}
               aria-label="Wishlist"
               className="hidden h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan sm:inline-flex"
             >
@@ -218,6 +220,7 @@ export function StorefrontNavbar({
 
             <Link
               href="/cart"
+              prefetch={false}
               aria-label={`Shopping cart (${cartCount} items)`}
               className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
             >
@@ -304,6 +307,7 @@ export function StorefrontNavbar({
                   <Link
                     key={item.href}
                     href={item.href}
+                    prefetch={item.href === '/pharmacy' ? undefined : false}
                     className={`rounded-md px-3 py-2.5 text-sm font-medium ${
                       active ? 'bg-cf-sky text-cf-navy font-semibold' : 'text-cf-ink hover:bg-cf-cyan/60'
                     }`}
@@ -314,6 +318,7 @@ export function StorefrontNavbar({
               })}
               <Link
                 href="/account/wishlist"
+                prefetch={false}
                 className="rounded-md px-3 py-2.5 text-sm font-medium text-cf-ink hover:bg-cf-cyan/60"
               >
                 Wishlist

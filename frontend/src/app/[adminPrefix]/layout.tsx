@@ -33,6 +33,7 @@ export default async function AdminPrefixLayout({
   }
 
   return (
+    // Temporary shell-only role wiring pending Wave 1.2/1.9 session authentication.
     <AdminShellLoader adminPrefix={adminPrefix} role="ADMIN_MANAGER" staffName="Manager">
       {children}
     </AdminShellLoader>

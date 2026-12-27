@@ -126,6 +126,7 @@ export default function PharmacyCatalogPage() {
   const [selectedForms, setSelectedForms] = useState<CatalogPreviewItem['dosageForm'][]>([]);
   const [maxPrice, setMaxPrice] = useState(200000);
   const [bpomOnly, setBpomOnly] = useState(true);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const toggleClass = (val: DrugClassification) => {
     setSelectedClasses((prev) =>
@@ -213,7 +214,25 @@ export default function PharmacyCatalogPage() {
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
         <aside className="lg:col-span-3">
-          <div className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+          <button
+            type="button"
+            aria-expanded={mobileFiltersOpen}
+            aria-controls="catalog-filters-panel"
+            onClick={() => setMobileFiltersOpen((prev) => !prev)}
+            className="mb-3 inline-flex w-full items-center justify-between rounded-lg border border-cf-border-strong bg-cf-surface px-4 py-2.5 text-sm font-semibold text-cf-navy shadow-card lg:hidden"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+              <span>Filters</span>
+            </span>
+            <span className="text-xs font-medium text-cf-muted">
+              {mobileFiltersOpen ? 'Hide' : 'Show'}
+            </span>
+          </button>
+          <div
+            id="catalog-filters-panel"
+            className={`${mobileFiltersOpen ? 'block' : 'hidden'} rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card lg:block`}
+          >
             <div className="flex items-center justify-between border-b border-cf-border pb-3">
               <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-cf-ink">
                 <SlidersHorizontal className="h-4 w-4 text-cf-navy" aria-hidden="true" />
@@ -283,7 +302,7 @@ export default function PharmacyCatalogPage() {
                 className="mt-2 w-full accent-[#0F2942]"
               />
               <div className="mt-1 flex items-center justify-between font-mono text-[11px] text-cf-muted tabular-nums">
-                <span>Rp 0</span>
+                <span>Rp 10.000</span>
                 <span>{formatIdr(maxPrice)}</span>
               </div>
             </div>

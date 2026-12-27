@@ -22,7 +22,8 @@ export function ScrollReveal({ children, index = 0, className = '' }: ScrollReve
     if (
       typeof window === 'undefined' ||
       window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ||
-      typeof IntersectionObserver === 'undefined'
+      typeof IntersectionObserver === 'undefined' ||
+      el.getBoundingClientRect().top < window.innerHeight + 120
     ) {
       setVisible(true);
       return;
@@ -38,7 +39,7 @@ export function ScrollReveal({ children, index = 0, className = '' }: ScrollReve
           }
         }
       },
-      { threshold: 0.08, rootMargin: '0px 0px -24px 0px' },
+      { threshold: 0.01, rootMargin: '0px 0px 120px 0px' },
     );
 
     observer.observe(el);
