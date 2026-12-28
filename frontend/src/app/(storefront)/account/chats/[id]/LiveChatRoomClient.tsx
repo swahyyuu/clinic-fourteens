@@ -788,13 +788,24 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
             </p>
 
             <div className="mt-3 space-y-2.5">
-              <Link
-                href="/account/prescriptions"
-                className="flex items-center gap-2 rounded-md border border-cf-border-strong bg-white px-3 py-2.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
-              >
-                <FileSignature className="h-4 w-4 shrink-0" aria-hidden="true" />
-                <span>E-Prescriptions</span>
-              </Link>
+              {session.viewerRole === 'DOCTOR' ? (
+                <Link
+                  href={`/doctor/workspace/prescriptions?consultationId=${session.id}`}
+                  data-testid="doctor-issue-rx-handoff"
+                  className="flex items-center gap-2 rounded-md border border-[#F5C690] bg-cf-apricot px-3 py-2.5 text-xs font-semibold text-cf-umber hover:bg-cf-apricot-hover"
+                >
+                  <FileSignature className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Issue E-Prescription for This Consultation</span>
+                </Link>
+              ) : (
+                <Link
+                  href="/account/prescriptions"
+                  className="flex items-center gap-2 rounded-md border border-cf-border-strong bg-white px-3 py-2.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
+                >
+                  <FileSignature className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>E-Prescriptions</span>
+                </Link>
+              )}
 
               <Link
                 href={`/doctors/${session.doctorId}/book`}

@@ -35,7 +35,7 @@ async function assertAxeClean(page: Page): Promise<void> {
       requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
     );
     const finite = document
-      .getAnimations({ subtree: true })
+      .getAnimations()
       .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
     await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
   });

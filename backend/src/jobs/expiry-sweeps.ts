@@ -131,24 +131,200 @@ export async function sweepSingleOrderIfExpired(
   return expireOrderInTransaction(client, order, now);
 }
 
+interface RxReservationItemRow {
+  id: string;
+  prescribed_qty: number;
+  reserved_batch_id: string | null;
+  reserved_allocations: Array<{ batchId?: string; quantity?: number }> | null;
+}
+
+/**
+ * Releases reserved_quantity on every allocated FEFO batch for an E-Prescription
+ * (supporting single or multi-batch split allocations cleanly so zero stock leaks!).
+ * Must be called inside an active transaction holding FOR UPDATE on the e_prescriptions row.
+ */
+export async function releasePrescriptionReservationsInTx(
+  client: PoolClient,
+  prescriptionId: string,
+): Promise<number> {
+  const itemsRes = await client.query<RxReservationItemRow>(
+    `SELECT id, prescribed_qty, reserved_batch_id, reserved_allocations
+     FROM e_prescription_items
+     WHERE prescription_id = $1
+     ORDER BY id ASC`,
+    [prescriptionId],
+  );
+
+  const qtyByBatch = new Map<string, number>();
+  for (const item of itemsRes.rows) {
+    const allocations = Array.isArray(item.reserved_allocations)
+      ? item.reserved_allocations.filter(
+          (a): a is { batchId: string; quantity: number } =>
+            typeof a?.batchId === 'string' &&
+            typeof a?.quantity === 'number' &&
+            a.quantity > 0,
+        )
+      : [];
+
+    if (allocations.length > 0) {
+      for (const alloc of allocations) {
+        qtyByBatch.set(alloc.batchId, (qtyByBatch.get(alloc.batchId) ?? 0) + alloc.quantity);
+      }
+    } else if (item.reserved_batch_id) {
+      // Legacy single-batch fallback
+      qtyByBatch.set(
+        item.reserved_batch_id,
+        (qtyByBatch.get(item.reserved_batch_id) ?? 0) + item.prescribed_qty,
+      );
+    }
+  }
+
+  let totalReleased = 0;
+  const sortedBatchIds = [...qtyByBatch.keys()].sort();
+  if (sortedBatchIds.length > 0) {
+    await client.query(
+      `SELECT id FROM product_batches WHERE id = ANY($1::uuid[]) ORDER BY id ASC FOR UPDATE`,
+      [sortedBatchIds],
+    );
+    for (const batchId of sortedBatchIds) {
+      const releaseQty = qtyByBatch.get(batchId)!;
+      await client.query(
+        `UPDATE product_batches
+         SET reserved_quantity = GREATEST(reserved_quantity - $2, 0),
+             updated_at = now()
+         WHERE id = $1`,
+        [batchId, releaseQty],
+      );
+      totalReleased += releaseQty;
+    }
+  }
+
+  await client.query(
+    `UPDATE e_prescription_items
+     SET reserved_batch_id = NULL,
+         reserved_allocations = '[]'::jsonb
+     WHERE prescription_id = $1`,
+    [prescriptionId],
+  );
+
+  return totalReleased;
+}
+
+const RX_EXPIREABLE_STATUSES = [
+  'ISSUED_SIGNED',
+  'PENDING_KYC',
+  'KYC_BLOCKED',
+  'IN_CART_HOLD',
+  'ACTIVE_PICKUP',
+];
+
+async function expirePrescriptionInTx(
+  client: PoolClient,
+  rx: { id: string; patient_id: string; pickup_ref_id: string; status: string; expires_at: string | Date },
+  now: Date,
+): Promise<boolean> {
+  if (!RX_EXPIREABLE_STATUSES.includes(rx.status)) return false;
+  if (new Date(rx.expires_at).getTime() > now.getTime()) return false;
+
+  const releasedUnits =
+    rx.status === 'ACTIVE_PICKUP' ? await releasePrescriptionReservationsInTx(client, rx.id) : 0;
+
+  // Clear any lingering unconsumed online cart lines tied to this expired prescription
+  await client.query(`DELETE FROM cart_items WHERE prescription_id = $1`, [rx.id]);
+
+  await client.query(
+    `UPDATE e_prescriptions SET status = 'EXPIRED_7D' WHERE id = $1`,
+    [rx.id],
+  );
+
+  await client.query(
+    `INSERT INTO notifications (user_id, category, title, body, target_url)
+     VALUES ($1, 'Orders', 'E-Prescription expired (7 days)', $2, $3)`,
+    [
+      rx.patient_id,
+      rx.status === 'ACTIVE_PICKUP'
+        ? `Pickup slip ${rx.pickup_ref_id} expired after 7 days. Reserved clinic stock has been released with no refund applicable.`
+        : `E-Prescription ${rx.pickup_ref_id} expired after 7 days and can no longer be fulfilled.`,
+      `/account/prescriptions/${rx.id}`,
+    ],
+  );
+
+  await client.query(
+    `INSERT INTO live_chat_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
+     VALUES (NULL, 'SYSTEM', $1, 'E_PRESCRIPTION_EXPIRED_7D', 'SUCCESS', $2::jsonb, $3::jsonb, $4::jsonb)`,
+    [
+      rx.id,
+      JSON.stringify({ status: rx.status }),
+      JSON.stringify({ status: 'EXPIRED_7D' }),
+      JSON.stringify({
+        pickupRefId: rx.pickup_ref_id,
+        releasedUnits,
+      }),
+    ],
+  );
+
+  return true;
+}
+
 /**
  * Lazy-on-read check for a single E-Prescription (7-day expiry).
+ * Acquires FOR UPDATE on e_prescriptions, restores FEFO reservations on ACTIVE_PICKUP,
+ * transitions status to EXPIRED_7D, and emits a patient notification atomically.
  */
 export async function sweepSinglePrescriptionIfExpired(
-  db: Queryable,
+  dbOrClient: Queryable,
   prescriptionId: string,
   now: Date = new Date(),
 ): Promise<boolean> {
-  const res = await db.query<{ id: string }>(
-    `UPDATE e_prescriptions
-     SET status = 'EXPIRED_7D'
+  // If caller passed a Pool (no release method), manage our own transaction.
+  const isPool =
+    typeof (dbOrClient as Pool).connect === 'function' &&
+    typeof (dbOrClient as PoolClient).release !== 'function';
+  if (isPool) {
+    const client = await (dbOrClient as Pool).connect();
+    try {
+      await client.query('BEGIN');
+      const res = await client.query<{
+        id: string;
+        patient_id: string;
+        pickup_ref_id: string;
+        status: string;
+        expires_at: string | Date;
+      }>(
+        `SELECT id, patient_id, pickup_ref_id, status, expires_at
+         FROM e_prescriptions
+         WHERE id = $1
+         FOR UPDATE`,
+        [prescriptionId],
+      );
+      const rx = res.rows[0];
+      const expired = rx ? await expirePrescriptionInTx(client, rx, now) : false;
+      await client.query('COMMIT');
+      return expired;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  const client = dbOrClient as PoolClient;
+  const res = await client.query<{
+    id: string;
+    patient_id: string;
+    pickup_ref_id: string;
+    status: string;
+    expires_at: string | Date;
+  }>(
+    `SELECT id, patient_id, pickup_ref_id, status, expires_at
+     FROM e_prescriptions
      WHERE id = $1
-       AND status IN ('ISSUED_SIGNED', 'PENDING_KYC', 'KYC_BLOCKED', 'IN_CART_HOLD')
-       AND expires_at <= $2::timestamptz
-     RETURNING id`,
-    [prescriptionId, now.toISOString()],
+     FOR UPDATE`,
+    [prescriptionId],
   );
-  return res.rows.length > 0;
+  const rx = res.rows[0];
+  return rx ? expirePrescriptionInTx(client, rx, now) : false;
 }
 
 /**
@@ -191,18 +367,42 @@ export async function sweepExpiredUnpaidOrders(now: Date = new Date()): Promise<
 }
 
 /**
- * Idempotent periodic sweep for 7-day E-Prescription expiry.
+ * Idempotent periodic sweep for 7-day E-Prescription expiry (including ACTIVE_PICKUP stock release).
  */
 export async function sweepExpiredPrescriptions(now: Date = new Date()): Promise<number> {
-  const res = await pool.query<{ id: string }>(
-    `UPDATE e_prescriptions
-     SET status = 'EXPIRED_7D'
-     WHERE status IN ('ISSUED_SIGNED', 'PENDING_KYC', 'KYC_BLOCKED', 'IN_CART_HOLD')
-       AND expires_at <= $1::timestamptz
-     RETURNING id`,
-    [now.toISOString()],
-  );
-  return res.rows.length;
+  const client = await pool.connect();
+  let expiredCount = 0;
+  try {
+    await client.query('BEGIN');
+    const candidates = await client.query<{
+      id: string;
+      patient_id: string;
+      pickup_ref_id: string;
+      status: string;
+      expires_at: string | Date;
+    }>(
+      `SELECT id, patient_id, pickup_ref_id, status, expires_at
+       FROM e_prescriptions
+       WHERE status = ANY($1::rx_status_enum[])
+         AND expires_at <= $2::timestamptz
+       ORDER BY id ASC
+       LIMIT 50
+       FOR UPDATE SKIP LOCKED`,
+      [RX_EXPIREABLE_STATUSES, now.toISOString()],
+    );
+
+    for (const rx of candidates.rows) {
+      const flipped = await expirePrescriptionInTx(client, rx, now);
+      if (flipped) expiredCount++;
+    }
+    await client.query('COMMIT');
+    return expiredCount;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000;
