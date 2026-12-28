@@ -136,7 +136,9 @@ export interface PrescriptionDetail {
   kycVerified: boolean;
   kycVerifiedAt: string | null;
   kycRequired: boolean;
+  canCompleteKyc?: boolean;
   redeemedAt: string | null;
+  voidReason?: string | null;
   canOrderOnline: boolean;
   canActivatePickup: boolean;
   doctor: {

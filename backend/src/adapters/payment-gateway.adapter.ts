@@ -57,7 +57,7 @@ const BANK_VA_PREFIX: Record<string, { label: string; prefix: string }> = {
   BRI_VA: { label: 'BRI Virtual Account', prefix: '88014' },
 };
 
-function buildDeterministicQrMatrix(seedText: string): number[][] {
+export function buildDeterministicQrMatrix(seedText: string): number[][] {
   const size = 21;
   const grid: number[][] = Array.from({ length: size }, () => Array<number>(size).fill(0));
 

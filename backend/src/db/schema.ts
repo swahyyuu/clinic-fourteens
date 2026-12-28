@@ -623,6 +623,10 @@ export const ePrescriptionItems = pgTable(
     prescribedQty: integer('prescribed_qty').notNull(),
     dosageInstructions: text('dosage_instructions').notNull(),
     reservedBatchId: uuid('reserved_batch_id').references(() => productBatches.id),
+    reservedAllocations: jsonb('reserved_allocations')
+      .$type<Array<{ batchId: string; quantity: number }>>()
+      .notNull()
+      .default([]),
   },
   (t) => [check('chk_rx_items_qty_positive', sql`${t.prescribedQty} > 0`)],
 );

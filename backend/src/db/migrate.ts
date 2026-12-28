@@ -347,8 +347,11 @@ CREATE TABLE IF NOT EXISTS e_prescription_items (
   product_id uuid NOT NULL REFERENCES products(id),
   prescribed_qty int NOT NULL CHECK (prescribed_qty > 0),
   dosage_instructions text NOT NULL,
-  reserved_batch_id uuid REFERENCES product_batches(id)
+  reserved_batch_id uuid REFERENCES product_batches(id),
+  reserved_allocations jsonb NOT NULL DEFAULT '[]'::jsonb
 );
+ALTER TABLE e_prescription_items
+  ADD COLUMN IF NOT EXISTS reserved_allocations jsonb NOT NULL DEFAULT '[]'::jsonb;
 
 CREATE TABLE IF NOT EXISTS kyc_verification_attempts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
