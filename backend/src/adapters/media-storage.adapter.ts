@@ -5,6 +5,7 @@ import { getEnv } from '../config/env.js';
 
 export interface MediaStorageAdapter {
   generateAvatarKey(): string;
+  generateReviewPhotoKey(): string;
   putObject(key: string, data: Buffer): Promise<void>;
   getObject(key: string): Promise<Buffer | null>;
   deleteObject(key: string): Promise<void>;
@@ -29,6 +30,10 @@ export class LocalDiskStorage implements MediaStorageAdapter {
 
   generateAvatarKey(): string {
     return `avatars/${crypto.randomUUID()}.webp`;
+  }
+
+  generateReviewPhotoKey(): string {
+    return `reviews/${crypto.randomUUID()}.webp`;
   }
 
   async putObject(key: string, data: Buffer): Promise<void> {

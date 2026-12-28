@@ -10,8 +10,11 @@ import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
 import { createStealthAdminHook } from './security/stealth-guard.js';
 import { authIdentityRoutes } from './modules/auth-identity/routes.js';
+import { checkoutOrdersRoutes } from './modules/pharmacy-orders/checkout-routes.js';
 import { pharmacyOrdersRoutes } from './modules/pharmacy-orders/routes.js';
+import { prescriptionsKycRoutes } from './modules/prescriptions-kyc/routes.js';
 import { publicSeoRoutes } from './modules/public-seo/routes.js';
+import { startPeriodicExpirySweeps } from './jobs/expiry-sweeps.js';
 
 const GRACEFUL_SHUTDOWN_MS = 15_000;
 
@@ -68,7 +71,7 @@ export async function buildServer() {
   await app.register(multipart, {
     limits: {
       fileSize: MAX_MEDIA_BYTES,
-      files: 1,
+      files: 3,
     },
   });
 
@@ -84,6 +87,8 @@ export async function buildServer() {
   await app.register(publicSeoRoutes);
   await app.register(authIdentityRoutes);
   await app.register(pharmacyOrdersRoutes);
+  await app.register(checkoutOrdersRoutes);
+  await app.register(prescriptionsKycRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({
@@ -135,12 +140,17 @@ export async function buildServer() {
 async function start() {
   const env = getEnv();
   const app = await buildServer();
+  const sweepHandle = startPeriodicExpirySweeps({
+    intervalMs: 60_000,
+    onError: (err) => app.log.error({ err }, 'Periodic expiry sweep failed'),
+  });
 
   let shuttingDown = false;
   const shutdown = async (signal: string) => {
     if (shuttingDown) return;
     shuttingDown = true;
     app.log.info({ signal }, 'Starting graceful shutdown (15s drain)');
+    sweepHandle.stop();
 
     const timer = setTimeout(() => {
       app.log.error('Graceful shutdown timed out; forcing exit');

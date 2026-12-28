@@ -367,6 +367,12 @@ export function StorefrontNavbar({
                     <Link href="/account/wallets" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
                       Linked Wallets
                     </Link>
+                    <Link href="/account/orders" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Orders
+                    </Link>
+                    <Link href="/account/prescriptions" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
+                      Prescriptions
+                    </Link>
                     <div className="my-1 border-t border-cf-border" />
                     <button
                       type="button"

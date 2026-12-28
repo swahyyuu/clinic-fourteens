@@ -18,8 +18,8 @@ const ACCOUNT_LINKS = [
   { href: '/account/security', label: 'Security & PIN', icon: ShieldCheck, built: true },
   { href: '/account/addresses', label: 'Addresses', icon: MapPin, built: true },
   { href: '/account/wallets', label: 'Linked Wallets', icon: Wallet, built: true },
-  { href: '/account/orders', label: 'Orders', icon: ClipboardList, built: false },
-  { href: '/account/prescriptions', label: 'Prescriptions', icon: FileSignature, built: false },
+  { href: '/account/orders', label: 'Orders', icon: ClipboardList, built: true },
+  { href: '/account/prescriptions', label: 'Prescriptions', icon: FileSignature, built: true },
   { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: true },
 ] as const;
 

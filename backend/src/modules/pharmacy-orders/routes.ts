@@ -611,7 +611,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         return sendUniformNotFound(reply);
       }
 
-      const [stockRes, earliestBatchRes] = await Promise.all([
+      const [stockRes, earliestBatchRes, reviewsRes] = await Promise.all([
         pool.query<{ available: string }>(
           `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
            FROM product_batches
@@ -632,6 +632,25 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            ORDER BY expiry_date ASC, id ASC
            LIMIT 1`,
           [p.id, todayWib],
+        ),
+        pool.query<{
+          id: string;
+          rating: number;
+          comment: string;
+          photo_media_keys: string[];
+          created_at: string | Date;
+          reviewer_name: string;
+          reviewer_role: string;
+        }>(
+          `SELECT
+             pr.id, pr.rating, pr.comment, pr.photo_media_keys, pr.created_at,
+             u.full_name AS reviewer_name, u.role AS reviewer_role
+           FROM product_reviews pr
+           JOIN users u ON u.id = pr.user_id
+           WHERE pr.product_id = $1
+           ORDER BY pr.created_at DESC
+           LIMIT 50`,
+          [p.id],
         ),
       ]);
 
@@ -747,6 +766,22 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         isObatTerbatas,
         isObatKeras,
         recommendedSpecialists,
+        reviews: reviewsRes.rows.map((r) => ({
+          id: r.id,
+          reviewerName: r.reviewer_name,
+          isVerifiedPurchase: true,
+          isDoctorBadge: r.reviewer_role === 'DOCTOR',
+          rating: r.rating,
+          comment: r.comment,
+          photoUrls: Array.isArray(r.photo_media_keys)
+            ? r.photo_media_keys
+                .map((k) => k.split('/').pop())
+                .filter((name): name is string => Boolean(name && /^[0-9a-f-]+\.webp$/.test(name)))
+                .map((name) => `/api/public/reviews/media/${name}`)
+            : [],
+          createdAt: new Date(r.created_at).toISOString(),
+          createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
+        })),
       });
     },
   );
