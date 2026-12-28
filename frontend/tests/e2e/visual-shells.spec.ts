@@ -30,11 +30,14 @@ async function assertCleanCopy(page: Page): Promise<void> {
 }
 
 async function assertAxeClean(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
+    await new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
     const finite = document
-      .getAnimations()
+      .getAnimations({ subtree: true })
       .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
-    return Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+    await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
   });
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])

@@ -640,6 +640,39 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
     });
     expect(postPaidCancel.statusCode).toBe(409);
+
+    // Wave 1.4 regression: unpaid order CANCEL explicitly reverts a still-valid <7d Path A Rx to ISSUED_SIGNED
+    const cancelRxId = await seedPrescription({ patientId: budi.userId, kycVerified: true, qty: 1 });
+    const addCancelRx = await app.inject({
+      method: 'POST',
+      url: `/api/prescriptions/${cancelRxId}/add-to-cart`,
+      headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
+    });
+    expect(addCancelRx.statusCode).toBe(200);
+    const cancelOrdRes = await app.inject({
+      method: 'POST',
+      url: '/api/checkout/orders',
+      headers: {
+        cookie: cookieHeader(budi.cookies),
+        'x-csrf-token': budi.csrf,
+        'idempotency-key': crypto.randomUUID(),
+      },
+      payload: { fulfillmentMode: 'CLINIC_SELF_PICKUP', paymentMethod: 'QRIS' },
+    });
+    expect(cancelOrdRes.statusCode).toBe(201);
+    const cancelOrd = cancelOrdRes.json() as { order: { id: string } };
+    createdOrderIds.push(cancelOrd.order.id);
+    const cancelUnpaidRes = await app.inject({
+      method: 'POST',
+      url: `/api/account/orders/${cancelOrd.order.id}/cancel-unpaid`,
+      headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
+    });
+    expect(cancelUnpaidRes.statusCode).toBe(200);
+    const rxRevertedOnCancel = await adminDb.query<{ status: string }>(
+      `SELECT status FROM e_prescriptions WHERE id = $1`,
+      [cancelRxId],
+    );
+    expect(rxRevertedOnCancel.rows[0]!.status).toBe('ISSUED_SIGNED');
   });
 
   it('verifies HMAC webhooks, deduplicates replays, rejects bad/stale sigs & raises late-callback alert', async () => {

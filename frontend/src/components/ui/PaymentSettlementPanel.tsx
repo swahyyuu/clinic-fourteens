@@ -11,12 +11,14 @@ import type { PaymentInstruction } from '@/lib/pharmacy-api';
 interface PaymentSettlementPanelProps {
   paymentId: string;
   instruction: PaymentInstruction;
-  onSettled: (orderId: string, orderRef: string) => void;
+  finalityNotice?: string;
+  onSettled: (targetId: string, targetRef: string) => void;
 }
 
 export function PaymentSettlementPanel({
   paymentId,
   instruction,
+  finalityNotice,
   onSettled,
 }: PaymentSettlementPanelProps) {
   const [confirmKey] = useState(() =>
@@ -55,8 +57,10 @@ export function PaymentSettlementPanel({
 
     const res = await apiRequest<{
       confirmed: boolean;
-      orderId: string;
-      orderRef: string;
+      orderId?: string;
+      orderRef?: string;
+      sessionId?: string;
+      sessionRef?: string;
     }>(`/api/payments/${paymentId}/confirm`, {
       method: 'POST',
       headers: {
@@ -74,7 +78,10 @@ export function PaymentSettlementPanel({
     setCardNumber('');
     setCardExpiry('');
     setCardCvv('');
-    onSettled(res.data.orderId, res.data.orderRef);
+    onSettled(
+      res.data.sessionId ?? res.data.orderId ?? '',
+      res.data.sessionRef ?? res.data.orderRef ?? instruction.orderRef,
+    );
   };
 
   return (
@@ -223,8 +230,8 @@ export function PaymentSettlementPanel({
       >
         <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
         <span>
-          Paid Finality: Once payment is completed, orders cannot be cancelled or refunded in
-          Clinic Fourteens.
+          {finalityNotice ??
+            'Paid Finality: Once payment is completed, orders cannot be cancelled or refunded in Clinic Fourteens.'}
         </span>
       </div>
 

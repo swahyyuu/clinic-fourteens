@@ -37,6 +37,7 @@ import {
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
 import { getWibClock } from '../public-seo/helpers.js';
+import { settleLiveChatPaymentInTx } from '../live-chat/settlement.js';
 import {
   calculateCartTotalsAndCoupon,
   formatDateOnly,
@@ -1065,9 +1066,10 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           id: string;
           user_id: string;
           method: PaymentMethod;
+          target_type: string;
           target_id: string;
         }>(
-          `SELECT id, user_id, method, target_id FROM payment_transactions WHERE id = $1 LIMIT 1`,
+          `SELECT id, user_id, method, target_type, target_id FROM payment_transactions WHERE id = $1 LIMIT 1`,
           [parsedId.data],
         );
         const ownerRow = ownerRes.rows[0];
@@ -1090,6 +1092,55 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
               message: cardCheck.reason ?? 'Invalid card details.',
             });
           }
+        }
+
+        if (ownerRow.target_type === 'LIVE_CHAT') {
+          const chatOutcome = await settleLiveChatPaymentInTx(client, {
+            paymentTxId: ownerRow.id,
+            actorId: ctx.userId,
+            actorRole: ctx.role,
+            source: 'USER_CONFIRM',
+          });
+
+          if (chatOutcome.kind === 'DOCTOR_BUSY') {
+            await client.query('COMMIT');
+            return reply.code(409).send({
+              error: 'DOCTOR_BUSY',
+              message: chatOutcome.message,
+              status: 'PAYMENT_FAILED',
+            });
+          }
+
+          if (chatOutcome.kind === 'NOT_SETTLEABLE') {
+            await client.query('COMMIT');
+            return reply.code(409).send({
+              error: 'CONFLICT',
+              message: chatOutcome.message,
+              status: chatOutcome.status,
+            });
+          }
+
+          const chatResponse = {
+            confirmed: true,
+            targetType: 'LIVE_CHAT',
+            outcome: chatOutcome.kind,
+            sessionId: chatOutcome.sessionId,
+            sessionRef: chatOutcome.sessionRef,
+            sessionStatus:
+              chatOutcome.kind === 'SETTLED' ? chatOutcome.sessionStatus : 'WAITING_DOCTOR',
+          };
+
+          await client.query('COMMIT');
+          await storeIdempotencyResponse({
+            actorId: ctx.userId,
+            httpMethod: req.method,
+            routeTemplate: req.routeOptions?.url ?? req.url,
+            key: idemp.key,
+            bodyHash: idemp.bodyHash,
+            responseStatus: 200,
+            responseBody: chatResponse,
+          });
+          return reply.code(200).send(chatResponse);
         }
 
         const outcome = await settleOrderPaymentInTx(client, {
@@ -1197,11 +1248,13 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         await client.query('BEGIN');
         const payRes = await client.query<{
           id: string;
+          target_type: string;
           method: PaymentMethod;
           provider_event_id: string | null;
-        }>(`SELECT id, method, provider_event_id FROM payment_transactions WHERE id = $1 LIMIT 1`, [
-          paymentId,
-        ]);
+        }>(
+          `SELECT id, target_type, method, provider_event_id FROM payment_transactions WHERE id = $1 LIMIT 1`,
+          [paymentId],
+        );
         const pay = payRes.rows[0];
         if (!pay) {
           await client.query('ROLLBACK');
@@ -1227,13 +1280,22 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           return reply.code(200).send({ received: true, outcome: 'FAILED_RECORDED' });
         }
 
-        const outcome = await settleOrderPaymentInTx(client, {
-          paymentTxId: pay.id,
-          actorId: null,
-          actorRole: 'WEBHOOK',
-          providerEventId: eventId,
-          source: 'WEBHOOK',
-        });
+        const outcome =
+          pay.target_type === 'LIVE_CHAT'
+            ? await settleLiveChatPaymentInTx(client, {
+                paymentTxId: pay.id,
+                actorId: null,
+                actorRole: 'WEBHOOK',
+                providerEventId: eventId,
+                source: 'WEBHOOK',
+              })
+            : await settleOrderPaymentInTx(client, {
+                paymentTxId: pay.id,
+                actorId: null,
+                actorRole: 'WEBHOOK',
+                providerEventId: eventId,
+                source: 'WEBHOOK',
+              });
 
         await client.query('COMMIT');
         return reply.code(200).send({

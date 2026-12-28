@@ -313,14 +313,24 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
                       >
                         View Profile
                       </Link>
-                      <Link
-                        href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&productId=${encodeURIComponent(product.id)}`}
-                        prefetch={false}
-                        className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-                      >
-                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Consult</span>
-                      </Link>
+                      {doc.availabilityStatus === 'BUSY' || doc.availabilityStatus === 'OFFLINE' ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-semibold text-cf-muted"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>{doc.availabilityStatus === 'BUSY' ? 'Busy (5/5)' : 'Offline'}</span>
+                        </button>
+                      ) : (
+                        <Link
+                          href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&type=OBAT_KERAS_PRODUCT&productId=${encodeURIComponent(product.id)}`}
+                          className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Consult</span>
+                        </Link>
+                      )}
                     </div>
                   </div>
                 </div>
