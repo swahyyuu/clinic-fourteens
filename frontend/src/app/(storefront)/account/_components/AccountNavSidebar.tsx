@@ -20,7 +20,7 @@ const ACCOUNT_LINKS = [
   { href: '/account/wallets', label: 'Linked Wallets', icon: Wallet, built: true },
   { href: '/account/orders', label: 'Orders', icon: ClipboardList, built: false },
   { href: '/account/prescriptions', label: 'Prescriptions', icon: FileSignature, built: false },
-  { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: false },
+  { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: true },
 ] as const;
 
 export function AccountNavSidebar({ isDoctor }: { isDoctor: boolean }) {

@@ -50,12 +50,14 @@ export function StorefrontNavbar({
   const [bellOpen, setBellOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
+  const [liveCartCount, setLiveCartCount] = useState<number | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const bellRef = useRef<HTMLDivElement | null>(null);
   const accountRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
+  const activeCartCount = liveCartCount !== null ? liveCartCount : cartCount;
   const activeIsDoctor = isDoctor || Boolean(sessionUser?.doctorBadge);
   const activeUserLabel =
     userLabel ??
@@ -65,13 +67,33 @@ export function StorefrontNavbar({
 
   useEffect(() => {
     let cancelled = false;
-    void fetchCurrentUser().then((user) => {
-      if (!cancelled) setSessionUser(user);
+    void fetchCurrentUser().then(async (user) => {
+      if (cancelled) return;
+      setSessionUser(user);
+      if (!user) {
+        setLiveCartCount(0);
+        return;
+      }
+      const cartRes = await apiRequest<{ totalQuantity?: number }>('/api/cart');
+      if (!cancelled && cartRes.ok && typeof cartRes.data?.totalQuantity === 'number') {
+        setLiveCartCount(cartRes.data.totalQuantity);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [pathname]);
+
+  useEffect(() => {
+    const onCartUpdated = (event: Event) => {
+      const custom = event as CustomEvent<{ totalQuantity?: number }>;
+      if (typeof custom.detail?.totalQuantity === 'number') {
+        setLiveCartCount(custom.detail.totalQuantity);
+      }
+    };
+    window.addEventListener('cf:cart-updated', onCartUpdated);
+    return () => window.removeEventListener('cf:cart-updated', onCartUpdated);
+  }, []);
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 16);
@@ -109,6 +131,7 @@ export function StorefrontNavbar({
     setLoggingOut(true);
     await apiRequest('/api/auth/logout', { method: 'POST' });
     setSessionUser(null);
+    setLiveCartCount(0);
     setAccountMenuOpen(false);
     setMobileOpen(false);
     setLoggingOut(false);
@@ -227,7 +250,6 @@ export function StorefrontNavbar({
 
             <Link
               href="/account/wishlist"
-              prefetch={false}
               aria-label="Wishlist"
               className="hidden h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan sm:inline-flex"
             >
@@ -284,14 +306,16 @@ export function StorefrontNavbar({
 
             <Link
               href="/cart"
-              prefetch={false}
-              aria-label={`Shopping cart (${cartCount} items)`}
+              aria-label={`Shopping cart (${activeCartCount} items)`}
               className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
             >
               <ShoppingCart className="h-4 w-4" aria-hidden="true" />
-              {cartCount > 0 ? (
-                <span className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-navy px-1 font-mono text-[10px] font-semibold leading-none text-white tabular-nums">
-                  {cartCount}
+              {activeCartCount > 0 ? (
+                <span
+                  data-testid="navbar-cart-count"
+                  className="absolute right-0.5 top-0.5 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-navy px-1 font-mono text-[10px] font-semibold leading-none text-white tabular-nums"
+                >
+                  {activeCartCount}
                 </span>
               ) : null}
             </Link>
@@ -430,7 +454,6 @@ export function StorefrontNavbar({
               })}
               <Link
                 href="/account/wishlist"
-                prefetch={false}
                 className="rounded-md px-3 py-2.5 text-sm font-medium text-cf-ink hover:bg-cf-cyan/60"
               >
                 Wishlist
