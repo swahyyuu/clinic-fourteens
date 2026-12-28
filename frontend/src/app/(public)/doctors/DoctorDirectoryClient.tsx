@@ -259,9 +259,18 @@ export function DoctorDirectoryClient({
                       <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>Chat Busy (5/5)</span>
                     </button>
+                  ) : doctor.availabilityStatus === 'OFFLINE' ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted cursor-not-allowed"
+                    >
+                      <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Offline</span>
+                    </button>
                   ) : (
                     <Link
-                      href={`/login?next=${encodeURIComponent(`/doctors/${doctor.id}`)}`}
+                      href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
                       className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-2 text-xs font-semibold text-cf-umber hover:bg-cf-apricot-hover"
                     >
                       <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />

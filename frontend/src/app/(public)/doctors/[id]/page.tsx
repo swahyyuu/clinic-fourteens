@@ -90,9 +90,18 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
                 <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
                 <span>Busy (5/5 Chats)</span>
               </button>
+            ) : doctor.availabilityStatus === 'OFFLINE' ? (
+              <button
+                type="button"
+                disabled
+                className="inline-flex items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-sm font-semibold text-cf-muted cursor-not-allowed"
+              >
+                <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
+                <span>Offline</span>
+              </button>
             ) : (
               <Link
-                href={`/login?next=${encodeURIComponent(`/doctors/${doctor.id}`)}`}
+                href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
                 className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-apricot px-5 py-2.5 text-sm font-semibold text-cf-umber hover:bg-cf-apricot-hover"
               >
                 <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
@@ -100,7 +109,8 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
               </Link>
             )}
             <Link
-              href={`/login?next=${encodeURIComponent('/appointments')}`}
+              href={`/doctors/${doctor.id}/book`}
+              prefetch={false}
               className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy hover:bg-cf-sky-hover"
             >
               <CalendarClock className="h-4 w-4" aria-hidden="true" />

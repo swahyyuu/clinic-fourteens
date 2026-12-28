@@ -205,6 +205,191 @@ export async function sweepExpiredPrescriptions(now: Date = new Date()): Promise
   return res.rows.length;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export interface ChatLifecycleRow {
+  id: string;
+  status: string;
+  created_at: string | Date;
+  consult_end_at: string | Date | null;
+  doctor_closed_at: string | Date | null;
+  patient_closed_at: string | Date | null;
+  has_e_prescription: boolean;
+}
+
+/**
+ * Evaluates all 3 live-chat time-driven transitions inside an active transaction
+ * that already holds FOR UPDATE on the consultation_sessions row:
+ *  a) PENDING_PAYMENT > 24h -> EXPIRED_UNPAID (+ expires pending LIVE_CHAT payment_transactions)
+ *  b) ACTIVE where now >= consult_end_at -> WRAP_UP (sets wrap_up_at = consult_end_at)
+ *  c) DOCTOR_CLOSE_PENDING where now >= doctor_closed_at + 24h -> CLOSED_AUTO_24H
+ * Writes immutable metadata-only row to live_chat_audit (zero message text or symptom URLs).
+ */
+export async function sweepSingleChatInTx(
+  client: PoolClient,
+  session: ChatLifecycleRow,
+  now: Date = new Date(),
+): Promise<{ changed: boolean; nextStatus: string }> {
+  const nowMs = now.getTime();
+  const nowIso = now.toISOString();
+
+  if (
+    session.status === 'PENDING_PAYMENT' &&
+    new Date(session.created_at).getTime() + DAY_MS <= nowMs
+  ) {
+    await client.query(
+      `UPDATE payment_transactions
+       SET status = 'EXPIRED'
+       WHERE target_type = 'LIVE_CHAT' AND target_id = $1 AND status IN ('INITIATED', 'PENDING')`,
+      [session.id],
+    );
+    await client.query(
+      `UPDATE consultation_sessions
+       SET status = 'EXPIRED_UNPAID', updated_at = now()
+       WHERE id = $1`,
+      [session.id],
+    );
+    await client.query(
+      `INSERT INTO live_chat_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
+       VALUES (NULL, 'SYSTEM', $1, 'CHAT_EXPIRED_UNPAID', 'SUCCESS', $2::jsonb, $3::jsonb, $4::jsonb)`,
+      [
+        session.id,
+        JSON.stringify({ status: session.status }),
+        JSON.stringify({ status: 'EXPIRED_UNPAID' }),
+        JSON.stringify({ hasEPrescription: session.has_e_prescription }),
+      ],
+    );
+    return { changed: true, nextStatus: 'EXPIRED_UNPAID' };
+  }
+
+  if (
+    session.status === 'ACTIVE' &&
+    session.consult_end_at &&
+    new Date(session.consult_end_at).getTime() <= nowMs
+  ) {
+    const wrapAtIso = new Date(session.consult_end_at).toISOString();
+    await client.query(
+      `UPDATE consultation_sessions
+       SET status = 'WRAP_UP', wrap_up_at = $2::timestamptz, updated_at = now()
+       WHERE id = $1`,
+      [session.id, wrapAtIso],
+    );
+    await client.query(
+      `INSERT INTO live_chat_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
+       VALUES (NULL, 'SYSTEM', $1, 'CHAT_ENTERED_WRAP_UP', 'SUCCESS', $2::jsonb, $3::jsonb, $4::jsonb)`,
+      [
+        session.id,
+        JSON.stringify({ status: session.status }),
+        JSON.stringify({ status: 'WRAP_UP', wrapUpAt: wrapAtIso }),
+        JSON.stringify({ wrapUpAt: wrapAtIso, hasEPrescription: session.has_e_prescription }),
+      ],
+    );
+    return { changed: true, nextStatus: 'WRAP_UP' };
+  }
+
+  if (
+    session.status === 'DOCTOR_CLOSE_PENDING' &&
+    session.doctor_closed_at &&
+    new Date(session.doctor_closed_at).getTime() + DAY_MS <= nowMs
+  ) {
+    await client.query(
+      `UPDATE consultation_sessions
+       SET status = 'CLOSED_AUTO_24H',
+           closed_at = $2::timestamptz,
+           closure_reason = 'CLOSED_AUTO_24H',
+           updated_at = now()
+       WHERE id = $1`,
+      [session.id, nowIso],
+    );
+    await client.query(
+      `INSERT INTO live_chat_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
+       VALUES (NULL, 'SYSTEM', $1, 'CHAT_CLOSED_AUTO_24H', 'SUCCESS', $2::jsonb, $3::jsonb, $4::jsonb)`,
+      [
+        session.id,
+        JSON.stringify({ status: session.status }),
+        JSON.stringify({ status: 'CLOSED_AUTO_24H', closureReason: 'CLOSED_AUTO_24H' }),
+        JSON.stringify({
+          doctorClosedFirst: true,
+          firstClosedBy: 'DOCTOR',
+          doctorClosedAt: new Date(session.doctor_closed_at).toISOString(),
+          closedAt: nowIso,
+          closureReason: 'CLOSED_AUTO_24H',
+          hasEPrescription: session.has_e_prescription,
+        }),
+      ],
+    );
+    return { changed: true, nextStatus: 'CLOSED_AUTO_24H' };
+  }
+
+  return { changed: false, nextStatus: session.status };
+}
+
+/**
+ * Lazy-on-read lifecycle check for a single live chat session.
+ */
+export async function sweepSingleChatIfDue(
+  sessionId: string,
+  now: Date = new Date(),
+): Promise<{ changed: boolean; nextStatus: string | null }> {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const res = await client.query<ChatLifecycleRow>(
+      `SELECT id, status, created_at, consult_end_at, doctor_closed_at, patient_closed_at, has_e_prescription
+       FROM consultation_sessions
+       WHERE id = $1
+       FOR UPDATE`,
+      [sessionId],
+    );
+    const row = res.rows[0];
+    if (!row) {
+      await client.query('COMMIT');
+      return { changed: false, nextStatus: null };
+    }
+    const result = await sweepSingleChatInTx(client, row, now);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Idempotent periodic sweep for all due live-chat lifecycle transitions.
+ */
+export async function sweepLiveChatLifecycles(now: Date = new Date()): Promise<number> {
+  const client = await pool.connect();
+  let changedCount = 0;
+  try {
+    await client.query('BEGIN');
+    const candidates = await client.query<ChatLifecycleRow>(
+      `SELECT id, status, created_at, consult_end_at, doctor_closed_at, patient_closed_at, has_e_prescription
+       FROM consultation_sessions
+       WHERE (status = 'PENDING_PAYMENT' AND created_at <= $1::timestamptz - INTERVAL '24 hours')
+          OR (status = 'ACTIVE' AND consult_end_at IS NOT NULL AND consult_end_at <= $1::timestamptz)
+          OR (status = 'DOCTOR_CLOSE_PENDING' AND doctor_closed_at IS NOT NULL AND doctor_closed_at <= $1::timestamptz - INTERVAL '24 hours')
+       ORDER BY id ASC
+       LIMIT 100
+       FOR UPDATE SKIP LOCKED`,
+      [now.toISOString()],
+    );
+    for (const row of candidates.rows) {
+      const outcome = await sweepSingleChatInTx(client, row, now);
+      if (outcome.changed) changedCount++;
+    }
+    await client.query('COMMIT');
+    return changedCount;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export interface SweepHandle {
   stop: () => void;
 }
@@ -222,6 +407,7 @@ export function startPeriodicExpirySweeps(options?: {
     try {
       await sweepExpiredUnpaidOrders();
       await sweepExpiredPrescriptions();
+      await sweepLiveChatLifecycles();
     } catch (err) {
       options?.onError?.(err);
     } finally {

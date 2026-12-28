@@ -61,6 +61,13 @@ describe('Macro-boundary DIP adapters', () => {
     await expect(storage.putObject('../escape.webp', payload)).rejects.toThrow();
     await expect(storage.getObject('../../etc/passwd')).resolves.toBeNull();
     await expect(storage.getObject('avatars/valid\0.webp')).resolves.toBeNull();
+
+    const symptomKey = storage.generateSymptomImageKey();
+    expect(symptomKey).toMatch(/^symptoms\/[0-9a-f-]+\.webp$/);
+    await storage.putObject(symptomKey, payload);
+    expect((await storage.getObject(symptomKey))?.equals(payload)).toBe(true);
+    await storage.deleteObject(symptomKey);
+    expect(await storage.getObject(symptomKey)).toBeNull();
   });
 
   it('issues realistic wallet link tokens with zero banned copy', async () => {
