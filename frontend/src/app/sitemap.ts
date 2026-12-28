@@ -30,6 +30,13 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.8,
   }));
 
+  const productEntries: MetadataRoute.Sitemap = (data.data.products ?? []).map((product) => ({
+    url: `${origin}/pharmacy/${product.slug}`,
+    lastModified: new Date(product.updatedAt),
+    changeFrequency: 'daily',
+    priority: 0.85,
+  }));
+
   const doctorEntries: MetadataRoute.Sitemap = data.data.doctors.map((doctor) => ({
     url: `${origin}/doctors/${doctor.id}`,
     lastModified: new Date(doctor.updatedAt),
@@ -37,5 +44,5 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     priority: 0.7,
   }));
 
-  return [...staticRoutes, ...articleEntries, ...doctorEntries];
+  return [...staticRoutes, ...productEntries, ...articleEntries, ...doctorEntries];
 }

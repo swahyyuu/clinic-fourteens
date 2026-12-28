@@ -10,6 +10,7 @@ import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
 import { createStealthAdminHook } from './security/stealth-guard.js';
 import { authIdentityRoutes } from './modules/auth-identity/routes.js';
+import { pharmacyOrdersRoutes } from './modules/pharmacy-orders/routes.js';
 import { publicSeoRoutes } from './modules/public-seo/routes.js';
 
 const GRACEFUL_SHUTDOWN_MS = 15_000;
@@ -82,6 +83,7 @@ export async function buildServer() {
 
   await app.register(publicSeoRoutes);
   await app.register(authIdentityRoutes);
+  await app.register(pharmacyOrdersRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({
