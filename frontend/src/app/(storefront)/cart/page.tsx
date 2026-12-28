@@ -39,7 +39,6 @@ export default function CartPage() {
   const [couponInput, setCouponInput] = useState('');
   const [busyItemId, setBusyItemId] = useState<string | null>(null);
   const [couponBusy, setCouponBusy] = useState(false);
-  const [checkoutNotice, setCheckoutNotice] = useState(false);
 
   const [removeTarget, setRemoveTarget] = useState<CartLineItem | null>(null);
   const [clearCartOpen, setClearCartOpen] = useState(false);
@@ -457,25 +456,24 @@ export default function CartPage() {
                       </div>
                     </dl>
 
-                    <button
-                      type="button"
-                      disabled={cart.hasStockWarning}
-                      onClick={() => setCheckoutNotice(true)}
-                      className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
-                    >
-                      <ShoppingBag className="h-4 w-4" aria-hidden="true" />
-                      <span>Proceed to Checkout</span>
-                    </button>
-
-                    {checkoutNotice ? (
-                      <div
-                        role="status"
-                        className="mt-3 rounded-md border border-[#F5C690] bg-cf-apricot px-3.5 py-2.5 text-xs text-cf-umber"
+                    {cart.hasStockWarning ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="mt-5 inline-flex w-full cursor-not-allowed items-center justify-center gap-2 rounded-pill bg-slate-200 px-5 py-2.5 text-sm font-semibold text-slate-600"
                       >
-                        Checkout shipping selection and Paid Finality payment confirmation are
-                        scheduled for the next release wave. Your server-validated cart is saved.
-                      </div>
-                    ) : null}
+                        <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                        <span>Proceed to Checkout</span>
+                      </button>
+                    ) : (
+                      <Link
+                        href="/checkout"
+                        className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                      >
+                        <ShoppingBag className="h-4 w-4" aria-hidden="true" />
+                        <span>Proceed to Checkout</span>
+                      </Link>
+                    )}
                   </div>
                 </aside>
               </div>

@@ -1,5 +1,166 @@
-import type { DrugClassification } from '@clinic-fourteens/shared';
+import type { DrugClassification, FulfillmentMode, PaymentMethod } from '@clinic-fourteens/shared';
 import type { ComputedDoctorStatus } from './public-api';
+
+export type FulfillmentOptionCode =
+  | 'REGULAR_COURIER'
+  | 'INSTANT_SAMEDAY'
+  | 'CLINIC_SELF_PICKUP';
+
+export interface ShippingRateOption {
+  code: FulfillmentOptionCode;
+  providerSlot: FulfillmentMode;
+  courierCode: string;
+  label: string;
+  description: string;
+  etaLabel: string;
+  feeIdr: string;
+  available: boolean;
+  unavailableReason: string | null;
+}
+
+export interface PaymentInstruction {
+  kind: 'LINKED_EWALLET' | 'QRIS' | 'BANK_VA' | 'CARD';
+  method: PaymentMethod;
+  amountIdr: string;
+  orderRef: string;
+  providerLabel: string;
+  qrPayload?: string;
+  qrMatrix?: number[][];
+  vaNumber?: string;
+  instructions: string;
+}
+
+export interface ProductReviewItem {
+  id: string;
+  reviewerName: string;
+  isVerifiedPurchase: boolean;
+  isDoctorBadge: boolean;
+  rating: number;
+  comment: string;
+  photoUrls: string[];
+  createdAt: string;
+  createdAtWib: string;
+}
+
+export interface OrderSummaryItem {
+  id: string;
+  orderRef: string;
+  fulfillmentMode: FulfillmentOptionCode;
+  trackingNumber: string | null;
+  grandTotalIdr: string;
+  status: string;
+  hasPrescription: boolean;
+  itemCount: number;
+  paymentMethod: PaymentMethod | null;
+  paymentExpiresAt: string | null;
+  paidAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  createdAtWib: string;
+}
+
+export interface OrderDetailItem {
+  id: string;
+  productId: string;
+  slug: string;
+  name: string;
+  bpomNie: string;
+  batchLotCode: string;
+  batchExpiryDate: string;
+  quantity: number;
+  unitPriceIdr: string;
+  lineTotalIdr: string;
+  isObatKeras: boolean;
+  classificationCode: DrugClassification;
+  reviewed: boolean;
+  reviewRating: number | null;
+}
+
+export interface OrderDetail {
+  id: string;
+  orderRef: string;
+  prescriptionId: string | null;
+  fulfillmentMode: FulfillmentOptionCode;
+  courierCode: string | null;
+  trackingNumber: string | null;
+  shippingAddress: {
+    label?: string;
+    recipientName?: string;
+    maskedPhone?: string;
+    province?: string;
+    city?: string;
+    district?: string;
+    postalCode?: string;
+    streetSummary?: string;
+    courierNotes?: string | null;
+  } | null;
+  otcSubtotalIdr: string;
+  rxSubtotalIdr: string;
+  couponDiscountIdr: string;
+  shippingFeeIdr: string;
+  grandTotalIdr: string;
+  status: string;
+  canCancelUnpaid: boolean;
+  canConfirmReceived: boolean;
+  canReview: boolean;
+  paymentExpiresAt: string | null;
+  paidAt: string | null;
+  paidAtWib: string | null;
+  completedAt: string | null;
+  completedAtWib: string | null;
+  createdAt: string;
+  createdAtWib: string;
+  payment: {
+    id: string;
+    method: PaymentMethod;
+    amountIdr: string;
+    status: string;
+    paidAt: string | null;
+  } | null;
+  paymentInstruction: PaymentInstruction | null;
+  items: OrderDetailItem[];
+}
+
+export interface PrescriptionDetail {
+  id: string;
+  pickupRefId: string;
+  status: string;
+  hasObatKeras: boolean;
+  clinicalNotes: string | null;
+  issuedAt: string;
+  issuedAtWib: string;
+  expiresAt: string;
+  expiresAtWib: string;
+  signingKeyId: string;
+  signatureVerified: boolean;
+  kycVerified: boolean;
+  kycVerifiedAt: string | null;
+  kycRequired: boolean;
+  redeemedAt: string | null;
+  canOrderOnline: boolean;
+  canActivatePickup: boolean;
+  doctor: {
+    id: string;
+    fullName: string;
+    specialty: string;
+    strNumber: string;
+    strValidityLabel: string;
+    sipNumber: string;
+    sipExpiryDate: string;
+  };
+  items: Array<{
+    id: string;
+    productId: string;
+    slug: string;
+    name: string;
+    priceIdr: string;
+    bpomNie: string;
+    classification: { code: DrugClassification; label: string };
+    prescribedQty: number;
+    dosageInstructions: string;
+    availableStock: number;
+  }>;
+}
 
 export interface PharmacyCatalogItem {
   id: string;
@@ -90,6 +251,7 @@ export interface PharmacyProductDetail {
   isObatTerbatas: boolean;
   isObatKeras: boolean;
   recommendedSpecialists: RecommendedSpecialist[];
+  reviews?: ProductReviewItem[];
 }
 
 export interface WishlistItem {

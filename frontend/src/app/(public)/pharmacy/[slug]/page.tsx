@@ -365,7 +365,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
         </div>
       </section>
 
-      {/* Verified Reviews (Empty State Ready for Wave 1.4) */}
+      {/* Verified Customer Reviews */}
       <section aria-labelledby="verified-reviews-heading" className="mt-8">
         <div className="flex items-center justify-between gap-2">
           <h2
@@ -379,11 +379,66 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
           </span>
         </div>
         <div className="mt-4">
-          <EmptyState
-            icon={<Star className="h-5 w-5" aria-hidden="true" />}
-            title="No verified reviews yet"
-            description="Reviews can be submitted by patients once their completed order containing this medicine is confirmed received."
-          />
+          {product.reviews && product.reviews.length > 0 ? (
+            <ul className="space-y-3" aria-label="Customer reviews">
+              {product.reviews.map((rev) => (
+                <li
+                  key={rev.id}
+                  className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-bold text-cf-ink">
+                        {rev.reviewerName}
+                      </span>
+                      {rev.isVerifiedPurchase ? (
+                        <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[10px] font-semibold text-[#14532D]">
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          <span>Verified Purchase</span>
+                        </span>
+                      ) : null}
+                      {rev.isDoctorBadge ? (
+                        <span className="rounded-pill bg-cf-cyan px-2 py-0.5 text-[10px] font-semibold text-cf-navy">
+                          Doctor
+                        </span>
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-cf-muted">
+                      <span
+                        aria-label={`${rev.rating} out of 5 stars`}
+                        className="inline-flex items-center gap-0.5 font-mono font-semibold text-cf-umber tabular-nums"
+                      >
+                        <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{rev.rating}/5</span>
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums">{rev.createdAtWib}</span>
+                    </div>
+                  </div>
+                  <p className="mt-2 text-sm leading-relaxed text-cf-ink">{rev.comment}</p>
+                  {rev.photoUrls.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {rev.photoUrls.map((url) => (
+                        <img
+                          key={url}
+                          src={url}
+                          alt={`Review photo by ${rev.reviewerName}`}
+                          width={96}
+                          height={96}
+                          className="h-24 w-24 rounded-md border border-cf-border object-cover"
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <EmptyState
+              icon={<Star className="h-5 w-5" aria-hidden="true" />}
+              title="No verified reviews yet"
+              description="Reviews can be submitted by patients once their completed order containing this medicine is confirmed received."
+            />
+          )}
         </div>
       </section>
     </div>

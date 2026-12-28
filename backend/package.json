@@ -12,8 +12,8 @@
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
     "test:unit": "vitest run tests/unit/",
-    "test:integration": "vitest run tests/integration/",
-    "test:prod": "vitest run tests/unit/ tests/integration/"
+    "test:integration": "vitest run tests/integration/ --no-file-parallelism",
+    "test:prod": "vitest run tests/unit/ && vitest run tests/integration/ --no-file-parallelism"
   },
   "dependencies": {
     "@clinic-fourteens/shared": "*",
