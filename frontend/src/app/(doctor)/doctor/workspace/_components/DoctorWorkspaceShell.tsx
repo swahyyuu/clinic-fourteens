@@ -68,7 +68,7 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
       label: 'Notifications',
       icon: Bell,
       exact: false,
-      prefetch: false,
+      prefetch: true,
     },
   ];
 

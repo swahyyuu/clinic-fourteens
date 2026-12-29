@@ -120,19 +120,25 @@ export const APPOINTMENT_STATUSES = [
 export type AppointmentStatus = (typeof APPOINTMENT_STATUSES)[number];
 
 export const TICKET_CATEGORIES = [
-  'ORDER_FULFILLMENT',
-  'LIVE_CHAT_CLINICAL',
-  'APPOINTMENT',
-  'E_PRESCRIPTION_KYC',
+  'ORDER_DELIVERY',
+  'PAID_CHAT_APPOINTMENT_ISSUE',
+  'OBAT_KERAS_KYC',
+  'ACCOUNT_SECURITY',
   'PRIVACY_DATA_RIGHTS_UUPDP',
-  'GENERAL',
+  'OTHER',
 ] as const;
 export type TicketCategory = (typeof TICKET_CATEGORIES)[number];
 
 export const TICKET_PRIORITIES = ['LOW', 'NORMAL', 'HIGH', 'URGENT'] as const;
 export type TicketPriority = (typeof TICKET_PRIORITIES)[number];
 
-export const TICKET_STATUSES = ['OPEN', 'IN_PROGRESS', 'WAITING_USER', 'RESOLVED', 'CLOSED'] as const;
+export const TICKET_STATUSES = [
+  'OPEN',
+  'IN_REVIEW',
+  'AWAITING_CUSTOMER',
+  'RESOLVED',
+  'CLOSED',
+] as const;
 export type TicketStatus = (typeof TICKET_STATUSES)[number];
 
 export const ARTICLE_STATUSES = ['DRAFT', 'PENDING_REVIEW', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'] as const;

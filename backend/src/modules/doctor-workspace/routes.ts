@@ -74,13 +74,6 @@ const calendarQuerySchema = z.object({
   days: z.coerce.number().int().min(1).max(14).default(7),
 });
 
-const notifReadBodySchema = z
-  .object({
-    notificationId: uuidSchema.optional(),
-    category: z.string().trim().min(1).max(60).optional(),
-  })
-  .strict();
-
 function checkCsrf(req: FastifyRequest, reply: FastifyReply): boolean {
   if (!verifyRequestOriginAndCsrf(req)) {
     setNoStoreHeaders(reply);
@@ -187,100 +180,7 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
   });
 
   // -------------------------------------------------------------------------
-  // 2. Minimal Notification Readout (for J7 Doctor Online alert verification)
-  // -------------------------------------------------------------------------
-  app.get('/api/notifications', async (req, reply) => {
-    setNoStoreHeaders(reply);
-    const ctx = await requireAuth(req, reply);
-    if (!ctx) return;
-
-    const q = (req.query ?? {}) as { category?: string; limit?: string };
-    const limit = Math.min(50, Math.max(1, Number(q.limit ?? 20) || 20));
-    const conditions = ['user_id = $1'];
-    const values: unknown[] = [ctx.userId];
-    if (q.category && q.category.trim().toLowerCase() !== 'all') {
-      values.push(q.category.trim());
-      conditions.push(`LOWER(category) = LOWER($${values.length})`);
-    }
-    values.push(limit);
-
-    const [itemsRes, unreadRes] = await Promise.all([
-      pool.query<{
-        id: string;
-        category: string;
-        title: string;
-        body: string;
-        target_url: string | null;
-        read_at: string | Date | null;
-        created_at: string | Date;
-      }>(
-        `SELECT id, category, title, body, target_url, read_at, created_at
-         FROM notifications
-         WHERE ${conditions.join(' AND ')}
-         ORDER BY created_at DESC
-         LIMIT $${values.length}`,
-        values,
-      ),
-      pool.query<{ cnt: number }>(
-        `SELECT COUNT(*)::int AS cnt FROM notifications WHERE user_id = $1 AND read_at IS NULL`,
-        [ctx.userId],
-      ),
-    ]);
-
-    return reply.code(200).send({
-      unreadCount: unreadRes.rows[0]?.cnt ?? 0,
-      items: itemsRes.rows.map((r) => ({
-        id: r.id,
-        category: r.category,
-        title: r.title,
-        body: r.body,
-        targetUrl: r.target_url ?? null,
-        readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
-        createdAt: new Date(r.created_at).toISOString(),
-        createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
-      })),
-    });
-  });
-
-  app.patch('/api/notifications/read', async (req, reply) => {
-    setNoStoreHeaders(reply);
-    if (!checkCsrf(req, reply)) return;
-    const ctx = await requireAuth(req, reply);
-    if (!ctx) return;
-
-    const parsed = notifReadBodySchema.safeParse(req.body ?? {});
-    if (!parsed.success) {
-      return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid request body.' });
-    }
-
-    if (parsed.data.notificationId) {
-      await pool.query(
-        `UPDATE notifications SET read_at = now()
-         WHERE id = $1 AND user_id = $2 AND read_at IS NULL`,
-        [parsed.data.notificationId, ctx.userId],
-      );
-    } else if (parsed.data.category) {
-      await pool.query(
-        `UPDATE notifications SET read_at = now()
-         WHERE user_id = $1 AND LOWER(category) = LOWER($2) AND read_at IS NULL`,
-        [ctx.userId, parsed.data.category],
-      );
-    } else {
-      await pool.query(
-        `UPDATE notifications SET read_at = now() WHERE user_id = $1 AND read_at IS NULL`,
-        [ctx.userId],
-      );
-    }
-
-    const unreadRes = await pool.query<{ cnt: number }>(
-      `SELECT COUNT(*)::int AS cnt FROM notifications WHERE user_id = $1 AND read_at IS NULL`,
-      [ctx.userId],
-    );
-    return reply.code(200).send({ unreadCount: unreadRes.rows[0]?.cnt ?? 0 });
-  });
-
-  // -------------------------------------------------------------------------
-  // 3. Doctor Availability, 5-Chat Load Meter & 4-Hour Cooldown (FR-45)
+  // 2. Doctor Availability, 5-Chat Load Meter & 4-Hour Cooldown (FR-45)
   // -------------------------------------------------------------------------
   app.get('/api/doctor/availability', async (req, reply) => {
     setNoStoreHeaders(reply);
