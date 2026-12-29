@@ -381,6 +381,22 @@ async function seed() {
        ON CONFLICT (code) DO NOTHING`,
     );
 
+    // 9b. Default Courier Services configuration (idempotent, preserves admin edits)
+    const courierServices = [
+      ['CF-REG', 'Regular Courier (Nationwide)', 'REGULAR', '18000', '2-4 business days', 'REGULAR'],
+      ['CF-SD', 'Instant / Same-Day Delivery', 'SAME_DAY', '22000', 'Same-day (2-6 hours)', 'SAME_DAY'],
+      ['CF-PICKUP', 'Clinic Fourteens Self-Pickup', 'CLINIC_SELF_PICKUP', '0', 'Ready in 1-2 hours after payment', 'CLINIC_SELF_PICKUP'],
+    ] as const;
+    for (const [code, displayName, fulfillmentMode, baseRateIdr, etaLabel, logoSlot] of courierServices) {
+      await client.query(
+        `INSERT INTO courier_services (
+           code, display_name, fulfillment_mode, base_rate_idr, eta_label, logo_slot, is_active
+         ) VALUES ($1, $2, $3::fulfillment_enum, $4::bigint, $5, $6, true)
+         ON CONFLICT (code) DO NOTHING`,
+        [code, displayName, fulfillmentMode, baseRateIdr, etaLabel, logoSlot],
+      );
+    }
+
     // 10. FAQ / Usage Guide Entries
     const faqs = [
       ['faq-bpom-nie', 'Pharmacy & BPOM', 'How does Clinic Fourteens verify medicines?', 'Every medicine lists a 15-character BPOM NIE, CPOB certificate reference, manufacturer origin, and FEFO batch expiry.', 1],

@@ -466,6 +466,18 @@ CREATE TABLE IF NOT EXISTS payment_reconciliation_alerts (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
+CREATE TABLE IF NOT EXISTS courier_services (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  code text NOT NULL UNIQUE,
+  display_name text NOT NULL,
+  fulfillment_mode fulfillment_enum NOT NULL,
+  base_rate_idr bigint NOT NULL CHECK (base_rate_idr >= 0),
+  eta_label text NOT NULL,
+  logo_slot text NOT NULL,
+  is_active boolean NOT NULL DEFAULT true,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS product_reviews (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   order_item_id uuid NOT NULL UNIQUE REFERENCES order_items(id),

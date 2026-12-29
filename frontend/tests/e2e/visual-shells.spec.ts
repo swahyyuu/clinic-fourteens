@@ -38,6 +38,16 @@ async function assertAxeClean(page: Page): Promise<void> {
       .getAnimations()
       .filter((a) => a.effect?.getComputedTiming().iterations !== Infinity);
     await Promise.all(finite.map((a) => a.finished.catch(() => undefined)));
+    // Wait briefly if staggered ScrollReveal items are mid-fade
+    const start = performance.now();
+    while (performance.now() - start < 1500) {
+      const pending = Array.from(document.querySelectorAll('article')).some((el) => {
+        const parent = el.parentElement;
+        return parent && Number.parseFloat(getComputedStyle(parent).opacity) < 0.99;
+      });
+      if (!pending) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
   });
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
@@ -216,13 +226,21 @@ test('admin overview shell: stealth 404 for guests, then authenticated accordion
     await expect(tooltip).toHaveCount(0);
   }
 
-  await page.getByRole('button', { name: 'Processing', exact: true }).click();
+  await expect(
+    page
+      .getByRole('region', { name: 'Recent operational activity table' })
+      .or(page.getByText('No recent operational events')),
+  ).toBeVisible();
+
+  await page.goto(`/${adminPrefix}/orders`, { waitUntil: 'load' });
+  await expect(page.getByRole('heading', { name: 'Orders Operations' })).toBeVisible();
   const trigger = page.getByRole('button', { name: 'Filter and export' });
-  await expect(trigger.getByTestId('active-filter-count')).toHaveText('1');
   await trigger.click();
 
   const panel = page.getByRole('region', { name: 'Table filters and report exports' });
   await expect(panel).toBeVisible();
+  await panel.getByLabel('Status').selectOption('PACKING');
+  await expect(trigger.getByTestId('active-filter-count')).toHaveText('1');
   const panelBox = await panel.boundingBox();
   expect(panelBox).not.toBeNull();
   expect(panelBox!.x).toBeGreaterThanOrEqual(0);

@@ -112,7 +112,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
   const createdTicketIds: string[] = [];
   const createdNotificationIds: string[] = [];
   const createdMediaKeys: string[] = [];
-  let createdCustomerBId: string | null = null;
+  const createdCustomerBId: string | null = null;
   let validPngBuffer: Buffer;
 
   let customerA: { cookies: Map<string, string>; csrf: string; userId: string };

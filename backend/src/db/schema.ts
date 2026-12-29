@@ -808,6 +808,22 @@ export const paymentReconciliationAlerts = pgTable('payment_reconciliation_alert
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const courierServices = pgTable(
+  'courier_services',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    code: text('code').notNull().unique(),
+    displayName: text('display_name').notNull(),
+    fulfillmentMode: fulfillmentEnum('fulfillment_mode').notNull(),
+    baseRateIdr: bigint('base_rate_idr', { mode: 'bigint' }).notNull(),
+    etaLabel: text('eta_label').notNull(),
+    logoSlot: text('logo_slot').notNull(),
+    isActive: boolean('is_active').notNull().default(true),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [check('chk_courier_services_rate_non_neg', sql`${t.baseRateIdr} >= 0`)],
+);
+
 export const productReviews = pgTable(
   'product_reviews',
   {
