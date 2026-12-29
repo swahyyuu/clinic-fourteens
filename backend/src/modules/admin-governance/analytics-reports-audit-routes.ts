@@ -9,6 +9,7 @@ import { getWibClock } from '../public-seo/helpers.js';
 import { sanitizePlainText } from '../tickets-notifications/helpers.js';
 import {
   checkAdminCsrf,
+  formatDateOnly,
   getWibDayStartIso,
   maskPatientLabel,
   parseDateRange,
@@ -252,12 +253,6 @@ function resolveAnalyticsRange(rangeRaw?: string, fromRaw?: string, toRaw?: stri
     fromIso: `${startDate}T00:00:00.000Z`,
     toExclusiveIso: new Date(Date.parse(`${todayUtc}T00:00:00.000Z`) + 86_400_000).toISOString(),
   };
-}
-
-function formatDateOnly(val: string | Date | null | undefined): string {
-  if (!val) return '';
-  if (typeof val === 'string') return val.slice(0, 10);
-  return val.toISOString().slice(0, 10);
 }
 
 async function generateReportDataset(

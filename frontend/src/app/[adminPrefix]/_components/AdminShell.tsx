@@ -48,10 +48,6 @@ export function useAdminPrefix(): string {
   return useContext(AdminShellContext).adminPrefix;
 }
 
-export function useAdminAlertDots(): Record<string, number> {
-  return useContext(AdminShellContext).alertDots;
-}
-
 export function useRefreshAdminBell(): () => Promise<void> {
   return useContext(AdminShellContext).refreshBell;
 }

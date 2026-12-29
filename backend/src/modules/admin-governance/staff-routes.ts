@@ -19,7 +19,7 @@ import {
 } from '../auth-identity/helpers.js';
 import { suspendDoctorAndProtectPaidSessionsInTx } from '../doctor-workspace/suspension.js';
 import { getWibClock } from '../public-seo/helpers.js';
-import { checkAdminCsrf, requireManagerOrDev, toIsoOrNull } from './helpers.js';
+import { checkAdminCsrf, formatDateOnly, requireManagerOrDev, toIsoOrNull } from './helpers.js';
 
 const uuidSchema = z.string().uuid();
 const dateOnlySchema = z
@@ -147,11 +147,6 @@ function canActorManageRole(actorRole: UserRole, targetRole: UserRole): boolean 
     return targetRole === 'DOCTOR' || targetRole === 'BASIC_ADMIN';
   }
   return false;
-}
-
-function formatDateOnly(val: string | Date | null | undefined): string | null {
-  if (!val) return null;
-  return typeof val === 'string' ? val.slice(0, 10) : val.toISOString().slice(0, 10);
 }
 
 function getSoonCutoffWib(now: Date = new Date()): string {
@@ -309,7 +304,7 @@ export async function adminStaffRoutes(app: FastifyInstance) {
       },
       specialties: specsRes.rows,
       items: rowsRes.rows.map((r) => {
-        const sipExpiryDate = formatDateOnly(r.sip_expiry_date);
+        const sipExpiryDate = formatDateOnly(r.sip_expiry_date) || null;
         const sipExpiringSoon = Boolean(
           r.role === 'DOCTOR' && r.status === 'ACTIVE' && sipExpiryDate && sipExpiryDate <= soonCutoff,
         );
