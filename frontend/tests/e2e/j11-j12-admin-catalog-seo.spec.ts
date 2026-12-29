@@ -74,6 +74,8 @@ async function assertCleanCopy(page: Page): Promise<void> {
 }
 
 async function assertAxeClean(page: Page): Promise<void> {
+  // Wait for CrudConfirmModal AnimatePresence exit transition before sampling contrast
+  await expect(page.getByRole('dialog')).toBeHidden({ timeout: 5000 }).catch(() => undefined);
   await page.evaluate(() => {
     const finite = document
       .getAnimations()
@@ -241,7 +243,7 @@ test.describe('Journeys J11 & J12 — 2B SEO Editorial Gate, Master Data, BPOM P
       quantity: '20',
     });
     await batchesModal.confirmCreate();
-    await expect(page.getByText(/EXPIRING_SOON/i)).toBeVisible();
+    await expect(page.getByText(/EXPIRING_SOON \(≤90d\)/i).first()).toBeVisible();
     await assertAxeClean(page);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'j12-batches-desktop.png'), fullPage: true });
     await batchesModal.close();
