@@ -247,6 +247,7 @@ export interface PharmacyProductDetail {
   contraindications: string;
   sideEffects: string;
   storageConditions: string;
+  imageUrls?: string[];
   avgRating: number;
   reviewCount: number;
   availableStock: number;

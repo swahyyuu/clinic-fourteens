@@ -66,6 +66,7 @@ export interface PublicArticleSummary {
   title: string;
   category: string;
   excerpt: string;
+  coverImageUrl?: string | null;
   publishedAt: string | null;
   updatedAt?: string;
   readingTimeMinutes: number;
@@ -81,6 +82,7 @@ export interface PublicArticleDetail {
   metaTitle: string;
   metaDescription: string;
   bodyHtml: string;
+  coverImageUrl?: string | null;
   readingTimeMinutes: number;
   authorName: string;
   reviewerName: string | null;

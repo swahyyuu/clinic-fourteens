@@ -115,9 +115,33 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
               <span>BPOM Verified</span>
             </span>
           </div>
-          <div className="flex h-36 w-36 items-center justify-center rounded-lg border border-cf-border bg-cf-surface text-cf-navy shadow-card">
-            <Pill className="h-16 w-16" aria-hidden="true" />
-          </div>
+          {product.imageUrls && product.imageUrls.length > 0 ? (
+            <div className="w-full space-y-3">
+              <div className="flex aspect-square max-h-72 w-full items-center justify-center overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card">
+                <img
+                  src={product.imageUrls[0]}
+                  alt={`${product.name} package photo`}
+                  className="h-full w-full object-contain"
+                />
+              </div>
+              {product.imageUrls.length > 1 ? (
+                <div className="flex flex-wrap justify-center gap-2">
+                  {product.imageUrls.slice(1).map((url, idx) => (
+                    <img
+                      key={url}
+                      src={url}
+                      alt={`${product.name} gallery photo ${idx + 2}`}
+                      className="h-14 w-14 rounded-md border border-cf-border bg-cf-surface object-cover"
+                    />
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <div className="flex h-36 w-36 items-center justify-center rounded-lg border border-cf-border bg-cf-surface text-cf-navy shadow-card">
+              <Pill className="h-16 w-16" aria-hidden="true" />
+            </div>
+          )}
           <p className="mt-6 font-mono text-xs text-cf-muted tabular-nums">
             {product.bpomNie} · {product.dosageForm.name}
           </p>

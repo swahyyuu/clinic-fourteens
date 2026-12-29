@@ -57,10 +57,10 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         label: 'Products & Inventory',
         slug: 'products',
         roles: ALL_STAFF,
-        live: false,
+        live: true,
         alertDot: 'warning',
       },
-      { id: 'coupons', label: 'Coupons (OTC Only)', slug: 'coupons', roles: ALL_STAFF, live: false },
+      { id: 'coupons', label: 'Coupons (OTC Only)', slug: 'coupons', roles: ALL_STAFF, live: true },
     ],
   },
   {
@@ -90,7 +90,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Content & SEO',
     roles: ALL_STAFF,
     items: [
-      { id: 'articles', label: 'SEO Health Articles', slug: 'articles', roles: ALL_STAFF, live: false },
+      { id: 'articles', label: 'SEO Health Articles', slug: 'articles', roles: ALL_STAFF, live: true },
     ],
   },
   {
@@ -98,11 +98,11 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Master Data',
     roles: ALL_STAFF,
     items: [
-      { id: 'md-categories', label: 'Medicine Categories', slug: 'master-data/categories', roles: ALL_STAFF, live: false },
-      { id: 'md-classes', label: 'Drug Classifications', slug: 'master-data/classifications', roles: ALL_STAFF, live: false },
-      { id: 'md-forms', label: 'Dosage Forms', slug: 'master-data/dosage-forms', roles: ALL_STAFF, live: false },
-      { id: 'md-manufacturers', label: 'Manufacturers', slug: 'master-data/manufacturers', roles: ALL_STAFF, live: false },
-      { id: 'md-specialties', label: 'Doctor Specializations', slug: 'master-data/specializations', roles: ALL_STAFF, live: false },
+      { id: 'md-categories', label: 'Medicine Categories', slug: 'master-data/categories', roles: ALL_STAFF, live: true },
+      { id: 'md-classes', label: 'Drug Classifications', slug: 'master-data/drug-classifications', roles: ALL_STAFF, live: true },
+      { id: 'md-forms', label: 'Dosage Forms', slug: 'master-data/dosage-forms', roles: ALL_STAFF, live: true },
+      { id: 'md-manufacturers', label: 'Manufacturers', slug: 'master-data/manufacturers', roles: ALL_STAFF, live: true },
+      { id: 'md-specialties', label: 'Doctor Specializations', slug: 'master-data/specializations', roles: ALL_STAFF, live: true },
     ],
   },
   {

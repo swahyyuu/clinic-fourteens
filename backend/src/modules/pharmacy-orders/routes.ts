@@ -3,12 +3,14 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from '../../db/client.js';
 import {
+  isStaffRole,
   loadSessionContext,
   sendUniformNotFound,
   setNoStoreHeaders,
   verifyRequestOriginAndCsrf,
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
+import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import {
   computeDoctorAvailability,
   getWibClock,
@@ -81,6 +83,16 @@ const couponApplyBodySchema = z
       .transform(normalizeCouponCode),
   })
   .strict();
+
+const PUBLIC_PRODUCT_MEDIA_RE = /^[0-9a-f-]+\.webp$/;
+
+function toProductImageUrls(keys: unknown): string[] {
+  if (!Array.isArray(keys)) return [];
+  return keys
+    .map((k) => (typeof k === 'string' ? k.split('/').pop() : null))
+    .filter((name): name is string => Boolean(name && PUBLIC_PRODUCT_MEDIA_RE.test(name)))
+    .map((name) => `/api/public/media/products/${name}`);
+}
 
 const VALID_CLASS_SET = new Set<string>(DRUG_CLASSIFICATIONS);
 
@@ -453,6 +465,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
           price_idr: string;
           bpom_nie: string;
           cpob_cert_ref: string;
+          image_media_keys: string[];
           avg_rating: string;
           review_count: number;
           category_slug: string;
@@ -469,7 +482,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
           earliest_expiry: string | Date | null;
         }>(
           `SELECT
-             p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref,
+             p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref, p.image_media_keys,
              p.avg_rating::text, p.review_count,
              c.slug AS category_slug, c.name AS category_name,
              dc.code AS class_code, dc.display_name AS class_label,
@@ -505,6 +518,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
             bpomNie: p.bpom_nie.trim(),
             bpomVerified: true,
             cpobCertRef: p.cpob_cert_ref,
+            imageUrls: toProductImageUrls(p.image_media_keys),
             avgRating: Number(p.avg_rating),
             reviewCount: p.review_count,
             category: { slug: p.category_slug, name: p.category_name },
@@ -572,6 +586,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         contraindications: string;
         side_effects: string;
         storage_conditions: string;
+        image_media_keys: string[];
         avg_rating: string;
         review_count: number;
         category_slug: string;
@@ -589,7 +604,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            p.id, p.slug, p.name, p.price_idr::text, p.recommended_spec_id,
            p.bpom_nie, p.bpom_issue_date, p.bpom_valid_until, p.cpob_cert_ref,
            p.active_ingredients, p.indications, p.target_symptoms,
-           p.dosage_administration, p.contraindications, p.side_effects, p.storage_conditions,
+           p.dosage_administration, p.contraindications, p.side_effects, p.storage_conditions, p.image_media_keys,
            p.avg_rating::text, p.review_count,
            c.slug AS category_slug, c.name AS category_name,
            dc.code AS class_code, dc.display_name AS class_label,
@@ -759,6 +774,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         contraindications: p.contraindications,
         sideEffects: p.side_effects,
         storageConditions: p.storage_conditions,
+        imageUrls: toProductImageUrls(p.image_media_keys),
         avgRating: Number(p.avg_rating),
         reviewCount: p.review_count,
         availableStock,
@@ -1253,4 +1269,38 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       return reply.code(200).send(payload);
     },
   );
+
+  // Public product image streaming (path-traversal guarded .webp inside MEDIA_LOCAL_DIR)
+  const productStorage = createMediaStorageAdapter();
+  app.get('/api/public/media/products/:key', async (req, reply) => {
+    const rawKey = (req.params as { key?: string }).key ?? '';
+    if (!PUBLIC_PRODUCT_MEDIA_RE.test(rawKey)) {
+      return sendUniformNotFound(reply);
+    }
+    const storageKey = `products/${rawKey}`;
+    const res = await pool.query<{ status: string }>(
+      `SELECT status FROM products WHERE image_media_keys ? $1 LIMIT 1`,
+      [storageKey],
+    );
+    const product = res.rows[0];
+    if (!product) {
+      return sendUniformNotFound(reply);
+    }
+    const isPublished = product.status === 'PUBLISHED';
+    if (!isPublished) {
+      const ctx = await loadSessionContext(req);
+      if (!ctx || !isStaffRole(ctx.role)) {
+        return sendUniformNotFound(reply);
+      }
+    }
+    const bytes = await productStorage.getObject(storageKey);
+    if (!bytes) {
+      return sendUniformNotFound(reply);
+    }
+    reply.header('Content-Type', 'image/webp');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', isPublished ? 'public, max-age=86400' : 'no-store, private');
+    return reply.code(200).send(bytes);
+  });
 }
