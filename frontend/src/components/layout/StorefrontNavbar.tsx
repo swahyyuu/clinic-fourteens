@@ -15,6 +15,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import type { NotificationItem } from '@/lib/appointments-api';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 
 const NAV_LINKS = [
@@ -51,6 +52,8 @@ export function StorefrontNavbar({
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [sessionUser, setSessionUser] = useState<AuthUser | null>(null);
   const [liveCartCount, setLiveCartCount] = useState<number | null>(null);
+  const [liveUnreadCount, setLiveUnreadCount] = useState<number | null>(null);
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const bellRef = useRef<HTMLDivElement | null>(null);
@@ -58,6 +61,7 @@ export function StorefrontNavbar({
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const activeCartCount = liveCartCount !== null ? liveCartCount : cartCount;
+  const activeUnreadCount = liveUnreadCount !== null ? liveUnreadCount : unreadNotifications;
   const activeIsDoctor = isDoctor || Boolean(sessionUser?.doctorBadge);
   const activeUserLabel =
     userLabel ??
@@ -72,11 +76,24 @@ export function StorefrontNavbar({
       setSessionUser(user);
       if (!user) {
         setLiveCartCount(0);
+        setLiveUnreadCount(0);
+        setNotifications([]);
         return;
       }
-      const cartRes = await apiRequest<{ totalQuantity?: number }>('/api/cart');
+      const [cartRes, notifRes] = await Promise.all([
+        apiRequest<{ totalQuantity?: number }>('/api/cart'),
+        apiRequest<{ unreadCount?: number; items?: NotificationItem[] }>(
+          '/api/notifications?limit=10',
+        ),
+      ]);
       if (!cancelled && cartRes.ok && typeof cartRes.data?.totalQuantity === 'number') {
         setLiveCartCount(cartRes.data.totalQuantity);
+      }
+      if (!cancelled && notifRes.ok && notifRes.data) {
+        setLiveUnreadCount(
+          typeof notifRes.data.unreadCount === 'number' ? notifRes.data.unreadCount : 0,
+        );
+        setNotifications(notifRes.data.items ?? []);
       }
     });
     return () => {
@@ -259,16 +276,33 @@ export function StorefrontNavbar({
             <div ref={bellRef} className="relative">
               <button
                 type="button"
-                onClick={() => setBellOpen((prev) => !prev)}
+                data-testid="navbar-notification-bell"
+                onClick={() => {
+                  const next = !bellOpen;
+                  setBellOpen(next);
+                  if (next && sessionUser) {
+                    void apiRequest<{ unreadCount?: number; items?: NotificationItem[] }>(
+                      '/api/notifications?limit=10',
+                    ).then((res) => {
+                      if (res.ok && res.data) {
+                        setLiveUnreadCount(res.data.unreadCount ?? 0);
+                        setNotifications(res.data.items ?? []);
+                      }
+                    });
+                  }
+                }}
                 aria-label="Notifications"
                 aria-expanded={bellOpen}
                 aria-controls={bellPanelId}
                 className="relative inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-navy transition-colors duration-micro hover:bg-cf-cyan"
               >
                 <Bell className="h-4 w-4" aria-hidden="true" />
-                {unreadNotifications > 0 ? (
-                  <span className="absolute right-1 top-1 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-apricot px-1 font-mono text-[10px] font-bold leading-none text-cf-umber tabular-nums">
-                    {unreadNotifications}
+                {activeUnreadCount > 0 ? (
+                  <span
+                    data-testid="navbar-notification-count"
+                    className="absolute right-1 top-1 inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-apricot px-1 font-mono text-[10px] font-bold leading-none text-cf-umber tabular-nums"
+                  >
+                    {activeUnreadCount}
                   </span>
                 ) : null}
               </button>
@@ -278,19 +312,86 @@ export function StorefrontNavbar({
                   id={bellPanelId}
                   role="region"
                   aria-label="Notification summary"
-                  className="absolute right-0 top-11 z-50 w-72 rounded-lg border border-cf-border-strong bg-cf-surface p-4 shadow-modal"
+                  data-testid="navbar-notification-popover"
+                  className="absolute right-0 top-11 z-50 w-80 rounded-lg border border-cf-border-strong bg-cf-surface p-4 shadow-modal"
                 >
-                  <p className="font-display text-sm font-semibold text-cf-ink">Notifications</p>
-                  <p className="mt-1 text-xs text-cf-muted">
-                    Orders, prescriptions, appointments, and doctor availability alerts appear here
-                    {activeUserLabel ? '.' : ' once you sign in.'}
-                  </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="font-display text-sm font-semibold text-cf-ink">Notifications</p>
+                    {activeUnreadCount > 0 && sessionUser ? (
+                      <span className="rounded-pill bg-cf-apricot px-2 py-0.5 font-mono text-[10px] font-bold text-cf-umber tabular-nums">
+                        {activeUnreadCount} unread
+                      </span>
+                    ) : null}
+                  </div>
+                  {sessionUser ? (
+                    notifications.length === 0 ? (
+                      <p className="mt-2 text-xs text-cf-muted">
+                        All caught up. Orders, appointments, and Doctor Online alerts appear here.
+                      </p>
+                    ) : (
+                      <ul className="mt-2.5 max-h-64 space-y-2 overflow-y-auto">
+                        {notifications.map((n) => (
+                          <li key={n.id}>
+                            <Link
+                              href={n.targetUrl ?? '/account/notifications'}
+                              prefetch={n.targetUrl ? undefined : false}
+                              onClick={() => {
+                                if (!n.readAt) {
+                                  void apiRequest<{ unreadCount?: number }>(
+                                    '/api/notifications/read',
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ notificationId: n.id }),
+                                    },
+                                  ).then((res) => {
+                                    if (res.ok && typeof res.data?.unreadCount === 'number') {
+                                      setLiveUnreadCount(res.data.unreadCount);
+                                    }
+                                    setNotifications((prev) =>
+                                      prev.map((item) =>
+                                        item.id === n.id
+                                          ? { ...item, readAt: new Date().toISOString() }
+                                          : item,
+                                      ),
+                                    );
+                                  });
+                                }
+                                setBellOpen(false);
+                              }}
+                              className={`block rounded-md border p-2.5 text-xs transition-colors duration-micro hover:border-cf-navy ${
+                                n.readAt
+                                  ? 'border-cf-border bg-white text-cf-muted'
+                                  : 'border-[#F5C690] bg-cf-apricot/25 text-cf-ink'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-cf-navy">{n.category}</span>
+                                <span className="font-mono text-[10px] text-cf-muted tabular-nums">
+                                  {n.createdAtWib.slice(11, 16)}
+                                </span>
+                              </div>
+                              <p className="mt-0.5 font-semibold text-cf-ink">{n.title}</p>
+                              <p className="mt-0.5 line-clamp-2 text-[11px] text-cf-muted">
+                                {n.body}
+                              </p>
+                            </Link>
+                          </li>
+                        ))}
+                      </ul>
+                    )
+                  ) : (
+                    <p className="mt-1 text-xs text-cf-muted">
+                      Orders, prescriptions, appointments, and doctor availability alerts appear
+                      here once you sign in.
+                    </p>
+                  )}
                   {activeUserLabel ? (
                     <Link
-                      href="/account/profile"
+                      href="/account/notifications"
+                      prefetch={false}
                       className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
                     >
-                      Open account settings
+                      Notification center
                     </Link>
                   ) : (
                     <Link
@@ -323,7 +424,6 @@ export function StorefrontNavbar({
             {activeIsDoctor ? (
               <Link
                 href="/doctor/workspace"
-                prefetch={false}
                 className="hidden items-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-1.5 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover md:inline-flex"
               >
                 <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
@@ -467,7 +567,6 @@ export function StorefrontNavbar({
               {activeIsDoctor ? (
                 <Link
                   href="/doctor/workspace"
-                  prefetch={false}
                   className="mt-1 inline-flex items-center gap-2 rounded-md bg-cf-apricot px-3 py-2.5 text-sm font-semibold text-cf-umber"
                 >
                   <Stethoscope className="h-4 w-4" aria-hidden="true" />

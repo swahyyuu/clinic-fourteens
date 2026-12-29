@@ -160,6 +160,7 @@ export const apptStatusEnum = pgEnum('appt_status_enum', [
   'AWAITING_PAYMENT_24H',
   'EXPIRED_UNPAID',
   'CANCELLED_UNPAID',
+  'CANCELLED_SYSTEM',
   'CONFIRMED_PAID',
   'CHECKED_IN',
   'COMPLETED',

@@ -3,6 +3,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
+import { loadSessionContext } from '../auth-identity/helpers.js';
 import {
   computeDoctorAvailability,
   estimateReadingTimeMinutes,
@@ -494,7 +495,21 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       ),
     ]);
 
-    let items = docsRes.rows.map((d) => serializeDoctorSummary(d, now));
+    const authCtx = await loadSessionContext(req);
+    let followedIds = new Set<string>();
+    if (authCtx && docsRes.rows.length > 0) {
+      const followRes = await pool.query<{ doctor_id: string }>(
+        `SELECT doctor_id FROM doctor_online_follows
+         WHERE user_id = $1 AND doctor_id = ANY($2::uuid[])`,
+        [authCtx.userId, docsRes.rows.map((d) => d.id)],
+      );
+      followedIds = new Set(followRes.rows.map((r) => r.doctor_id));
+    }
+
+    let items = docsRes.rows.map((d) => ({
+      ...serializeDoctorSummary(d, now),
+      isFollowingOnline: followedIds.has(d.id),
+    }));
     if (availabilityFilter === 'ONLINE') {
       items = items.filter((d) => d.availabilityStatus === 'ONLINE');
     } else if (availabilityFilter === 'LEMBUR') {
@@ -546,10 +561,21 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       return sendUniformNotFound(reply);
     }
 
+    const authCtx = await loadSessionContext(req);
+    let isFollowingOnline = false;
+    if (authCtx) {
+      const followRes = await pool.query<{ doctor_id: string }>(
+        `SELECT doctor_id FROM doctor_online_follows WHERE user_id = $1 AND doctor_id = $2 LIMIT 1`,
+        [authCtx.userId, row.id],
+      );
+      isFollowingOnline = Boolean(followRes.rows[0]);
+    }
+
     const now = new Date();
     const summary = serializeDoctorSummary(row, now);
     return reply.code(200).send({
       ...summary,
+      isFollowingOnline,
       strNumber: row.str_number,
       strValidityLabel: 'Valid Seumur Hidup',
       sipNumber: row.sip_number,

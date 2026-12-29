@@ -20,6 +20,7 @@ import {
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
 import { getWibClock } from '../public-seo/helpers.js';
+import { toDoctorSignatureUrl } from '../doctor-workspace/helpers.js';
 import { doctorPrescriptionRoutes } from './doctor-routes.js';
 import {
   buildFaceArtifactAad,
@@ -100,6 +101,7 @@ interface PrescriptionRow {
   str_number: string;
   sip_number: string;
   sip_expiry_date: string | Date;
+  signature_webp_key?: string | null;
 }
 
 interface PrescriptionItemRow {
@@ -186,6 +188,7 @@ function serializePrescription(
         typeof row.sip_expiry_date === 'string'
           ? row.sip_expiry_date.slice(0, 10)
           : new Date(row.sip_expiry_date).toISOString().slice(0, 10),
+      signatureUrl: toDoctorSignatureUrl(row.signature_webp_key),
     },
     items: items.map((item) => ({
       id: item.id,
@@ -253,7 +256,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
          ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
          ep.redeemed_at, ep.void_reason,
          u.full_name AS doctor_name, ds.name AS specialty_name,
-         dp.str_number, dp.sip_number, dp.sip_expiry_date
+         dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
        FROM e_prescriptions ep
        JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
        JOIN users u ON u.id = dp.user_id
@@ -326,7 +329,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
          ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
          ep.redeemed_at, ep.void_reason,
          u.full_name AS doctor_name, ds.name AS specialty_name,
-         dp.str_number, dp.sip_number, dp.sip_expiry_date
+         dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
        FROM e_prescriptions ep
        JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
        JOIN users u ON u.id = dp.user_id
@@ -829,9 +832,10 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           str_number: string;
           sip_number: string;
           sip_expiry_date: string | Date;
+          signature_webp_key: string | null;
         }>(
           `SELECT u.full_name AS doctor_name, ds.name AS specialty_name,
-                  dp.str_number, dp.sip_number, dp.sip_expiry_date
+                  dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
            FROM doctor_profiles dp
            JOIN users u ON u.id = dp.user_id
            JOIN doctor_specializations ds ON ds.id = dp.specialization_id
@@ -865,6 +869,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           str_number: docInfo.str_number,
           sip_number: docInfo.sip_number,
           sip_expiry_date: docInfo.sip_expiry_date,
+          signature_webp_key: docInfo.signature_webp_key,
         };
 
         const qrPayload = buildPickupQrPayload(rx.id, rx.pickup_ref_id, env.HMAC_PEPPER_KEY);
@@ -919,7 +924,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
          ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
          ep.redeemed_at, ep.void_reason,
          u.full_name AS doctor_name, ds.name AS specialty_name,
-         dp.str_number, dp.sip_number, dp.sip_expiry_date
+         dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
        FROM e_prescriptions ep
        JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
        JOIN users u ON u.id = dp.user_id

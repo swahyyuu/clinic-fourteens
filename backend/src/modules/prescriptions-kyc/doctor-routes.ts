@@ -18,6 +18,7 @@ import {
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
 import { getWibClock } from '../public-seo/helpers.js';
+import { toDoctorSignatureUrl } from '../doctor-workspace/helpers.js';
 import {
   ELIGIBLE_CONSULTATION_STATUSES,
   generateOpaquePickupRefId,
@@ -220,6 +221,7 @@ export async function doctorPrescriptionRoutes(app: FastifyInstance) {
             ? doc.sip_expiry_date.slice(0, 10)
             : new Date(doc.sip_expiry_date).toISOString().slice(0, 10),
         hasSignatureStamp: Boolean(doc.signature_webp_key),
+        signatureUrl: toDoctorSignatureUrl(doc.signature_webp_key),
       },
       items: consultRes.rows.map((r) => ({
         id: r.id,

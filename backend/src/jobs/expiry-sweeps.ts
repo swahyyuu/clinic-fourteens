@@ -594,6 +594,110 @@ export interface SweepHandle {
   stop: () => void;
 }
 
+/**
+ * Transitions an AWAITING_PAYMENT_24H appointment past payment_expires_at to EXPIRED_UNPAID
+ * (freeing the 30-min slot automatically via partial unique index), marks pending payment_transactions
+ * EXPIRED, and notifies both patient and doctor under Appointments category.
+ * Caller must hold an open transaction.
+ */
+export async function sweepSingleAppointmentIfExpiredInTx(
+  client: PoolClient,
+  appointmentId: string,
+  now: Date = new Date(),
+): Promise<boolean> {
+  const res = await client.query<{
+    id: string;
+    appointment_ref: string;
+    patient_id: string;
+    doctor_id: string;
+    status: string;
+    payment_expires_at: string | Date | null;
+  }>(
+    `SELECT id, appointment_ref, patient_id, doctor_id, status, payment_expires_at
+     FROM appointments
+     WHERE id = $1
+     FOR UPDATE`,
+    [appointmentId],
+  );
+  const appt = res.rows[0];
+  if (!appt || appt.status !== 'AWAITING_PAYMENT_24H' || !appt.payment_expires_at) {
+    return false;
+  }
+  if (new Date(appt.payment_expires_at).getTime() > now.getTime()) {
+    return false;
+  }
+
+  await client.query(
+    `UPDATE appointments
+     SET status = 'EXPIRED_UNPAID', updated_at = now()
+     WHERE id = $1`,
+    [appt.id],
+  );
+
+  await client.query(
+    `UPDATE payment_transactions
+     SET status = 'EXPIRED'
+     WHERE target_type = 'APPOINTMENT' AND target_id = $1 AND status IN ('INITIATED', 'PENDING')`,
+    [appt.id],
+  );
+
+  await client.query(
+    `INSERT INTO notifications (user_id, category, title, body, target_url)
+     VALUES ($1, 'Appointments', $2, $3, $4)`,
+    [
+      appt.patient_id,
+      `Appointment Hold Expired (${appt.appointment_ref})`,
+      'Your 24-hour payment window expired and the 30-minute clinic slot has been released.',
+      `/account/appointments/${appt.id}`,
+    ],
+  );
+  await client.query(
+    `INSERT INTO notifications (user_id, category, title, body, target_url)
+     VALUES ($1, 'Appointments', $2, $3, $4)`,
+    [
+      appt.doctor_id,
+      `Appointment Hold Released (${appt.appointment_ref})`,
+      'The patient did not complete payment within 24 hours. The 30-minute slot is bookable again.',
+      '/doctor/workspace/calendar',
+    ],
+  );
+
+  return true;
+}
+
+/**
+ * Idempotent periodic sweep for all AWAITING_PAYMENT_24H appointments past payment_expires_at.
+ */
+export async function sweepExpiredAppointments(now: Date = new Date()): Promise<number> {
+  const client = await pool.connect();
+  let expiredCount = 0;
+  try {
+    await client.query('BEGIN');
+    const candidates = await client.query<{ id: string }>(
+      `SELECT id
+       FROM appointments
+       WHERE status = 'AWAITING_PAYMENT_24H'
+         AND payment_expires_at IS NOT NULL
+         AND payment_expires_at <= $1::timestamptz
+       ORDER BY id ASC
+       LIMIT 50
+       FOR UPDATE SKIP LOCKED`,
+      [now.toISOString()],
+    );
+    for (const row of candidates.rows) {
+      const flipped = await sweepSingleAppointmentIfExpiredInTx(client, row.id, now);
+      if (flipped) expiredCount++;
+    }
+    await client.query('COMMIT');
+    return expiredCount;
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
 export function startPeriodicExpirySweeps(options?: {
   intervalMs?: number;
   onError?: (err: unknown) => void;
@@ -608,6 +712,7 @@ export function startPeriodicExpirySweeps(options?: {
       await sweepExpiredUnpaidOrders();
       await sweepExpiredPrescriptions();
       await sweepLiveChatLifecycles();
+      await sweepExpiredAppointments();
     } catch (err) {
       options?.onError?.(err);
     } finally {
