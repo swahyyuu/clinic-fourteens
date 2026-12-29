@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Geist_Mono, Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import { MotionProvider } from '@/components/providers/MotionProvider';
+import { PostHogProvider } from '@/components/providers/PostHogProvider';
 import '@/styles/globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -37,7 +38,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
       className={`${plusJakartaSans.variable} ${inter.variable} ${geistMono.variable}`}
     >
       <body className="antialiased">
-        <MotionProvider>{children}</MotionProvider>
+        <PostHogProvider>
+          <MotionProvider>{children}</MotionProvider>
+        </PostHogProvider>
       </body>
     </html>
   );

@@ -10,7 +10,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import {
@@ -37,6 +37,7 @@ export function ProductDetailActions({
   const router = useRouter();
   const [user, setUser] = useState<AuthUser | null>(null);
   const [saved, setSaved] = useState(false);
+  const wishlistTouchedRef = useRef(false);
   const [quantity, setQuantity] = useState(1);
   const [submittingCart, setSubmittingCart] = useState(false);
   const [submittingWish, setSubmittingWish] = useState(false);
@@ -57,7 +58,7 @@ export function ProductDetailActions({
       setUser(sessionUser);
       if (!sessionUser) return;
       const wl = await apiRequest<WishlistResponse>('/api/account/wishlist');
-      if (!cancelled && wl.ok && wl.data) {
+      if (!cancelled && !wishlistTouchedRef.current && wl.ok && wl.data) {
         setSaved(wl.data.items.some((item) => item.productId === productId));
       }
     });
@@ -86,6 +87,7 @@ export function ProductDetailActions({
       setError(res.message ?? 'Could not update your wishlist.');
       return;
     }
+    wishlistTouchedRef.current = true;
     setSaved(!saved);
     setFeedback(saved ? `Removed ${productName} from your wishlist.` : `Saved ${productName} to your wishlist.`);
   };
