@@ -14,7 +14,7 @@ export class DoctorWorkspacePage {
     if (confirmOfflineModal) {
       await confirmStandardModal(this.page, 'Confirm Switch Offline');
     }
-    await this.page.getByRole('status').waitFor({ state: 'visible' });
+    await this.page.getByText(/Availability updated/i).waitFor({ state: 'visible' });
   }
 
   async getActiveLoadText(): Promise<string> {

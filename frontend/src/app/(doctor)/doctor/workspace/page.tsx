@@ -148,11 +148,6 @@ export default function DoctorWorkspaceOverviewPage() {
                 activeChatCount={data.activeChatCount}
                 maxActiveChats={data.maxActiveChats}
               />
-              {data.isBusy ? (
-                <span className="rounded-pill bg-[#FEE2E2] px-2.5 py-0.5 text-xs font-semibold text-[#7F1D1D]">
-                  Busy (5/5 Cap Reached)
-                </span>
-              ) : null}
             </div>
             <h1 className="mt-3 font-display text-2xl font-bold text-cf-ink">{data.fullName}</h1>
             <p className="mt-0.5 text-sm text-cf-muted">

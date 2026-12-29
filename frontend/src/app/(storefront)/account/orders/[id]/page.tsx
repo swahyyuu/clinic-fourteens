@@ -313,8 +313,7 @@ export default function OrderDetailPage() {
 
           {!order.canCancelUnpaid && !isTerminalUnpaid ? (
             <Link
-              href="/account/tickets"
-              prefetch={false}
+              href={`/account/tickets?ref=${encodeURIComponent(order.orderRef)}`}
               className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
             >
               <LifeBuoy className="h-3.5 w-3.5" aria-hidden="true" />

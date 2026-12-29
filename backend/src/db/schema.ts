@@ -168,11 +168,16 @@ export const apptStatusEnum = pgEnum('appt_status_enum', [
 ]);
 
 export const ticketCatEnum = pgEnum('ticket_cat_enum', [
+  'ORDER_DELIVERY',
+  'PAID_CHAT_APPOINTMENT_ISSUE',
+  'OBAT_KERAS_KYC',
+  'ACCOUNT_SECURITY',
+  'PRIVACY_DATA_RIGHTS_UUPDP',
+  'OTHER',
   'ORDER_FULFILLMENT',
   'LIVE_CHAT_CLINICAL',
   'APPOINTMENT',
   'E_PRESCRIPTION_KYC',
-  'PRIVACY_DATA_RIGHTS_UUPDP',
   'GENERAL',
 ]);
 
@@ -185,10 +190,12 @@ export const ticketPrioEnum = pgEnum('ticket_prio_enum', [
 
 export const ticketStatusEnum = pgEnum('ticket_status_enum', [
   'OPEN',
-  'IN_PROGRESS',
-  'WAITING_USER',
+  'IN_REVIEW',
+  'AWAITING_CUSTOMER',
   'RESOLVED',
   'CLOSED',
+  'IN_PROGRESS',
+  'WAITING_USER',
 ]);
 
 export const articleStatusEnum = pgEnum('article_status_enum', [

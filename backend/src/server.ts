@@ -17,6 +17,7 @@ import { checkoutOrdersRoutes } from './modules/pharmacy-orders/checkout-routes.
 import { pharmacyOrdersRoutes } from './modules/pharmacy-orders/routes.js';
 import { prescriptionsKycRoutes } from './modules/prescriptions-kyc/routes.js';
 import { publicSeoRoutes } from './modules/public-seo/routes.js';
+import { ticketsNotificationsRoutes } from './modules/tickets-notifications/routes.js';
 import { startPeriodicExpirySweeps } from './jobs/expiry-sweeps.js';
 
 const GRACEFUL_SHUTDOWN_MS = 15_000;
@@ -95,6 +96,7 @@ export async function buildServer() {
   await app.register(liveChatRoutes);
   await app.register(appointmentsRoutes);
   await app.register(doctorWorkspaceRoutes);
+  await app.register(ticketsNotificationsRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({

@@ -251,7 +251,6 @@ export default function AppointmentDetailPage() {
             </div>
             <Link
               href={`/account/tickets?ref=${encodeURIComponent(appt.appointmentRef)}`}
-              prefetch={false}
               className="inline-flex items-center gap-1.5 rounded-pill bg-white px-3 py-1.5 font-semibold text-cf-navy hover:bg-cf-cyan/60"
             >
               <LifeBuoy className="h-3.5 w-3.5" aria-hidden="true" />

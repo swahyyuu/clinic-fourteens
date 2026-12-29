@@ -5,8 +5,10 @@ import {
   ClipboardList,
   FileSignature,
   Heart,
+  LifeBuoy,
   MapPin,
   MessageSquareHeart,
+  Bell,
   ShieldCheck,
   Stethoscope,
   User,
@@ -24,6 +26,8 @@ const ACCOUNT_LINKS = [
   { href: '/account/appointments', label: 'Appointments', icon: CalendarClock, built: true },
   { href: '/account/chats', label: 'Live Chats', icon: MessageSquareHeart, built: true },
   { href: '/account/prescriptions', label: 'Prescriptions', icon: FileSignature, built: true },
+  { href: '/account/tickets', label: 'Support Tickets', icon: LifeBuoy, built: true },
+  { href: '/account/notifications', label: 'Notifications', icon: Bell, built: true },
   { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: true },
 ] as const;
 

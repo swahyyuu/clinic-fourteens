@@ -729,6 +729,17 @@ async function migrate() {
         IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'appt_status_enum') THEN
           ALTER TYPE appt_status_enum ADD VALUE IF NOT EXISTS 'CANCELLED_SYSTEM';
         END IF;
+        IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ticket_cat_enum') THEN
+          ALTER TYPE ticket_cat_enum ADD VALUE IF NOT EXISTS 'ORDER_DELIVERY';
+          ALTER TYPE ticket_cat_enum ADD VALUE IF NOT EXISTS 'PAID_CHAT_APPOINTMENT_ISSUE';
+          ALTER TYPE ticket_cat_enum ADD VALUE IF NOT EXISTS 'OBAT_KERAS_KYC';
+          ALTER TYPE ticket_cat_enum ADD VALUE IF NOT EXISTS 'ACCOUNT_SECURITY';
+          ALTER TYPE ticket_cat_enum ADD VALUE IF NOT EXISTS 'OTHER';
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ticket_status_enum') THEN
+          ALTER TYPE ticket_status_enum ADD VALUE IF NOT EXISTS 'IN_REVIEW';
+          ALTER TYPE ticket_status_enum ADD VALUE IF NOT EXISTS 'AWAITING_CUSTOMER';
+        END IF;
       END $$;
     `);
     await client.query('BEGIN');
