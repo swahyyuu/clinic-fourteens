@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { waitForE2eLoginSlot } from '../pages/login-rate-limit.helper';
 
 const PUBLIC_AND_AUTH_ROUTES = [
   '/',
@@ -168,6 +169,7 @@ test('admin overview shell: stealth 404 for guests, then authenticated accordion
   await page.goto('/login', { waitUntil: 'load' });
   await page.getByLabel('Email address').fill('manager@clinicfourteens.local');
   await page.getByLabel('Password', { exact: true }).fill('ClinicFourteens#2026');
+  await waitForE2eLoginSlot();
   await page.getByRole('button', { name: /^Sign In$/i }).click();
   await page.waitForURL((url) => url.pathname === '/');
 

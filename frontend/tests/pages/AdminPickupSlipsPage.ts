@@ -23,6 +23,7 @@ export class AdminPickupSlipsPage {
     }
     await this.page.getByRole('button', { name: /Mark as Redeemed \/ Picked Up/i }).click();
     await confirmTypedPhraseModal(this.page, 'REDEEM', 'Mark as Redeemed');
+    await expect(this.page.getByRole('dialog')).toBeHidden();
     await expect(this.page.getByRole('status').filter({ hasText: /REDEEMED_OFFLINE/i })).toBeVisible();
   }
 }

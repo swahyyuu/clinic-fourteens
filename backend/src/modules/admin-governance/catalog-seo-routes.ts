@@ -15,6 +15,7 @@ import { sanitizeAndConvertToWebp } from '../../security/media.js';
 import { getWibClock, sanitizeArticleHtml } from '../public-seo/helpers.js';
 import {
   checkAdminCsrf,
+  formatDateOnly,
   isManagerOrDev,
   parseDateRange,
   parsePagination,
@@ -47,12 +48,6 @@ function toProductImageUrls(keys: unknown): string[] {
     .map((k) => (typeof k === 'string' ? k.split('/').pop() : null))
     .filter((name): name is string => Boolean(name && PUBLIC_MEDIA_BASENAME_RE.test(name)))
     .map((name) => `/api/public/media/products/${name}`);
-}
-
-function formatDateOnly(val: string | Date | null | undefined): string {
-  if (!val) return '';
-  if (typeof val === 'string') return val.slice(0, 10);
-  return val.toISOString().slice(0, 10);
 }
 
 /**

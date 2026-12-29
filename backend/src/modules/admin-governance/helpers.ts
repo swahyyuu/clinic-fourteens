@@ -247,3 +247,9 @@ export function toIsoOrNull(val: string | Date | null | undefined): string | nul
   if (!val) return null;
   return new Date(val).toISOString();
 }
+
+export function formatDateOnly(val: string | Date | null | undefined): string {
+  if (!val) return '';
+  if (typeof val === 'string') return val.slice(0, 10);
+  return val.toISOString().slice(0, 10);
+}

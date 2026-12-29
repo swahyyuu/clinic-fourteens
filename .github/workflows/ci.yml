@@ -66,7 +66,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BLOCKED=$(git ls-files | grep -E '(^\.worktrees/|^tmp/|^media-storage/|(^|/)\.env(\.|$)|^docs/THREAT_MODEL_APP\.md$|^docs/THREAT_MODEL_DEVOPS\.md$|^docs/THREAT_MODEL_.*\.md$|^docs/releases/test-reports/|^\.agents/rules/|^CHANGELOG\.md$|\.dev\.config\.ts$|/tests/dev/|\.dev\.test\.ts$|\.dev\.spec\.ts$|\.local\.test\.ts$|\.local\.spec\.ts$|^secrets/|\.pem$|\.key$|^playwright-report/|^test-results/|/playwright-report/|/test-results/)' || true)
+          BLOCKED=$(git ls-files | grep -E '(^\.worktrees/|^tmp/|^media-storage/|^graphify-out/|(^|/)\.env[^/]*$|^docs/THREAT_MODEL_APP\.md$|^docs/THREAT_MODEL_DEVOPS\.md$|^docs/THREAT_MODEL_.*\.md$|^docs/releases/test-reports/|^\.agents/rules/|^CHANGELOG\.md$|\.dev\.config\.ts$|/tests/dev/|\.dev\.test\.ts$|\.dev\.spec\.ts$|\.local\.test\.ts$|\.local\.spec\.ts$|^secrets/|\.pem$|\.key$|^playwright-report/|^test-results/|/playwright-report/|/test-results/)' || true)
           if [ -n "$BLOCKED" ]; then
             echo "ERROR: Blocked OpSec files are tracked in git:"
             echo "$BLOCKED"
@@ -78,7 +78,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          MATCHES=$(git grep -inE '\b(sandbox|mock|fake)\b' -- 'frontend/src' 'backend/src' 'shared/src' | grep -vE "reply\.header\('Content-Security-Policy',.*sandbox" || true)
+          MATCHES=$(git grep -inE '\b(sandbox|mock|fake)\b' -- 'frontend/src' 'backend/src' 'shared/src' | grep -vE "^backend/src/modules/admin-governance/analytics-reports-audit-routes\.ts:[0-9]+:[[:space:]]*reply\.header\('Content-Security-Policy', \"default-src 'none'; style-src 'unsafe-inline'; sandbox\"\);$" || true)
           if [ -n "$MATCHES" ]; then
             echo "ERROR: Forbidden sandbox/mock/fake string found in application code:"
             echo "$MATCHES"
