@@ -9,7 +9,9 @@ import { getEnv } from './config/env.js';
 import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
 import { createStealthAdminHook } from './security/stealth-guard.js';
+import { appointmentsRoutes } from './modules/appointments/routes.js';
 import { authIdentityRoutes } from './modules/auth-identity/routes.js';
+import { doctorWorkspaceRoutes } from './modules/doctor-workspace/routes.js';
 import { liveChatRoutes } from './modules/live-chat/routes.js';
 import { checkoutOrdersRoutes } from './modules/pharmacy-orders/checkout-routes.js';
 import { pharmacyOrdersRoutes } from './modules/pharmacy-orders/routes.js';
@@ -91,6 +93,8 @@ export async function buildServer() {
   await app.register(checkoutOrdersRoutes);
   await app.register(prescriptionsKycRoutes);
   await app.register(liveChatRoutes);
+  await app.register(appointmentsRoutes);
+  await app.register(doctorWorkspaceRoutes);
 
   app.get('/healthz', async (_req, reply) => {
     return reply.code(200).send({

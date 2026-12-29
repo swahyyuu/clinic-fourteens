@@ -43,6 +43,7 @@ export interface PublicDoctorSummary {
   regularHoursWib: string;
   strVerified: boolean;
   sipVerified: boolean;
+  isFollowingOnline?: boolean;
 }
 
 export interface PublicDoctorDetail extends PublicDoctorSummary {

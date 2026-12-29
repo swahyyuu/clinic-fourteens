@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  CalendarClock,
   ClipboardList,
   FileSignature,
   Heart,
@@ -20,6 +21,7 @@ const ACCOUNT_LINKS = [
   { href: '/account/addresses', label: 'Addresses', icon: MapPin, built: true },
   { href: '/account/wallets', label: 'Linked Wallets', icon: Wallet, built: true },
   { href: '/account/orders', label: 'Orders', icon: ClipboardList, built: true },
+  { href: '/account/appointments', label: 'Appointments', icon: CalendarClock, built: true },
   { href: '/account/chats', label: 'Live Chats', icon: MessageSquareHeart, built: true },
   { href: '/account/prescriptions', label: 'Prescriptions', icon: FileSignature, built: true },
   { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: true },

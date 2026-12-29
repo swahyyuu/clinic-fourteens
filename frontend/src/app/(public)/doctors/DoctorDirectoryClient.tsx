@@ -1,10 +1,11 @@
 'use client';
 
 import { formatIdr } from '@clinic-fourteens/shared';
-import { Bell, CalendarClock, MessageSquareHeart, Search, ShieldCheck } from 'lucide-react';
+import { CalendarClock, MessageSquareHeart, Search, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -285,21 +286,19 @@ export function DoctorDirectoryClient({
                   </Link>
                 </div>
 
-                {isBusy ? (
+                {isBusy || doctor.availabilityStatus === 'OFFLINE' ? (
                   <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
+                    <NotifyWhenOnlineButton
+                      doctorId={doctor.id}
+                      initialFollowing={Boolean(doctor.isFollowingOnline)}
+                      compact
+                    />
                     <Link
-                      href={`/login?next=${encodeURIComponent(`/doctors/${doctor.id}`)}`}
-                      className="inline-flex items-center gap-1 font-semibold text-cf-navy hover:underline"
-                    >
-                      <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                      Notify When Online
-                    </Link>
-                    <Link
-                      href={`/login?next=${encodeURIComponent('/appointments')}`}
+                      href={`/doctors/${doctor.id}/book`}
                       className="inline-flex items-center gap-1 font-semibold text-cf-muted hover:text-cf-navy hover:underline"
                     >
                       <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Appointments
+                      Book Visit
                     </Link>
                   </div>
                 ) : null}

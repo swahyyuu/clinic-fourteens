@@ -3,18 +3,15 @@
 import { formatIdr } from '@clinic-fourteens/shared';
 import {
   AlertTriangle,
-  ArrowLeft,
   Ban,
   FileSignature,
   Loader2,
   Plus,
   ShieldCheck,
-  Stethoscope,
   Trash2,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
-import { BrandLogo } from '@/components/ui/BrandLogo';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import {
@@ -269,65 +266,35 @@ export function DoctorRxIssuanceClient({
   };
 
   return (
-    <div className="min-h-screen bg-[linear-gradient(180deg,#D4F6FF_0%,#FBFBFB_360px,#FBFBFB_100%)] text-cf-ink">
-      {/* Focused Doctor Workspace Header (ready to plug into Wave 1.7 shell) */}
-      <header className="sticky top-0 z-30 border-b border-cf-border bg-[rgba(251,251,251,0.92)] backdrop-blur-md">
-        <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <BrandLogo size="sm" href="/pharmacy" />
-            <span className="hidden h-5 w-px bg-cf-border-strong sm:inline-block" aria-hidden="true" />
-            <span className="inline-flex items-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-1 text-xs font-semibold text-cf-umber">
-              <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Doctor Workspace · E-Prescriptions</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {user?.doctorBadge ? (
-              <span className="rounded-pill bg-cf-cyan px-2.5 py-1 text-[11px] font-semibold text-cf-navy">
-                Doctor
-              </span>
-            ) : null}
-            <Link
-              href="/pharmacy"
-              className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60"
-            >
-              <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Switch to Storefront</span>
-            </Link>
-          </div>
+    <div className="space-y-6">
+      {!authChecked ? (
+        <div className="space-y-4">
+          <LoadingSkeleton heightClass="h-24" label="Checking doctor authorization" />
+          <LoadingSkeleton heightClass="h-64" label="Loading prescription workspace" />
         </div>
-      </header>
-
-      <main className="mx-auto max-w-[1200px] space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-        {!authChecked ? (
-          <div className="space-y-4">
-            <LoadingSkeleton heightClass="h-24" label="Checking doctor authorization" />
-            <LoadingSkeleton heightClass="h-64" label="Loading prescription workspace" />
-          </div>
-        ) : !user || user.role !== 'DOCTOR' ? (
-          <PermissionGuardState
-            title="Doctor access required"
-            description="Outside-chat E-Prescription issuance is restricted strictly to licensed Clinic Fourteens specialists."
-            action={
-              <Link
-                href={user ? '/pharmacy' : '/login?next=/doctor/workspace/prescriptions'}
-                className="rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy hover:bg-cf-sky-hover"
-              >
-                {user ? 'Return to Storefront' : 'Sign In as Doctor'}
-              </Link>
-            }
-          />
-        ) : apiError ? (
-          <ApiErrorBanner message={apiError} onRetry={() => void loadWorkspace()} />
-        ) : loading ? (
-          <div className="space-y-4">
-            <LoadingSkeleton heightClass="h-28" label="Loading doctor credentials" />
-            <LoadingSkeleton heightClass="h-80" label="Loading issuance form" />
-            <LoadingSkeleton heightClass="h-48" label="Loading issued prescriptions" />
-          </div>
-        ) : (
-          <>
+      ) : !user || user.role !== 'DOCTOR' ? (
+        <PermissionGuardState
+          title="Doctor access required"
+          description="Outside-chat E-Prescription issuance is restricted strictly to licensed Clinic Fourteens specialists."
+          action={
+            <Link
+              href={user ? '/pharmacy' : '/login?next=/doctor/workspace/prescriptions'}
+              className="rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy hover:bg-cf-sky-hover"
+            >
+              {user ? 'Return to Storefront' : 'Sign In as Doctor'}
+            </Link>
+          }
+        />
+      ) : apiError ? (
+        <ApiErrorBanner message={apiError} onRetry={() => void loadWorkspace()} />
+      ) : loading ? (
+        <div className="space-y-4">
+          <LoadingSkeleton heightClass="h-28" label="Loading doctor credentials" />
+          <LoadingSkeleton heightClass="h-80" label="Loading issuance form" />
+          <LoadingSkeleton heightClass="h-48" label="Loading issued prescriptions" />
+        </div>
+      ) : (
+        <>
             <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
               <div className="flex flex-wrap items-start justify-between gap-4">
                 <div>
@@ -357,6 +324,15 @@ export function DoctorRxIssuanceClient({
                           : 'Typed STR/SIP Credential Stamp'}
                       </span>
                     </p>
+                    {doctorInfo.signatureUrl ? (
+                      <div className="mt-2 rounded border border-cf-border bg-cf-surface p-1.5">
+                        <img
+                          src={doctorInfo.signatureUrl}
+                          alt="Doctor handwritten signature stamp"
+                          className="h-10 max-w-[160px] object-contain"
+                        />
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -719,7 +695,6 @@ export function DoctorRxIssuanceClient({
             </section>
           </>
         )}
-      </main>
 
       <CrudConfirmModal
         open={confirmIssueOpen}

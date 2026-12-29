@@ -1,7 +1,6 @@
 import { formatIdr } from '@clinic-fourteens/shared';
 import {
   ArrowLeft,
-  Bell,
   CalendarClock,
   Clock,
   ExternalLink,
@@ -13,6 +12,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
 import { fetchServerPublicJson, type PublicDoctorDetail } from '@/lib/public-api';
 
 export const dynamic = 'force-dynamic';
@@ -110,20 +110,16 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
             )}
             <Link
               href={`/doctors/${doctor.id}/book`}
-              prefetch={false}
               className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy hover:bg-cf-sky-hover"
             >
               <CalendarClock className="h-4 w-4" aria-hidden="true" />
               <span>Book Clinic Visit</span>
             </Link>
-            {isBusy ? (
-              <Link
-                href={`/login?next=${encodeURIComponent(`/doctors/${doctor.id}`)}`}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-cf-navy hover:underline"
-              >
-                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                Notify When Online
-              </Link>
+            {isBusy || doctor.availabilityStatus === 'OFFLINE' ? (
+              <NotifyWhenOnlineButton
+                doctorId={doctor.id}
+                initialFollowing={Boolean(doctor.isFollowingOnline)}
+              />
             ) : null}
           </div>
         </div>

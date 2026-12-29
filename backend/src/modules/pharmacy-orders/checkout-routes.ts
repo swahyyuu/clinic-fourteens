@@ -37,6 +37,7 @@ import {
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
 import { getWibClock } from '../public-seo/helpers.js';
+import { settleAppointmentPaymentInTx } from '../appointments/settlement.js';
 import { settleLiveChatPaymentInTx } from '../live-chat/settlement.js';
 import {
   calculateCartTotalsAndCoupon,
@@ -1143,6 +1144,46 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           return reply.code(200).send(chatResponse);
         }
 
+        if (ownerRow.target_type === 'APPOINTMENT') {
+          const apptOutcome = await settleAppointmentPaymentInTx(client, {
+            paymentTxId: ownerRow.id,
+            actorId: ctx.userId,
+            actorRole: ctx.role,
+            source: 'USER_CONFIRM',
+          });
+
+          if (apptOutcome.kind === 'NOT_SETTLEABLE') {
+            await client.query('COMMIT');
+            return reply.code(409).send({
+              error: 'CONFLICT',
+              message: apptOutcome.message,
+              status: apptOutcome.status,
+            });
+          }
+
+          const apptResponse = {
+            confirmed: true,
+            targetType: 'APPOINTMENT',
+            outcome: apptOutcome.kind,
+            appointmentId: apptOutcome.appointmentId,
+            appointmentRef: apptOutcome.appointmentRef,
+            appointmentStatus:
+              apptOutcome.kind === 'SETTLED' ? apptOutcome.appointmentStatus : 'CONFIRMED_PAID',
+          };
+
+          await client.query('COMMIT');
+          await storeIdempotencyResponse({
+            actorId: ctx.userId,
+            httpMethod: req.method,
+            routeTemplate: req.routeOptions?.url ?? req.url,
+            key: idemp.key,
+            bodyHash: idemp.bodyHash,
+            responseStatus: 200,
+            responseBody: apptResponse,
+          });
+          return reply.code(200).send(apptResponse);
+        }
+
         const outcome = await settleOrderPaymentInTx(client, {
           paymentTxId: ownerRow.id,
           actorId: ctx.userId,
@@ -1289,13 +1330,21 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
                 providerEventId: eventId,
                 source: 'WEBHOOK',
               })
-            : await settleOrderPaymentInTx(client, {
-                paymentTxId: pay.id,
-                actorId: null,
-                actorRole: 'WEBHOOK',
-                providerEventId: eventId,
-                source: 'WEBHOOK',
-              });
+            : pay.target_type === 'APPOINTMENT'
+              ? await settleAppointmentPaymentInTx(client, {
+                  paymentTxId: pay.id,
+                  actorId: null,
+                  actorRole: 'WEBHOOK',
+                  providerEventId: eventId,
+                  source: 'WEBHOOK',
+                })
+              : await settleOrderPaymentInTx(client, {
+                  paymentTxId: pay.id,
+                  actorId: null,
+                  actorRole: 'WEBHOOK',
+                  providerEventId: eventId,
+                  source: 'WEBHOOK',
+                });
 
         await client.query('COMMIT');
         return reply.code(200).send({

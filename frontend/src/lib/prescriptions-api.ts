@@ -9,6 +9,7 @@ export interface DoctorStampInfo {
   sipNumber: string;
   sipExpiryDate: string;
   hasSignatureStamp: boolean;
+  signatureUrl?: string | null;
 }
 
 export interface EligibleConsultationItem {

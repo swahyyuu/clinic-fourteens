@@ -809,7 +809,6 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
 
               <Link
                 href={`/doctors/${session.doctorId}/book`}
-                prefetch={false}
                 className="flex items-center gap-2 rounded-md border border-cf-border bg-white/70 px-3 py-2.5 text-xs font-semibold text-cf-muted hover:text-cf-navy"
               >
                 <CalendarClock className="h-4 w-4 shrink-0" aria-hidden="true" />

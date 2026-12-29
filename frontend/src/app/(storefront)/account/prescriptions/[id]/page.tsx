@@ -261,6 +261,15 @@ export default function PrescriptionDetailPage() {
             <dd className="mt-0.5 font-mono text-xs text-cf-muted tabular-nums">
               SIP {rx.doctor.sipNumber} · Valid until {rx.doctor.sipExpiryDate}
             </dd>
+            {rx.doctor.signatureUrl ? (
+              <dd className="mt-2">
+                <img
+                  src={rx.doctor.signatureUrl}
+                  alt={`Signature stamp of ${rx.doctor.fullName}`}
+                  className="h-10 max-w-[160px] rounded border border-cf-border bg-cf-surface object-contain p-1"
+                />
+              </dd>
+            ) : null}
           </div>
         </dl>
 

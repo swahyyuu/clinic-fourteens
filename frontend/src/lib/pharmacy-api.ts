@@ -149,6 +149,7 @@ export interface PrescriptionDetail {
     strValidityLabel: string;
     sipNumber: string;
     sipExpiryDate: string;
+    signatureUrl?: string | null;
   };
   items: Array<{
     id: string;
