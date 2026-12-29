@@ -86,6 +86,76 @@ export async function buildServer() {
     return payload;
   });
 
+  // Register global sanitized error & 404 handlers BEFORE route plugins
+  // so every encapsulated Fastify plugin inherits them.
+  app.setNotFoundHandler(async (_req, reply) => {
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', 'no-store, private');
+    return reply.code(404).send({ error: 'NOT_FOUND', message: 'Resource not found' });
+  });
+
+  app.setErrorHandler(async (error, req, reply) => {
+    const errObj = error as {
+      statusCode?: number;
+      code?: string;
+      name?: string;
+      message?: string;
+      severity?: string;
+      routine?: string;
+      validation?: unknown;
+    };
+    const isPgError = Boolean(errObj.severity || errObj.routine);
+    const rawStatus = typeof errObj.statusCode === 'number' ? errObj.statusCode : 500;
+    const isServerError = isPgError || rawStatus >= 500 || rawStatus < 400;
+
+    // Redact sensitive keys and any accidental 16-digit NIK sequences in server logs
+    const safeDiag = sanitizeLogPayload({
+      name: errObj.name ?? 'Error',
+      code: typeof errObj.code === 'string' ? errObj.code : undefined,
+      statusCode: isServerError ? 500 : rawStatus,
+      message: String(errObj.message ?? '').replace(/\b\d{16}\b/g, '[REDACTED_ID]'),
+    });
+    req.log.error({ err: safeDiag }, 'Unhandled request error');
+
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('X-Content-Type-Options', 'nosniff');
+
+    if (isServerError) {
+      return reply.code(500).send({
+        error: 'INTERNAL_ERROR',
+        message: 'An unexpected server error occurred. Please try again.',
+        requestId: req.id,
+      });
+    }
+
+    const safeStatus = rawStatus;
+    const clientMessage =
+      typeof errObj.message === 'string' && errObj.message.trim().length > 0
+        ? errObj.message.replace(/\b\d{16}\b/g, '[REDACTED]').slice(0, 240)
+        : 'Request could not be completed';
+
+    const errorCode =
+      safeStatus === 401
+        ? 'UNAUTHENTICATED'
+        : safeStatus === 403
+          ? 'FORBIDDEN'
+          : safeStatus === 404
+            ? 'NOT_FOUND'
+            : safeStatus === 409
+              ? 'CONFLICT'
+              : safeStatus === 422 || safeStatus === 400
+                ? 'VALIDATION_ERROR'
+                : safeStatus === 429
+                  ? 'RATE_LIMITED'
+                  : 'REQUEST_ERROR';
+
+    return reply.code(safeStatus).send({
+      error: errorCode,
+      message: clientMessage,
+      requestId: req.id,
+    });
+  });
+
   // Layer 3 Uniform 404 stealth guard for hidden admin API prefix
   app.addHook('onRequest', createStealthAdminHook(env.ADMIN_ROUTE_PREFIX));
 
@@ -122,26 +192,6 @@ export async function buildServer() {
     } catch {
       return reply.code(503).send({ status: 'not_ready', db: 'unreachable' });
     }
-  });
-
-  app.setNotFoundHandler(async (_req, reply) => {
-    reply.header('Referrer-Policy', 'no-referrer');
-    reply.header('Cache-Control', 'no-store, private');
-    return reply.code(404).send({ error: 'NOT_FOUND', message: 'Resource not found' });
-  });
-
-  app.setErrorHandler(async (error, req, reply) => {
-    req.log.error({ err: error }, 'Unhandled request error');
-    const statusCode =
-      typeof (error as { statusCode?: number }).statusCode === 'number'
-        ? (error as { statusCode: number }).statusCode
-        : 500;
-    const safeStatus = statusCode >= 400 && statusCode < 600 ? statusCode : 500;
-    return reply.code(safeStatus).send({
-      error: safeStatus === 500 ? 'INTERNAL_ERROR' : 'REQUEST_ERROR',
-      message: safeStatus === 500 ? 'An unexpected error occurred' : 'Request could not be completed',
-      requestId: req.id,
-    });
   });
 
   return app;

@@ -22,7 +22,7 @@ CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 DO $$ BEGIN CREATE TYPE user_role_enum AS ENUM ('CUSTOMER','DOCTOR','BASIC_ADMIN','ADMIN_MANAGER','DEVELOPER'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE TYPE account_status_enum AS ENUM ('PENDING_VERIFICATION','ACTIVE','SUSPENDED','DEACTIVATED'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
-DO $$ BEGIN CREATE TYPE otp_purpose_enum AS ENUM ('REGISTER_VERIFY','PASSWORD_RESET','EMAIL_CHANGE'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+DO $$ BEGIN CREATE TYPE otp_purpose_enum AS ENUM ('REGISTER_VERIFY','PASSWORD_RESET','EMAIL_CHANGE','STAFF_INVITE','DEVELOPER_STEP_UP'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE TYPE ewallet_enum AS ENUM ('OVO','GOPAY','DANA'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE TYPE kyc_outcome_enum AS ENUM ('PASSED','NIK_MISMATCH','LIVENESS_FAILED'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
 DO $$ BEGIN CREATE TYPE drug_class_enum AS ENUM ('OBAT_BEBAS','OBAT_BEBAS_TERBATAS','OBAT_KERAS'); EXCEPTION WHEN duplicate_object THEN NULL; END $$;
@@ -751,6 +751,10 @@ async function migrate() {
         IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'ticket_status_enum') THEN
           ALTER TYPE ticket_status_enum ADD VALUE IF NOT EXISTS 'IN_REVIEW';
           ALTER TYPE ticket_status_enum ADD VALUE IF NOT EXISTS 'AWAITING_CUSTOMER';
+        END IF;
+        IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'otp_purpose_enum') THEN
+          ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'STAFF_INVITE';
+          ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'DEVELOPER_STEP_UP';
         END IF;
       END $$;
     `);

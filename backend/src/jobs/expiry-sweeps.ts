@@ -802,6 +802,106 @@ export async function sweepBatchExpiryStatuses(now: Date = new Date()): Promise<
   };
 }
 
+/**
+ * Idempotent doctor SIP <= 90d expiry alert sweep (FR-72).
+ * Emits deduplicated 'Staff & SIP' notifications to active ADMIN_MANAGER/DEVELOPER staff
+ * and a deduplicated 'System' notification to the affected doctor.
+ */
+export async function sweepDoctorSipExpiryAlerts(now: Date = new Date()): Promise<{
+  flaggedDoctors: number;
+  alertsInserted: number;
+}> {
+  const todayWib = getWibClock(now).dateIso;
+  const soonDate = new Date(`${todayWib}T00:00:00.000Z`);
+  soonDate.setUTCDate(soonDate.getUTCDate() + 90);
+  const soonCutoff = soonDate.toISOString().slice(0, 10);
+
+  const flaggedRes = await pool.query<{
+    user_id: string;
+    full_name: string;
+    sip_number: string;
+    sip_expiry_date: string | Date;
+  }>(
+    `SELECT dp.user_id, u.full_name, dp.sip_number, dp.sip_expiry_date
+     FROM doctor_profiles dp
+     JOIN users u ON u.id = dp.user_id
+     WHERE u.role = 'DOCTOR'
+       AND u.status = 'ACTIVE'
+       AND dp.sip_expiry_date <= $1::date`,
+    [soonCutoff],
+  );
+
+  let alertsInserted = 0;
+  if (flaggedRes.rows.length > 0) {
+    const staffRes = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE role IN ('ADMIN_MANAGER', 'DEVELOPER') AND status = 'ACTIVE'`,
+    );
+    const adminPrefix = getEnv().ADMIN_ROUTE_PREFIX;
+    const staffTargetUrl = `/${adminPrefix}/staff?sipExpiringSoon=true`;
+
+    for (const doc of flaggedRes.rows) {
+      const expStr =
+        typeof doc.sip_expiry_date === 'string'
+          ? doc.sip_expiry_date.slice(0, 10)
+          : doc.sip_expiry_date.toISOString().slice(0, 10);
+      const staffTitle = `Doctor SIP Expiring <=90d: ${doc.sip_number}`;
+      const staffBody = `${doc.full_name} (SIP ${doc.sip_number}) expires on ${expStr}. Upload a renewed .pdf SIP credential promptly.`;
+      for (const staff of staffRes.rows) {
+        const insRes = await pool.query<{ id: string }>(
+          `INSERT INTO notifications (user_id, category, title, body, target_url)
+           SELECT $1, 'Staff & SIP', $2, $3, $4
+           WHERE NOT EXISTS (
+             SELECT 1 FROM notifications
+             WHERE user_id = $1
+               AND category = 'Staff & SIP'
+               AND title = $2
+           )
+           RETURNING id`,
+          [staff.id, staffTitle, staffBody, staffTargetUrl],
+        );
+        if (insRes.rows[0]) alertsInserted++;
+      }
+
+      const docTitle = `SIP Credential Expiring Soon (${doc.sip_number})`;
+      const docBody = `Your Clinic Fourteens SIP (${doc.sip_number}) expires on ${expStr}. Please submit your renewed .pdf SIP to Clinic Management.`;
+      const docIns = await pool.query<{ id: string }>(
+        `INSERT INTO notifications (user_id, category, title, body, target_url)
+         SELECT $1, 'System', $2, $3, '/doctor/workspace/notifications'
+         WHERE NOT EXISTS (
+           SELECT 1 FROM notifications
+           WHERE user_id = $1
+             AND category = 'System'
+             AND title = $2
+         )
+         RETURNING id`,
+        [doc.user_id, docTitle, docBody],
+      );
+      if (docIns.rows[0]) alertsInserted++;
+    }
+  }
+
+  return {
+    flaggedDoctors: flaggedRes.rows.length,
+    alertsInserted,
+  };
+}
+
+/**
+ * Idempotent sweep closing expired 15-minute PII Request sessions (FR-73).
+ * Lazy read guards also enforce hard 403 whenever expires_at <= now().
+ */
+export async function sweepExpiredPiiRequests(now: Date = new Date()): Promise<number> {
+  const res = await pool.query<{ id: string }>(
+    `UPDATE pii_requests
+     SET closed_at = expires_at
+     WHERE closed_at IS NULL
+       AND expires_at <= $1::timestamptz
+     RETURNING id`,
+    [now.toISOString()],
+  );
+  return res.rowCount ?? 0;
+}
+
 export function startPeriodicExpirySweeps(options?: {
   intervalMs?: number;
   onError?: (err: unknown) => void;
@@ -818,6 +918,8 @@ export function startPeriodicExpirySweeps(options?: {
       await sweepLiveChatLifecycles();
       await sweepExpiredAppointments();
       await sweepBatchExpiryStatuses();
+      await sweepDoctorSipExpiryAlerts();
+      await sweepExpiredPiiRequests();
     } catch (err) {
       options?.onError?.(err);
     } finally {

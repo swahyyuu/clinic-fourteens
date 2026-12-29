@@ -219,7 +219,9 @@ export function createEmailOtpAdapter(): EmailOtpAdapter {
 export type EmailTemplate =
   | 'REGISTER_VERIFY_OTP'
   | 'PASSWORD_RESET_OTP'
-  | 'WALLET_LINK_OTP';
+  | 'WALLET_LINK_OTP'
+  | 'STAFF_INVITE_OTP'
+  | 'DEVELOPER_STEP_UP_OTP';
 
 export function renderEmailTemplate(
   template: string,
@@ -237,6 +239,19 @@ export function renderEmailTemplate(
     return {
       subject: `Clinic Fourteens — Verify your ${provider} wallet link`,
       text: `Your 6-digit verification code to link ${provider} is ${code}. It expires in 10 minutes.`,
+    };
+  }
+  if (template === 'STAFF_INVITE_OTP') {
+    const roleLabel = String(payload.roleLabel ?? 'Staff');
+    return {
+      subject: 'Clinic Fourteens — Staff account invitation & verification code',
+      text: `Your Clinic Fourteens ${roleLabel} account has been provisioned. Open Forgot Password with your work email and enter code ${code} (expires in 10 minutes) to set your password.`,
+    };
+  }
+  if (template === 'DEVELOPER_STEP_UP_OTP') {
+    return {
+      subject: 'Clinic Fourteens — Developer step-up verification code',
+      text: `Your 6-digit step-up verification code is ${code}. It expires in 10 minutes. Every inspection performed after step-up is permanently logged.`,
     };
   }
   return {

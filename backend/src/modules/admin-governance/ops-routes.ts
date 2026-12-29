@@ -2,7 +2,10 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
-import { sweepBatchExpiryStatuses } from '../../jobs/expiry-sweeps.js';
+import {
+  sweepBatchExpiryStatuses,
+  sweepDoctorSipExpiryAlerts,
+} from '../../jobs/expiry-sweeps.js';
 import { getWibClock } from '../public-seo/helpers.js';
 import {
   ALLOWED_PAID_ORDER_TRANSITIONS,
@@ -82,6 +85,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     if (!ctx) return;
 
     await sweepBatchExpiryStatuses();
+    await sweepDoctorSipExpiryAlerts();
     const wibDayStart = getWibDayStartIso();
     const isMgr = isManagerOrDev(ctx.role);
 
@@ -204,22 +208,31 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     };
 
     if (isMgr) {
-      const [pendingArticlesRes, sipWarningsRes, openReconRes] = await Promise.all([
+      const [pendingArticlesRes, sipWarningsRes, openReconRes, ktpMismatchRes] = await Promise.all([
         pool.query<{ cnt: string }>(
           `SELECT count(*)::text AS cnt FROM seo_articles WHERE status = 'PENDING_REVIEW'`,
         ),
         pool.query<{ cnt: string }>(
           `SELECT count(*)::text AS cnt
-           FROM doctor_profiles
-           WHERE sip_expiry_date <= (CURRENT_DATE + INTERVAL '90 days')::date`,
+           FROM doctor_profiles dp
+           JOIN users u ON u.id = dp.user_id
+           WHERE u.role = 'DOCTOR'
+             AND u.status = 'ACTIVE'
+             AND dp.sip_expiry_date <= (CURRENT_DATE + INTERVAL '90 days')::date`,
         ),
         pool.query<{ cnt: string }>(
           `SELECT count(*)::text AS cnt FROM payment_reconciliation_alerts WHERE status = 'OPEN'`,
+        ),
+        pool.query<{ cnt: string }>(
+          `SELECT count(*)::text AS cnt
+           FROM kyc_verification_attempts
+           WHERE outcome = 'NIK_MISMATCH'`,
         ),
       ]);
       quickAlerts.pendingArticleReviews = Number(pendingArticlesRes.rows[0]?.cnt ?? 0);
       quickAlerts.sipExpiring90d = Number(sipWarningsRes.rows[0]?.cnt ?? 0);
       quickAlerts.openReconciliationAlerts = Number(openReconRes.rows[0]?.cnt ?? 0);
+      quickAlerts.blockedKtpMismatches = Number(ktpMismatchRes.rows[0]?.cnt ?? 0);
     }
 
     const recentActivity = [

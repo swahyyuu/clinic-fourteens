@@ -42,6 +42,8 @@ export const otpPurposeEnum = pgEnum('otp_purpose_enum', [
   'REGISTER_VERIFY',
   'PASSWORD_RESET',
   'EMAIL_CHANGE',
+  'STAFF_INVITE',
+  'DEVELOPER_STEP_UP',
 ]);
 
 export const ewalletEnum = pgEnum('ewallet_enum', ['OVO', 'GOPAY', 'DANA']);
