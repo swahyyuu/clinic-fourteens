@@ -1,6 +1,7 @@
 import type { NextConfig } from 'next';
 
 const backendInternalUrl = process.env.BACKEND_INTERNAL_URL ?? 'http://localhost:4000';
+const adminRoutePrefix = process.env.ADMIN_ROUTE_PREFIX?.trim();
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -14,7 +15,7 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    return [
+    const baseHeaders = [
       {
         source: '/:path*',
         headers: [
@@ -87,6 +88,17 @@ const nextConfig: NextConfig = {
         ],
       },
     ];
+    if (adminRoutePrefix) {
+      baseHeaders.push({
+        source: `/${adminRoutePrefix}/:path*`,
+        headers: [
+          { key: 'Cache-Control', value: 'no-store, private' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+        ],
+      });
+    }
+    return baseHeaders;
   },
 };
 

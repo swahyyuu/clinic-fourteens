@@ -7,6 +7,7 @@ export interface AdminNavItem {
   label: string;
   slug: string;
   roles: readonly UserRole[];
+  live?: boolean;
   alertDot?: AdminAlertTone;
 }
 
@@ -29,9 +30,18 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     defaultExpanded: true,
     roles: ALL_STAFF,
     items: [
-      { id: 'overview', label: 'Dashboard Overview', slug: 'overview', roles: ALL_STAFF },
-      { id: 'analytics', label: 'Analytics', slug: 'analytics', roles: MANAGER_DEV },
-      { id: 'reports', label: 'Reports', slug: 'reports', roles: MANAGER_DEV },
+      { id: 'overview', label: 'Dashboard Overview', slug: 'overview', roles: ALL_STAFF, live: true },
+      { id: 'notifications', label: 'Notifications', slug: 'notifications', roles: ALL_STAFF, live: true },
+      {
+        id: 'reconciliation-alerts',
+        label: 'Reconciliation Alerts',
+        slug: 'reconciliation-alerts',
+        roles: MANAGER_DEV,
+        live: true,
+        alertDot: 'warning',
+      },
+      { id: 'analytics', label: 'Analytics', slug: 'analytics', roles: MANAGER_DEV, live: false },
+      { id: 'reports', label: 'Reports', slug: 'reports', roles: MANAGER_DEV, live: false },
     ],
   },
   {
@@ -39,17 +49,18 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Pharmacy & Commerce',
     roles: ALL_STAFF,
     items: [
-      { id: 'orders', label: 'Orders Ops', slug: 'orders', roles: ALL_STAFF },
-      { id: 'pickup-slips', label: 'Pickup Slips Counter', slug: 'pickup-slips', roles: ALL_STAFF },
-      { id: 'couriers', label: 'Couriers Ops', slug: 'couriers', roles: ALL_STAFF },
+      { id: 'orders', label: 'Orders Ops', slug: 'orders', roles: ALL_STAFF, live: true },
+      { id: 'pickup-slips', label: 'Pickup Slips Counter', slug: 'pickup-slips', roles: ALL_STAFF, live: true },
+      { id: 'couriers', label: 'Couriers Ops', slug: 'couriers', roles: ALL_STAFF, live: true },
       {
         id: 'products',
         label: 'Products & Inventory',
         slug: 'products',
         roles: ALL_STAFF,
+        live: false,
         alertDot: 'warning',
       },
-      { id: 'coupons', label: 'Coupons (OTC Only)', slug: 'coupons', roles: ALL_STAFF },
+      { id: 'coupons', label: 'Coupons (OTC Only)', slug: 'coupons', roles: ALL_STAFF, live: false },
     ],
   },
   {
@@ -62,12 +73,14 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         label: 'Appointments & Consultations',
         slug: 'clinical-ops',
         roles: ALL_STAFF,
+        live: true,
       },
       {
         id: 'tickets',
         label: 'Support Tickets',
         slug: 'tickets',
         roles: ALL_STAFF,
+        live: true,
         alertDot: 'danger',
       },
     ],
@@ -77,7 +90,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Content & SEO',
     roles: ALL_STAFF,
     items: [
-      { id: 'articles', label: 'SEO Health Articles', slug: 'articles', roles: ALL_STAFF },
+      { id: 'articles', label: 'SEO Health Articles', slug: 'articles', roles: ALL_STAFF, live: false },
     ],
   },
   {
@@ -85,11 +98,11 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Master Data',
     roles: ALL_STAFF,
     items: [
-      { id: 'md-categories', label: 'Medicine Categories', slug: 'master-data/categories', roles: ALL_STAFF },
-      { id: 'md-classes', label: 'Drug Classifications', slug: 'master-data/classifications', roles: ALL_STAFF },
-      { id: 'md-forms', label: 'Dosage Forms', slug: 'master-data/dosage-forms', roles: ALL_STAFF },
-      { id: 'md-manufacturers', label: 'Manufacturers', slug: 'master-data/manufacturers', roles: ALL_STAFF },
-      { id: 'md-specialties', label: 'Doctor Specializations', slug: 'master-data/specializations', roles: ALL_STAFF },
+      { id: 'md-categories', label: 'Medicine Categories', slug: 'master-data/categories', roles: ALL_STAFF, live: false },
+      { id: 'md-classes', label: 'Drug Classifications', slug: 'master-data/classifications', roles: ALL_STAFF, live: false },
+      { id: 'md-forms', label: 'Dosage Forms', slug: 'master-data/dosage-forms', roles: ALL_STAFF, live: false },
+      { id: 'md-manufacturers', label: 'Manufacturers', slug: 'master-data/manufacturers', roles: ALL_STAFF, live: false },
+      { id: 'md-specialties', label: 'Doctor Specializations', slug: 'master-data/specializations', roles: ALL_STAFF, live: false },
     ],
   },
   {
@@ -97,8 +110,8 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Governance & Security',
     roles: MANAGER_DEV,
     items: [
-      { id: 'staff', label: 'Staff Management', slug: 'staff', roles: MANAGER_DEV },
-      { id: 'pii-requests', label: 'PII Requests', slug: 'pii-requests', roles: MANAGER_DEV },
+      { id: 'staff', label: 'Staff Management', slug: 'staff', roles: MANAGER_DEV, live: false },
+      { id: 'pii-requests', label: 'PII Requests', slug: 'pii-requests', roles: MANAGER_DEV, live: false },
     ],
   },
   {
@@ -106,18 +119,19 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     label: 'Audit Logs',
     roles: MANAGER_DEV,
     items: [
-      { id: 'audit-orders', label: 'Orders Audit', slug: 'audit/orders', roles: MANAGER_DEV },
-      { id: 'audit-couriers', label: 'Couriers Audit', slug: 'audit/couriers', roles: MANAGER_DEV },
-      { id: 'audit-products', label: 'Products Audit', slug: 'audit/products', roles: MANAGER_DEV },
-      { id: 'audit-tickets', label: 'Support Tickets Audit', slug: 'audit/tickets', roles: MANAGER_DEV },
-      { id: 'audit-coupons', label: 'Coupons Audit', slug: 'audit/coupons', roles: MANAGER_DEV },
-      { id: 'audit-articles', label: 'SEO Articles Audit', slug: 'audit/articles', roles: MANAGER_DEV },
-      { id: 'audit-live-chats', label: 'Live Chat Audit', slug: 'audit/live-chats', roles: MANAGER_DEV },
+      { id: 'audit-orders', label: 'Orders Audit', slug: 'audit/orders', roles: MANAGER_DEV, live: false },
+      { id: 'audit-couriers', label: 'Couriers Audit', slug: 'audit/couriers', roles: MANAGER_DEV, live: false },
+      { id: 'audit-products', label: 'Products Audit', slug: 'audit/products', roles: MANAGER_DEV, live: false },
+      { id: 'audit-tickets', label: 'Support Tickets Audit', slug: 'audit/tickets', roles: MANAGER_DEV, live: false },
+      { id: 'audit-coupons', label: 'Coupons Audit', slug: 'audit/coupons', roles: MANAGER_DEV, live: false },
+      { id: 'audit-articles', label: 'SEO Articles Audit', slug: 'audit/articles', roles: MANAGER_DEV, live: false },
+      { id: 'audit-live-chats', label: 'Live Chat Audit', slug: 'audit/live-chats', roles: MANAGER_DEV, live: false },
       {
         id: 'audit-developer',
         label: 'Developer Access Audit',
         slug: 'audit/developer-access',
         roles: DEV_ONLY,
+        live: false,
       },
     ],
   },
@@ -163,9 +177,13 @@ export function filterAdminNavByRole(role: UserRole): AdminNavGroup[] {
   return result;
 }
 
-export function getGroupAlertTone(group: AdminNavGroup): AdminAlertTone | null {
-  if (group.items.some((item) => item.alertDot === 'danger')) return 'danger';
-  if (group.items.some((item) => item.alertDot === 'warning')) return 'warning';
+export function getGroupAlertTone(
+  group: AdminNavGroup,
+  liveDots: Record<string, number> = {},
+): AdminAlertTone | null {
+  const hasLiveCount = (liveDots[group.id] ?? 0) > 0;
+  if (hasLiveCount && group.items.some((i) => i.alertDot === 'danger')) return 'danger';
+  if (hasLiveCount) return 'warning';
   return null;
 }
 
