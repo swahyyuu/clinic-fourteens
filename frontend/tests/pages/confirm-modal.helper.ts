@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 export function getConfirmDialog(page: Page): Locator {
-  return page.getByRole('dialog');
+  return page.getByRole('dialog').last();
 }
 
 export async function confirmStandardModal(

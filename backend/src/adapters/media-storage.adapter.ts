@@ -11,6 +11,7 @@ export interface MediaStorageAdapter {
   generateTicketEvidenceKey(): string;
   generateProductImageKey(): string;
   generateArticleCoverKey(): string;
+  generateCredentialPdfKey(): string;
   putObject(key: string, data: Buffer): Promise<void>;
   getObject(key: string): Promise<Buffer | null>;
   deleteObject(key: string): Promise<void>;
@@ -59,6 +60,10 @@ export class LocalDiskStorage implements MediaStorageAdapter {
 
   generateArticleCoverKey(): string {
     return `articles/${crypto.randomUUID()}.webp`;
+  }
+
+  generateCredentialPdfKey(): string {
+    return `credentials/${crypto.randomUUID()}.pdf`;
   }
 
   async putObject(key: string, data: Buffer): Promise<void> {

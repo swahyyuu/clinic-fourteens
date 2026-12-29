@@ -203,21 +203,31 @@ export async function getAdminSidebarAlertDots(role: UserRole): Promise<Record<s
   };
 
   if (isManagerOrDev(role)) {
-    const [pendingArticlesRes, sipWarnRes, reconRes] = await Promise.all([
+    const [pendingArticlesRes, sipWarnRes, reconRes, ktpMismatchRes] = await Promise.all([
       pool.query<{ cnt: string }>(
         `SELECT count(*)::text AS cnt FROM seo_articles WHERE status = 'PENDING_REVIEW'`,
       ),
       pool.query<{ cnt: string }>(
         `SELECT count(*)::text AS cnt
-         FROM doctor_profiles
-         WHERE sip_expiry_date <= (CURRENT_DATE + INTERVAL '90 days')::date`,
+         FROM doctor_profiles dp
+         JOIN users u ON u.id = dp.user_id
+         WHERE u.role = 'DOCTOR'
+           AND u.status = 'ACTIVE'
+           AND dp.sip_expiry_date <= (CURRENT_DATE + INTERVAL '90 days')::date`,
       ),
       pool.query<{ cnt: string }>(
         `SELECT count(*)::text AS cnt FROM payment_reconciliation_alerts WHERE status = 'OPEN'`,
       ),
+      pool.query<{ cnt: string }>(
+        `SELECT count(*)::text AS cnt FROM kyc_verification_attempts WHERE outcome = 'NIK_MISMATCH'`,
+      ),
     ]);
+    const sipWarnCount = Number(sipWarnRes.rows[0]?.cnt ?? 0);
+    const ktpMismatchCount = Number(ktpMismatchRes.rows[0]?.cnt ?? 0);
     dots['content-seo'] = Number(pendingArticlesRes.rows[0]?.cnt ?? 0);
-    dots['governance-security'] = Number(sipWarnRes.rows[0]?.cnt ?? 0);
+    dots['governance-security'] = sipWarnCount + ktpMismatchCount;
+    dots['staff'] = sipWarnCount;
+    dots['pii-requests'] = ktpMismatchCount;
     dots['overview-monitoring'] = Number(reconRes.rows[0]?.cnt ?? 0);
     dots['reconciliation-alerts'] = Number(reconRes.rows[0]?.cnt ?? 0);
   }

@@ -10,7 +10,13 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const ACCOUNT_STATUSES = ['PENDING_VERIFICATION', 'ACTIVE', 'SUSPENDED', 'DEACTIVATED'] as const;
 export type AccountStatus = (typeof ACCOUNT_STATUSES)[number];
 
-export const OTP_PURPOSES = ['REGISTER_VERIFY', 'PASSWORD_RESET', 'EMAIL_CHANGE'] as const;
+export const OTP_PURPOSES = [
+  'REGISTER_VERIFY',
+  'PASSWORD_RESET',
+  'EMAIL_CHANGE',
+  'STAFF_INVITE',
+  'DEVELOPER_STEP_UP',
+] as const;
 export type OtpPurpose = (typeof OTP_PURPOSES)[number];
 
 export const EWALLET_PROVIDERS = ['OVO', 'GOPAY', 'DANA'] as const;

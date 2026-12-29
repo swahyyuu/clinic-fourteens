@@ -11,7 +11,8 @@ import {
 } from '@/components/ui/UiStates';
 import { formatIdr } from '@/lib/format';
 import { AdminKpiStrip, type AdminKpiItem } from '../_components/AdminKpiStrip';
-import { useAdminPrefix } from '../_components/AdminShell';
+import { useAdminPrefix, useAdminRole } from '../_components/AdminShell';
+import { DeveloperInlineInspectModal } from '../_components/DeveloperInlineInspectModal';
 import {
   adminApi,
   type AdminAppointmentOpsItem,
@@ -21,7 +22,10 @@ import {
 
 export default function AdminClinicalOpsPage() {
   const adminPrefix = useAdminPrefix();
+  const actorRole = useAdminRole();
+  const isDeveloper = actorRole === 'DEVELOPER';
   const [tab, setTab] = useState<'appointments' | 'chats'>('appointments');
+  const [devChatTarget, setDevChatTarget] = useState<{ id: string; label: string } | null>(null);
   const [overview, setOverview] = useState<AdminClinicalOpsOverview | null>(null);
   const [appointments, setAppointments] = useState<AdminAppointmentOpsItem[]>([]);
   const [chats, setChats] = useState<AdminChatMetadataItem[]>([]);
@@ -279,15 +283,31 @@ export default function AdminClinicalOpsPage() {
                       </span>
                     </td>
                     <td className="py-2.5 text-right">
-                      <button
-                        type="button"
-                        disabled
-                        title="Available strictly to Developer role with step-up audit logging"
-                        className="inline-flex cursor-not-allowed items-center gap-1 rounded-pill border border-cf-border bg-white/70 px-2.5 py-1 text-[11px] font-medium text-cf-muted"
-                      >
-                        <Lock className="h-3 w-3" aria-hidden="true" />
-                        <span>Locked</span>
-                      </button>
+                      {isDeveloper ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDevChatTarget({
+                              id: c.sessionId,
+                              label: `${c.sessionRef} (${c.doctorName})`,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 rounded-pill border border-cf-navy bg-cf-apricot px-2.5 py-1 text-[11px] font-semibold text-cf-umber hover:bg-cf-apricot-hover"
+                        >
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          <span>Inspect Chat Content</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled
+                          title="Available strictly to Developer role with step-up audit logging"
+                          className="inline-flex cursor-not-allowed items-center gap-1 rounded-pill border border-cf-border bg-white/70 px-2.5 py-1 text-[11px] font-medium text-cf-muted"
+                        >
+                          <Lock className="h-3 w-3" aria-hidden="true" />
+                          <span>Locked</span>
+                        </button>
+                      )}
                     </td>
                   </tr>
                 ))}
@@ -311,6 +331,17 @@ export default function AdminClinicalOpsPage() {
         onConfirm={commitAppointment}
         onCancel={() => setPendingAppt(null)}
       />
+
+      {isDeveloper && devChatTarget ? (
+        <DeveloperInlineInspectModal
+          open={Boolean(devChatTarget)}
+          adminPrefix={adminPrefix}
+          targetType="LIVE_CHAT_SESSION"
+          targetId={devChatTarget.id}
+          targetLabel={devChatTarget.label}
+          onClose={() => setDevChatTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }
