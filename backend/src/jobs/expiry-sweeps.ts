@@ -1,5 +1,7 @@
 import type { Pool, PoolClient } from 'pg';
+import { getEnv } from '../config/env.js';
 import { pool } from '../db/client.js';
+import { getWibClock } from '../modules/public-seo/helpers.js';
 
 type Queryable = Pick<Pool, 'query'> | Pick<PoolClient, 'query'>;
 
@@ -698,6 +700,108 @@ export async function sweepExpiredAppointments(now: Date = new Date()): Promise<
   }
 }
 
+/**
+ * Idempotent batch expiry & <=90d alert sweep.
+ * - Marks batches with expiry_date <= today_wib as EXPIRED (excluded from FEFO stock)
+ * - Flags batches with today_wib < expiry_date <= today_wib + 90 days as EXPIRING_90D
+ * - Resets batches beyond 90 days back to OK
+ * - Inserts deduplicated Inventory Alerts notifications for active staff
+ */
+export async function sweepBatchExpiryStatuses(now: Date = new Date()): Promise<{
+  expiredUpdated: number;
+  expiringSoonUpdated: number;
+  alertsInserted: number;
+}> {
+  const todayWib = getWibClock(now).dateIso;
+  const soonDate = new Date(`${todayWib}T00:00:00.000Z`);
+  soonDate.setUTCDate(soonDate.getUTCDate() + 90);
+  const soonCutoff = soonDate.toISOString().slice(0, 10);
+
+  const [expiredRes, soonRes] = await Promise.all([
+    pool.query<{ id: string }>(
+      `UPDATE product_batches
+       SET alert_status = 'EXPIRED', updated_at = now()
+       WHERE expiry_date <= $1::date
+         AND alert_status <> 'EXPIRED'
+       RETURNING id`,
+      [todayWib],
+    ),
+    pool.query<{ id: string }>(
+      `UPDATE product_batches
+       SET alert_status = 'EXPIRING_90D', updated_at = now()
+       WHERE expiry_date > $1::date
+         AND expiry_date <= $2::date
+         AND alert_status <> 'EXPIRING_90D'
+       RETURNING id`,
+      [todayWib, soonCutoff],
+    ),
+  ]);
+
+  await pool.query(
+    `UPDATE product_batches
+     SET alert_status = 'OK', updated_at = now()
+     WHERE expiry_date > $1::date
+       AND alert_status <> 'OK'`,
+    [soonCutoff],
+  );
+
+  // Deduplicated Inventory Alerts notifications for stocked <=90d batches
+  const flaggedRes = await pool.query<{
+    id: string;
+    batch_lot_code: string;
+    expiry_date: string | Date;
+    quantity: number;
+    product_name: string;
+  }>(
+    `SELECT b.id, b.batch_lot_code, b.expiry_date, b.quantity, p.name AS product_name
+     FROM product_batches b
+     JOIN products p ON p.id = b.product_id
+     WHERE b.quantity > 0
+       AND b.expiry_date > $1::date
+       AND b.expiry_date <= $2::date`,
+    [todayWib, soonCutoff],
+  );
+
+  let alertsInserted = 0;
+  if (flaggedRes.rows.length > 0) {
+    const staffRes = await pool.query<{ id: string }>(
+      `SELECT id FROM users WHERE role IN ('BASIC_ADMIN', 'ADMIN_MANAGER', 'DEVELOPER') AND status = 'ACTIVE'`,
+    );
+    const adminPrefix = getEnv().ADMIN_ROUTE_PREFIX;
+    const targetUrl = `/${adminPrefix}/products?expiringSoon=true`;
+
+    for (const batch of flaggedRes.rows) {
+      const expStr =
+        typeof batch.expiry_date === 'string'
+          ? batch.expiry_date.slice(0, 10)
+          : batch.expiry_date.toISOString().slice(0, 10);
+      const title = `Batch Expiring <=90d: ${batch.batch_lot_code}`;
+      const body = `${batch.product_name} (${batch.batch_lot_code}) expires on ${expStr} (${batch.quantity} units remaining). Prioritize FEFO fulfillment.`;
+      for (const staff of staffRes.rows) {
+        const insRes = await pool.query<{ id: string }>(
+          `INSERT INTO notifications (user_id, category, title, body, target_url)
+           SELECT $1, 'Inventory Alerts', $2, $3, $4
+           WHERE NOT EXISTS (
+             SELECT 1 FROM notifications
+             WHERE user_id = $1
+               AND category = 'Inventory Alerts'
+               AND title = $2
+           )
+           RETURNING id`,
+          [staff.id, title, body, targetUrl],
+        );
+        if (insRes.rows[0]) alertsInserted++;
+      }
+    }
+  }
+
+  return {
+    expiredUpdated: expiredRes.rowCount ?? 0,
+    expiringSoonUpdated: soonRes.rowCount ?? 0,
+    alertsInserted,
+  };
+}
+
 export function startPeriodicExpirySweeps(options?: {
   intervalMs?: number;
   onError?: (err: unknown) => void;
@@ -713,6 +817,7 @@ export function startPeriodicExpirySweeps(options?: {
       await sweepExpiredPrescriptions();
       await sweepLiveChatLifecycles();
       await sweepExpiredAppointments();
+      await sweepBatchExpiryStatuses();
     } catch (err) {
       options?.onError?.(err);
     } finally {

@@ -2,6 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
+import { sweepBatchExpiryStatuses } from '../../jobs/expiry-sweeps.js';
 import { getWibClock } from '../public-seo/helpers.js';
 import {
   ALLOWED_PAID_ORDER_TRANSITIONS,
@@ -80,6 +81,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     const ctx = await requireStaff(req, reply);
     if (!ctx) return;
 
+    await sweepBatchExpiryStatuses();
     const wibDayStart = getWibDayStartIso();
     const isMgr = isManagerOrDev(ctx.role);
 

@@ -3,7 +3,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
-import { loadSessionContext } from '../auth-identity/helpers.js';
+import {
+  isStaffRole,
+  loadSessionContext,
+} from '../auth-identity/helpers.js';
+import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import {
   computeDoctorAvailability,
   estimateReadingTimeMinutes,
@@ -107,7 +111,16 @@ function serializeDoctorSummary(row: DoctorDbRow, now: Date) {
   };
 }
 
+const PUBLIC_MEDIA_KEY_RE = /^[0-9a-f-]+\.webp$/;
+
+function toArticleCoverUrl(key: string | null | undefined): string | null {
+  if (!key) return null;
+  const name = key.split('/').pop();
+  return name && PUBLIC_MEDIA_KEY_RE.test(name) ? `/api/public/media/articles/${name}` : null;
+}
+
 export async function publicSeoRoutes(app: FastifyInstance) {
+  const storage = createMediaStorageAdapter();
   // 1. GET /api/public/landing
   app.get('/api/public/landing', async (_req, reply) => {
     const now = new Date();
@@ -202,12 +215,13 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         category: string;
         meta_description: string | null;
         body_sanitized_html: string;
+        cover_webp_key: string | null;
         published_at: string | Date | null;
         author_name: string;
       }>(
         `SELECT
            a.id, a.slug, a.title, a.category, a.meta_description,
-           a.body_sanitized_html, a.published_at,
+           a.body_sanitized_html, a.cover_webp_key, a.published_at,
            u.full_name AS author_name
          FROM seo_articles a
          JOIN users u ON u.id = a.author_id
@@ -248,6 +262,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         title: a.title,
         category: a.category,
         excerpt: a.meta_description ?? '',
+        coverImageUrl: toArticleCoverUrl(a.cover_webp_key),
         publishedAt: a.published_at ? new Date(a.published_at).toISOString() : null,
         readingTimeMinutes: estimateReadingTimeMinutes(a.body_sanitized_html),
         authorName: a.author_name,
@@ -344,6 +359,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         category: string;
         meta_description: string | null;
         body_sanitized_html: string;
+        cover_webp_key: string | null;
         published_at: string | Date | null;
         updated_at: string | Date;
         author_name: string;
@@ -351,7 +367,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       }>(
         `SELECT
            a.id, a.slug, a.title, a.category, a.meta_description,
-           a.body_sanitized_html, a.published_at, a.updated_at,
+           a.body_sanitized_html, a.cover_webp_key, a.published_at, a.updated_at,
            author.full_name AS author_name,
            reviewer.full_name AS reviewer_name
          FROM seo_articles a
@@ -374,6 +390,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         title: a.title,
         category: a.category,
         excerpt: a.meta_description ?? '',
+        coverImageUrl: toArticleCoverUrl(a.cover_webp_key),
         publishedAt: a.published_at ? new Date(a.published_at).toISOString() : null,
         updatedAt: new Date(a.updated_at).toISOString(),
         readingTimeMinutes: estimateReadingTimeMinutes(a.body_sanitized_html),
@@ -401,6 +418,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       meta_title: string | null;
       meta_description: string | null;
       body_sanitized_html: string;
+      cover_webp_key: string | null;
       published_at: string | Date | null;
       updated_at: string | Date;
       author_name: string;
@@ -408,7 +426,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     }>(
       `SELECT
          a.id, a.slug, a.title, a.category, a.meta_title, a.meta_description,
-         a.body_sanitized_html, a.published_at, a.updated_at,
+         a.body_sanitized_html, a.cover_webp_key, a.published_at, a.updated_at,
          author.full_name AS author_name,
          reviewer.full_name AS reviewer_name
        FROM seo_articles a
@@ -433,6 +451,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       metaTitle: row.meta_title ?? row.title,
       metaDescription: row.meta_description ?? '',
       bodyHtml,
+      coverImageUrl: toArticleCoverUrl(row.cover_webp_key),
       readingTimeMinutes: estimateReadingTimeMinutes(bodyHtml),
       authorName: row.author_name,
       reviewerName: row.reviewer_name,
@@ -744,5 +763,38 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         updatedAt: new Date(r.updated_at).toISOString(),
       })),
     });
+  });
+
+  // 10. GET /api/public/media/articles/:key (path-traversal guarded .webp cover stream)
+  app.get('/api/public/media/articles/:key', async (req, reply) => {
+    const rawKey = (req.params as { key?: string }).key ?? '';
+    if (!PUBLIC_MEDIA_KEY_RE.test(rawKey)) {
+      return sendUniformNotFound(reply);
+    }
+    const storageKey = `articles/${rawKey}`;
+    const res = await pool.query<{ status: string }>(
+      `SELECT status FROM seo_articles WHERE cover_webp_key = $1 LIMIT 1`,
+      [storageKey],
+    );
+    const article = res.rows[0];
+    if (!article) {
+      return sendUniformNotFound(reply);
+    }
+    const isPublished = article.status === 'PUBLISHED';
+    if (!isPublished) {
+      const ctx = await loadSessionContext(req);
+      if (!ctx || !isStaffRole(ctx.role)) {
+        return sendUniformNotFound(reply);
+      }
+    }
+    const bytes = await storage.getObject(storageKey);
+    if (!bytes) {
+      return sendUniformNotFound(reply);
+    }
+    reply.header('Content-Type', 'image/webp');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', isPublished ? 'public, max-age=86400' : 'no-store, private');
+    return reply.code(200).send(bytes);
   });
 }

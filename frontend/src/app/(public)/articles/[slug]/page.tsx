@@ -125,19 +125,29 @@ export default async function ArticleDetailPage({ params }: ArticlePageProps) {
         </div>
       </header>
 
-      <div
-        role="img"
-        aria-label={`Illustration banner for ${article.title}`}
-        className="mt-6 flex aspect-[16/9] w-full items-center justify-center rounded-lg border border-cf-border bg-gradient-to-br from-cf-cyan via-cf-sky/60 to-cf-surface p-8 text-center shadow-card"
-      >
-        <div className="max-w-md space-y-2">
-          <span className="inline-flex items-center gap-1.5 rounded-pill bg-cf-surface/90 px-3 py-1 text-xs font-semibold text-cf-navy">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            Clinic Fourteens Clinical Editorial
-          </span>
-          <p className="font-display text-lg font-semibold text-cf-navy">{article.category}</p>
+      {article.coverImageUrl ? (
+        <figure className="mt-6 overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card">
+          <img
+            src={article.coverImageUrl}
+            alt={`Cover image for ${article.title}`}
+            className="aspect-[16/9] w-full object-cover"
+          />
+        </figure>
+      ) : (
+        <div
+          role="img"
+          aria-label={`Illustration banner for ${article.title}`}
+          className="mt-6 flex aspect-[16/9] w-full items-center justify-center rounded-lg border border-cf-border bg-gradient-to-br from-cf-cyan via-cf-sky/60 to-cf-surface p-8 text-center shadow-card"
+        >
+          <div className="max-w-md space-y-2">
+            <span className="inline-flex items-center gap-1.5 rounded-pill bg-cf-surface/90 px-3 py-1 text-xs font-semibold text-cf-navy">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Clinic Fourteens Clinical Editorial
+            </span>
+            <p className="font-display text-lg font-semibold text-cf-navy">{article.category}</p>
+          </div>
         </div>
-      </div>
+      )}
 
       <div
         className="mt-6 space-y-4 rounded-lg border border-cf-border bg-cf-surface p-6 text-[15px] leading-[1.7] text-cf-ink shadow-card sm:p-8 [&_a]:font-semibold [&_a]:text-cf-navy [&_a]:underline [&_h2]:mt-6 [&_h2]:font-display [&_h2]:text-xl [&_h2]:font-bold [&_h3]:mt-4 [&_h3]:font-display [&_h3]:text-lg [&_h3]:font-semibold [&_li]:ml-5 [&_li]:list-disc [&_p]:text-cf-ink"
