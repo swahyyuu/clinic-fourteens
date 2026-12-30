@@ -13,10 +13,201 @@ export function LoadingSkeleton({
   return (
     <div
       role="status"
+      aria-busy="true"
       aria-label={label}
       className={`cf-skeleton w-full rounded-lg border border-cf-border ${heightClass} ${className}`}
     >
       <span className="sr-only">{label}</span>
+    </div>
+  );
+}
+
+export function SkeletonCardGrid({
+  count = 6,
+  colsClass = 'grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3',
+  cardHeightClass = 'h-64',
+  label = 'Loading cards',
+}: {
+  count?: number;
+  colsClass?: string;
+  cardHeightClass?: string;
+  label?: string;
+}) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className={`grid ${colsClass}`}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }).map((_, idx) => (
+        <div
+          key={idx}
+          className={`flex flex-col justify-between rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card ${cardHeightClass}`}
+        >
+          <div className="space-y-3">
+            <div className="cf-skeleton h-28 w-full rounded-md" />
+            <div className="cf-skeleton h-4 w-3/4 rounded-pill" />
+            <div className="cf-skeleton h-3 w-1/2 rounded-pill" />
+          </div>
+          <div className="flex items-center justify-between pt-3">
+            <div className="cf-skeleton h-4 w-20 rounded-pill" />
+            <div className="cf-skeleton h-8 w-24 rounded-pill" />
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonKpiStrip({
+  count = 4,
+  label = 'Loading metrics',
+}: {
+  count?: 3 | 4;
+  label?: string;
+}) {
+  const gridCols = count <= 3 ? 'sm:grid-cols-2 xl:grid-cols-3' : 'sm:grid-cols-2 xl:grid-cols-4';
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className={`grid grid-cols-1 gap-4 ${gridCols}`}>
+      <span className="sr-only">{label}</span>
+      {Array.from({ length: count }).map((_, idx) => (
+        <div key={idx} className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+          <div className="flex items-center justify-between">
+            <div className="cf-skeleton h-3 w-24 rounded-pill" />
+            <div className="cf-skeleton h-6 w-6 rounded-full" />
+          </div>
+          <div className="cf-skeleton mt-3 h-7 w-28 rounded-md" />
+          <div className="cf-skeleton mt-2.5 h-3 w-36 rounded-pill" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonTable({
+  rows = 6,
+  label = 'Loading table',
+}: {
+  rows?: number;
+  label?: string;
+}) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      className="overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card"
+    >
+      <span className="sr-only">{label}</span>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cf-border px-5 py-4">
+        <div className="cf-skeleton h-5 w-44 rounded-pill" />
+        <div className="flex gap-2">
+          <div className="cf-skeleton h-9 w-40 rounded-pill" />
+          <div className="cf-skeleton h-9 w-24 rounded-pill" />
+        </div>
+      </div>
+      <div className="divide-y divide-cf-border">
+        {Array.from({ length: rows }).map((_, idx) => (
+          <div key={idx} className="grid grid-cols-4 items-center gap-4 px-5 py-4">
+            <div className="cf-skeleton h-3.5 w-4/5 rounded-pill" />
+            <div className="cf-skeleton h-3.5 w-3/5 rounded-pill" />
+            <div className="cf-skeleton h-6 w-20 rounded-pill" />
+            <div className="cf-skeleton ml-auto h-7 w-16 rounded-pill" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+export function SkeletonDetailPage({
+  label = 'Loading details',
+}: {
+  label?: string;
+}) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className="space-y-6">
+      <span className="sr-only">{label}</span>
+      <div className="cf-skeleton h-4 w-56 rounded-pill" />
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card lg:col-span-5">
+          <div className="cf-skeleton aspect-square max-h-80 w-full rounded-lg" />
+        </div>
+        <div className="space-y-4 rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card lg:col-span-7">
+          <div className="cf-skeleton h-3 w-28 rounded-pill" />
+          <div className="cf-skeleton h-8 w-3/4 rounded-md" />
+          <div className="flex gap-2">
+            <div className="cf-skeleton h-6 w-24 rounded-pill" />
+            <div className="cf-skeleton h-6 w-28 rounded-pill" />
+          </div>
+          <div className="cf-skeleton h-10 w-44 rounded-md" />
+          <div className="cf-skeleton h-28 w-full rounded-md" />
+          <div className="flex gap-3 pt-2">
+            <div className="cf-skeleton h-11 w-40 rounded-pill" />
+            <div className="cf-skeleton h-11 w-32 rounded-pill" />
+          </div>
+        </div>
+      </div>
+      <div className="cf-skeleton h-44 w-full rounded-lg border border-cf-border" />
+    </div>
+  );
+}
+
+export function SkeletonFormCard({
+  fields = 4,
+  label = 'Loading form',
+}: {
+  fields?: number;
+  label?: string;
+}) {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label={label}
+      className="space-y-5 rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card"
+    >
+      <span className="sr-only">{label}</span>
+      <div className="space-y-2">
+        <div className="cf-skeleton h-6 w-48 rounded-md" />
+        <div className="cf-skeleton h-3.5 w-72 max-w-full rounded-pill" />
+      </div>
+      <div className="space-y-4">
+        {Array.from({ length: fields }).map((_, idx) => (
+          <div key={idx} className="space-y-1.5">
+            <div className="cf-skeleton h-3 w-28 rounded-pill" />
+            <div className="cf-skeleton h-10 w-full rounded-md" />
+          </div>
+        ))}
+      </div>
+      <div className="cf-skeleton h-11 w-full rounded-pill" />
+    </div>
+  );
+}
+
+export function SkeletonHeroSection({
+  label = 'Loading page',
+}: {
+  label?: string;
+}) {
+  return (
+    <div role="status" aria-busy="true" aria-label={label} className="space-y-10">
+      <span className="sr-only">{label}</span>
+      <div className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card sm:p-10 lg:p-14">
+        <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            <div className="cf-skeleton h-10 w-4/5 rounded-md" />
+            <div className="cf-skeleton h-10 w-3/5 rounded-md" />
+            <div className="cf-skeleton h-4 w-full rounded-pill" />
+            <div className="cf-skeleton h-4 w-5/6 rounded-pill" />
+            <div className="flex flex-wrap gap-3 pt-2">
+              <div className="cf-skeleton h-11 w-40 rounded-pill" />
+              <div className="cf-skeleton h-11 w-44 rounded-pill" />
+            </div>
+          </div>
+          <div className="lg:col-span-5">
+            <div className="cf-skeleton aspect-[4/3] w-full rounded-lg" />
+          </div>
+        </div>
+      </div>
+      <SkeletonCardGrid count={3} cardHeightClass="h-48" label="Loading highlights" />
     </div>
   );
 }

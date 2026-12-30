@@ -31,11 +31,11 @@ import {
   type PointerEvent,
 } from 'react';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
-import { ScrollReveal } from '@/components/ui/ScrollReveal';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 import {
   ApiErrorBanner,
   EmptyState,
-  LoadingSkeleton,
+  SkeletonCardGrid,
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
@@ -846,11 +846,12 @@ export function PharmacyCatalogClient({
               }
             />
           ) : loading ? (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3">
-              {Array.from({ length: 6 }).map((_, idx) => (
-                <LoadingSkeleton key={idx} heightClass="h-96" label="Loading medicine card" />
-              ))}
-            </div>
+            <SkeletonCardGrid
+              count={6}
+              colsClass="grid-cols-1 gap-6 sm:grid-cols-2 xl:grid-cols-3"
+              cardHeightClass="h-96"
+              label="Loading medicine cards"
+            />
           ) : items.length === 0 ? (
             <EmptyState
               title="No matching medicines"
@@ -873,8 +874,8 @@ export function PharmacyCatalogClient({
                   const isBusy = busyProductId === item.id;
                   const stockOk = item.stockAvailable ?? item.inStock;
                   return (
-                    <ScrollReveal key={item.id} index={idx}>
-                      <article className="flex h-full flex-col overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card transition-colors duration-micro hover:border-cf-border-strong">
+                    <ScrollReveal3D key={item.id} index={idx}>
+                      <article className="cf-card-interactive flex h-full flex-col overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card hover:border-cf-border-strong hover:shadow-nav">
                         {/* Clean breathable image zone — NO classification or BPOM badges floating over image */}
                         <div className="relative flex h-48 items-center justify-center bg-gradient-to-br from-cf-cyan/55 to-white p-6">
                           <button
@@ -906,6 +907,8 @@ export function PharmacyCatalogClient({
                               <img
                                 src={item.imageUrls[0]}
                                 alt={`${item.name} product photo`}
+                                loading="lazy"
+                                decoding="async"
                                 className="max-h-36 max-w-full rounded-md object-contain"
                               />
                             ) : (
@@ -993,7 +996,7 @@ export function PharmacyCatalogClient({
                           </div>
                         </div>
                       </article>
-                    </ScrollReveal>
+                    </ScrollReveal3D>
                   );
                 })}
               </div>

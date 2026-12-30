@@ -73,18 +73,20 @@ test('J1 public discovery: landing -> guide/FAQ -> article/draft 404 -> doctor -
   await assertAxeClean(page);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, `landing-${tag}.png`), fullPage: false });
 
-  // 2. Usage Guide & FAQ filter
+  // 2. User Guide accordion & FAQ search
   await landing.openGuide();
-  await expect(page.getByRole('heading', { name: /Payments & Strict Paid Finality/i })).toBeVisible();
+  const paidFinalityAccordion = page.getByRole('button', { name: /Payments & Strict Paid Finality/i });
+  await expect(paidFinalityAccordion).toBeVisible();
+  await paidFinalityAccordion.click();
+  await expect(paidFinalityAccordion).toHaveAttribute('aria-expanded', 'true');
   await assertNoOverflow(page);
   await assertCleanCopy(page);
   await assertAxeClean(page);
 
   await page.goto('/faq', { waitUntil: 'load' });
-  const topicBtn = page.getByRole('button', { name: 'Obat Keras & E-Prescription', exact: true });
-  await topicBtn.click();
-  await expect(topicBtn).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByText(/Ed25519 E-Prescription/i)).toBeVisible();
+  const faqSearch = page.getByLabel('Search questions');
+  await faqSearch.fill('Ed25519');
+  await expect(page.getByText(/Ed25519 E-Prescription/i).first()).toBeVisible();
   await assertNoOverflow(page);
   await assertCleanCopy(page);
   await assertAxeClean(page);
@@ -111,8 +113,10 @@ test('J1 public discovery: landing -> guide/FAQ -> article/draft 404 -> doctor -
 
   await directory.filterBySpecialty('Dokter Umum');
   await expect(page.locator('article').first()).toContainText('Dokter Umum');
-  await directory.filterByAvailability('Online');
-  await directory.filterByAvailability('All');
+  // Visitor must not see Online status badges or Online Now filter
+  await expect(page.locator('[data-doctor-status]')).toHaveCount(0);
+  await directory.openFiltersPanel();
+  await expect(page.getByTestId('doctor-filters-panel')).not.toContainText('Online Now');
   const profilePath = await directory.openDoctorProfileByIndex(0);
   const doctorId = profilePath.split('/').pop()!;
 

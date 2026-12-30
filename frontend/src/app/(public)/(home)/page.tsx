@@ -16,10 +16,11 @@ import {
 import Link from 'next/link';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
+import { LazySection } from '@/components/ui/LazySection';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
 import { RetryPageButton } from '@/components/ui/RetryPageButton';
-import { ScrollReveal } from '@/components/ui/ScrollReveal';
-import { EmptyState } from '@/components/ui/UiStates';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
+import { EmptyState, SkeletonCardGrid } from '@/components/ui/UiStates';
 import {
   fetchServerPublicJson,
   formatWibDate,
@@ -114,6 +115,9 @@ export default async function LandingPage() {
                 <img
                   src={HERO_BANNER_URL}
                   alt="Clinic Fourteens verified pharmacy and consultation banner"
+                  loading="eager"
+                  fetchPriority="high"
+                  decoding="async"
                   className="aspect-[4/3] w-full object-cover"
                 />
               </div>
@@ -167,8 +171,8 @@ export default async function LandingPage() {
           {PILLARS.map((pillar, index) => {
             const Icon = pillar.icon;
             return (
-              <ScrollReveal key={pillar.title} index={index}>
-                <article className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong">
+              <ScrollReveal3D key={pillar.title} index={index}>
+                <article className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav">
                   <span
                     className={`inline-flex h-11 w-11 items-center justify-center rounded-md ${pillar.tone}`}
                   >
@@ -188,67 +192,82 @@ export default async function LandingPage() {
                     <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </article>
-              </ScrollReveal>
+              </ScrollReveal3D>
             );
           })}
         </div>
       </section>
 
       {CARE_BANNER_URL || TELEMED_BANNER_URL ? (
-        <section aria-label="Clinical care highlights" className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
-          {CARE_BANNER_URL ? (
-            <Link
-              href="/pharmacy"
-              className="group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
-            >
-              <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-cyan/40">
-                <img
-                  src={CARE_BANNER_URL}
-                  alt="BPOM-verified medicines delivered fast from Clinic Fourteens"
-                  loading="lazy"
-                  className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-3 p-4">
-                <div>
-                  <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
-                    Pharmacy Delivery &amp; Self-Pickup
-                  </h3>
-                  <p className="mt-0.5 text-xs text-cf-muted">
-                    Unexpired FEFO batches dispatched with instant and nationwide couriers.
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-              </div>
-            </Link>
-          ) : null}
+        <section aria-label="Clinical care highlights" className="mt-10">
+          <LazySection
+            fallback={
+              <SkeletonCardGrid
+                count={2}
+                colsClass="grid-cols-1 gap-5 md:grid-cols-2"
+                cardHeightClass="h-64"
+                label="Loading clinical care highlights"
+              />
+            }
+          >
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {CARE_BANNER_URL ? (
+                <Link
+                  href="/pharmacy"
+                  className="cf-card-interactive group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                >
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-cyan/40">
+                    <img
+                      src={CARE_BANNER_URL}
+                      alt="BPOM-verified medicines delivered fast from Clinic Fourteens"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 p-4">
+                    <div>
+                      <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
+                        Pharmacy Delivery &amp; Self-Pickup
+                      </h3>
+                      <p className="mt-0.5 text-xs text-cf-muted">
+                        Unexpired FEFO batches dispatched with instant and nationwide couriers.
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </div>
+                </Link>
+              ) : null}
 
-          {TELEMED_BANNER_URL ? (
-            <Link
-              href="/doctors"
-              className="group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
-            >
-              <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-sky/30">
-                <img
-                  src={TELEMED_BANNER_URL}
-                  alt="Licensed specialists available for focused telemedicine and clinic visits"
-                  loading="lazy"
-                  className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
-                />
-              </div>
-              <div className="flex items-center justify-between gap-3 p-4">
-                <div>
-                  <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
-                    Licensed Specialist Guidance
-                  </h3>
-                  <p className="mt-0.5 text-xs text-cf-muted">
-                    STR and SIP verified Indonesian doctors across 5 core specialties.
-                  </p>
-                </div>
-                <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-              </div>
-            </Link>
-          ) : null}
+              {TELEMED_BANNER_URL ? (
+                <Link
+                  href="/doctors"
+                  className="cf-card-interactive group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                >
+                  <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-sky/30">
+                    <img
+                      src={TELEMED_BANNER_URL}
+                      alt="Licensed specialists available for focused telemedicine and clinic visits"
+                      loading="lazy"
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3 p-4">
+                    <div>
+                      <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
+                        Licensed Specialist Guidance
+                      </h3>
+                      <p className="mt-0.5 text-xs text-cf-muted">
+                        STR and SIP verified Indonesian doctors across 5 core specialties.
+                      </p>
+                    </div>
+                    <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+                  </div>
+                </Link>
+              ) : null}
+            </div>
+          </LazySection>
         </section>
       ) : null}
 
@@ -312,8 +331,8 @@ export default async function LandingPage() {
         {landing && landing.otcProducts.length > 0 ? (
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {landing.otcProducts.map((product, index) => (
-              <ScrollReveal key={product.id} index={index}>
-                <article className="group flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav">
+              <ScrollReveal3D key={product.id} index={index}>
+                <article className="cf-card-interactive group flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card hover:border-cf-border-strong hover:shadow-nav">
                   <div className="flex items-center justify-between gap-2">
                     <GolonganObatBadge classification={product.classification.code} compact />
                     <span className="font-mono text-[11px] font-medium text-cf-muted tabular-nums">
@@ -329,6 +348,7 @@ export default async function LandingPage() {
                         src={product.imageUrls[0]}
                         alt={`${product.name} product photo`}
                         loading="lazy"
+                        decoding="async"
                         className="h-full w-full object-contain transition-transform duration-base ease-clinical group-hover:scale-[1.03]"
                       />
                     </Link>
@@ -357,7 +377,7 @@ export default async function LandingPage() {
                     </span>
                   </div>
                 </article>
-              </ScrollReveal>
+              </ScrollReveal3D>
             ))}
           </div>
         ) : (
@@ -387,61 +407,72 @@ export default async function LandingPage() {
           </Link>
         </div>
 
-        {landing && landing.doctors.length > 0 ? (
-          <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {landing.doctors.map((doctor) => (
-              <article
-                key={doctor.id}
-                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  {doctor.onlineBadgeVisible && doctor.availabilityStatus ? (
-                    <DoctorStatusBadge
-                      status={doctor.availabilityStatus}
-                      activeChatCount={doctor.activeChatCount}
-                      maxActiveChats={doctor.maxActiveChats}
-                    />
-                  ) : null}
-                </div>
-                <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
-                  {doctor.fullName}
-                </h3>
-                <p className="mt-0.5 text-xs font-medium text-cf-navy">
-                  {doctor.specialization.name}
-                </p>
-                <div className="mt-3 space-y-1 text-xs text-cf-muted">
-                  <p className="flex items-center justify-between">
-                    <span>Live consultation</span>
-                    <span className="font-mono font-semibold text-cf-ink tabular-nums">
-                      {formatIdr(
-                        doctor.pricing?.liveConsultation.finalFeeIdr ?? doctor.generalChatFeeIdr,
-                      )}
-                    </span>
-                  </p>
-                  {doctor.onlineBadgeVisible && typeof doctor.activeChatCount === 'number' ? (
-                    <p className="flex items-center justify-between">
-                      <span>Active chats</span>
-                      <span className="font-mono text-cf-ink tabular-nums">
-                        {doctor.activeChatCount}/{doctor.maxActiveChats}
-                      </span>
+        <LazySection
+          anchorId="featured-specialists"
+          fallback={
+            <SkeletonCardGrid
+              count={4}
+              colsClass="grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4"
+              cardHeightClass="h-56"
+              label="Loading featured specialists"
+            />
+          }
+        >
+          {landing && landing.doctors.length > 0 ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
+              {landing.doctors.map((doctor, index) => (
+                <ScrollReveal3D key={doctor.id} index={index}>
+                  <article className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card hover:border-cf-border-strong hover:shadow-nav">
+                    <div className="flex items-start justify-between gap-2">
+                      {doctor.onlineBadgeVisible && doctor.availabilityStatus ? (
+                        <DoctorStatusBadge
+                          status={doctor.availabilityStatus}
+                          activeChatCount={doctor.activeChatCount}
+                          maxActiveChats={doctor.maxActiveChats}
+                        />
+                      ) : null}
+                    </div>
+                    <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
+                      {doctor.fullName}
+                    </h3>
+                    <p className="mt-0.5 text-xs font-medium text-cf-navy">
+                      {doctor.specialization.name}
                     </p>
-                  ) : null}
-                </div>
-                <Link
-                  href={`/doctors/${doctor.id}`}
-                  className="mt-4 inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
-                >
-                  View Profile &amp; STR/SIP
-                </Link>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title="Specialists unavailable"
-            description="Active specialist profiles will appear here when available."
-          />
-        )}
+                    <div className="mt-3 space-y-1 text-xs text-cf-muted">
+                      <p className="flex items-center justify-between">
+                        <span>Live consultation</span>
+                        <span className="font-mono font-semibold text-cf-ink tabular-nums">
+                          {formatIdr(
+                            doctor.pricing?.liveConsultation.finalFeeIdr ?? doctor.generalChatFeeIdr,
+                          )}
+                        </span>
+                      </p>
+                      {doctor.onlineBadgeVisible && typeof doctor.activeChatCount === 'number' ? (
+                        <p className="flex items-center justify-between">
+                          <span>Active chats</span>
+                          <span className="font-mono text-cf-ink tabular-nums">
+                            {doctor.activeChatCount}/{doctor.maxActiveChats}
+                          </span>
+                        </p>
+                      ) : null}
+                    </div>
+                    <Link
+                      href={`/doctors/${doctor.id}`}
+                      className="mt-4 inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                    >
+                      View Profile &amp; STR/SIP
+                    </Link>
+                  </article>
+                </ScrollReveal3D>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="Specialists unavailable"
+              description="Active specialist profiles will appear here when available."
+            />
+          )}
+        </LazySection>
       </section>
 
       <section aria-labelledby="articles-heading" className="mt-12">
@@ -463,44 +494,55 @@ export default async function LandingPage() {
           </Link>
         </div>
 
-        {landing && landing.articles.length > 0 ? (
-          <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {landing.articles.map((article) => (
-              <article
-                key={article.id}
-                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs text-cf-muted">
-                  <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 font-semibold text-cf-navy">
-                    <BookOpen className="h-3 w-3" aria-hidden="true" />
-                    {article.category}
-                  </span>
-                  <span className="font-mono tabular-nums">
-                    {article.readingTimeMinutes} min read
-                  </span>
-                </div>
-                <h3 className="mt-3 font-display text-lg font-semibold leading-snug text-cf-ink">
-                  <Link
-                    href={`/articles/${article.slug}`}
-                    className="rounded-sm transition-colors duration-micro hover:text-cf-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
-                  >
-                    {article.title}
-                  </Link>
-                </h3>
-                <p className="mt-2 flex-1 text-sm text-cf-muted">{article.excerpt}</p>
-                <div className="mt-4 flex items-center justify-between border-t border-cf-border pt-3 text-xs text-cf-muted">
-                  <span>{article.authorName}</span>
-                  <span>{formatWibDate(article.publishedAt)}</span>
-                </div>
-              </article>
-            ))}
-          </div>
-        ) : (
-          <EmptyState
-            title="No published articles yet"
-            description="Published health articles will appear here once approved by our editorial team."
-          />
-        )}
+        <LazySection
+          anchorId="latest-articles"
+          fallback={
+            <SkeletonCardGrid
+              count={2}
+              colsClass="grid-cols-1 gap-5 md:grid-cols-2"
+              cardHeightClass="h-52"
+              label="Loading latest health articles"
+            />
+          }
+        >
+          {landing && landing.articles.length > 0 ? (
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
+              {landing.articles.map((article, index) => (
+                <ScrollReveal3D key={article.id} index={index}>
+                  <article className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav">
+                    <div className="flex items-center justify-between gap-2 text-xs text-cf-muted">
+                      <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 font-semibold text-cf-navy">
+                        <BookOpen className="h-3 w-3" aria-hidden="true" />
+                        {article.category}
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        {article.readingTimeMinutes} min read
+                      </span>
+                    </div>
+                    <h3 className="mt-3 font-display text-lg font-semibold leading-snug text-cf-ink">
+                      <Link
+                        href={`/articles/${article.slug}`}
+                        className="rounded-sm transition-colors duration-micro hover:text-cf-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                      >
+                        {article.title}
+                      </Link>
+                    </h3>
+                    <p className="mt-2 flex-1 text-sm text-cf-muted">{article.excerpt}</p>
+                    <div className="mt-4 flex items-center justify-between border-t border-cf-border pt-3 text-xs text-cf-muted">
+                      <span>{article.authorName}</span>
+                      <span>{formatWibDate(article.publishedAt)}</span>
+                    </div>
+                  </article>
+                </ScrollReveal3D>
+              ))}
+            </div>
+          ) : (
+            <EmptyState
+              title="No published articles yet"
+              description="Published health articles will appear here once approved by our editorial team."
+            />
+          )}
+        </LazySection>
       </section>
 
       <section

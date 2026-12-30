@@ -22,16 +22,18 @@ export class LandingPage {
     await expect(
       this.page.getByRole('heading', { name: /30-Minute Clinic Visits/i }),
     ).toBeVisible();
-    await expect(
-      this.page.getByRole('heading', { name: /Featured Specialists/i }),
-    ).toBeVisible();
-    await expect(
-      this.page.getByRole('heading', { name: /Latest Health Guide Articles/i }),
-    ).toBeVisible();
+
+    const doctorsHeading = this.page.getByRole('heading', { name: /Featured Specialists/i });
+    await doctorsHeading.scrollIntoViewIfNeeded();
+    await expect(doctorsHeading).toBeVisible();
+
+    const articlesHeading = this.page.getByRole('heading', { name: /Latest Health Articles/i });
+    await articlesHeading.scrollIntoViewIfNeeded();
+    await expect(articlesHeading).toBeVisible();
   }
 
   async openGuide(): Promise<void> {
-    await this.page.getByRole('link', { name: 'Usage Guide' }).first().click();
+    await this.page.getByRole('link', { name: 'User Guide' }).first().click();
     await this.page.waitForURL('**/guide');
   }
 
@@ -41,6 +43,8 @@ export class LandingPage {
   }
 
   async openFirstArticle(): Promise<void> {
+    const articlesHeading = this.page.getByRole('heading', { name: /Latest Health Articles/i });
+    await articlesHeading.scrollIntoViewIfNeeded();
     const articleHeadingLink = this.page
       .locator('section[aria-labelledby="articles-heading"] article h3 a')
       .first();

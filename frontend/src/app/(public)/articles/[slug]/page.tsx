@@ -130,6 +130,8 @@ export default async function ArticleDetailPage({ params }: ArticlePageProps) {
           <img
             src={article.coverImageUrl}
             alt={`Cover image for ${article.title}`}
+            loading="lazy"
+            decoding="async"
             className="aspect-[16/9] w-full object-cover"
           />
         </figure>

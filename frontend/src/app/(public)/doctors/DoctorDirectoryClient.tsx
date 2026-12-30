@@ -24,10 +24,11 @@ import { DoctorAvatar3D } from '@/components/ui/DoctorAvatar3D';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
 import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 import {
   ApiErrorBanner,
   EmptyState,
-  LoadingSkeleton,
+  SkeletonCardGrid,
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
 import type { DoctorsListResponse } from '@/lib/public-api';
@@ -592,11 +593,12 @@ export function DoctorDirectoryClient({
           onRetry={() => void loadDoctors(specialty, query, appliedFilters, page)}
         />
       ) : loading ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
-          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
-          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
-        </div>
+        <SkeletonCardGrid
+          count={6}
+          colsClass="grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3"
+          cardHeightClass="h-72"
+          label="Loading specialist cards"
+        />
       ) : !data || data.items.length === 0 ? (
         <EmptyState
           title="No specialists match your filters"
@@ -614,15 +616,15 @@ export function DoctorDirectoryClient({
       ) : (
         <>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-            {data.items.map((doctor) => {
+            {data.items.map((doctor, idx) => {
               const showOnline = Boolean(doctor.onlineBadgeVisible && doctor.availabilityStatus);
               const isBusy = showOnline && doctor.availabilityStatus === 'BUSY';
               const isOffline = showOnline && doctor.availabilityStatus === 'OFFLINE';
 
               return (
+                <ScrollReveal3D key={doctor.id} index={idx}>
                 <article
-                  key={doctor.id}
-                  className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+                  className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex min-h-[26px] items-center gap-2">
@@ -753,6 +755,7 @@ export function DoctorDirectoryClient({
                     )}
                   </div>
                 </article>
+                </ScrollReveal3D>
               );
             })}
           </div>

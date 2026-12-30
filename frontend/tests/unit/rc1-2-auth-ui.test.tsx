@@ -4,6 +4,9 @@ import { fileURLToPath } from 'node:url';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
+import { AuthSplitShell } from '../../src/components/layout/AuthSplitShell';
+import LoginPage from '../../src/app/(auth)/login/page';
+import RegisterPage from '../../src/app/(auth)/register/page';
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn(), refresh: vi.fn() }),
@@ -13,8 +16,7 @@ vi.mock('next/navigation', () => ({
 const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
 describe('Wave rc1-2 auth UI — Back to home, live password checklist, 2-step PIN & lockout', () => {
-  it('renders "Back to home" at the top-left of AuthSplitShell and removes "Return to storefront"', async () => {
-    const { AuthSplitShell } = await import('../../src/components/layout/AuthSplitShell');
+  it('renders "Back to home" at the top-left of AuthSplitShell and removes "Return to storefront"', () => {
     const html = renderToStaticMarkup(
       React.createElement(AuthSplitShell, {
         title: 'Sign in',
@@ -24,7 +26,6 @@ describe('Wave rc1-2 auth UI — Back to home, live password checklist, 2-step P
     );
     expect(html).toContain('Back to home');
     expect(html).not.toContain('Return to storefront');
-    // Top-left positioning: Back to home appears before the page title
     expect(html.indexOf('Back to home')).toBeLessThan(html.indexOf('Sign in'));
   });
 
@@ -41,7 +42,7 @@ describe('Wave rc1-2 auth UI — Back to home, live password checklist, 2-step P
     expect(content).toContain('retryAfterSeconds');
   });
 
-  it('renders live password guidance checklist and strength indicator on Register page without mutating passwords', async () => {
+  it('renders live password guidance checklist and strength indicator on Register page without mutating passwords', () => {
     const registerPath = path.resolve(FRONTEND_ROOT, 'src/app/(auth)/register/page.tsx');
     const content = fs.readFileSync(registerPath, 'utf8');
     expect(content).toContain('evaluatePasswordRules');
@@ -49,7 +50,6 @@ describe('Wave rc1-2 auth UI — Back to home, live password checklist, 2-step P
     expect(content).not.toMatch(/password\.trim\(\)/);
     expect(content).toContain('inputMode="numeric"');
 
-    const { default: RegisterPage } = await import('../../src/app/(auth)/register/page');
     const html = renderToStaticMarkup(React.createElement(RegisterPage));
     expect(html).toContain('Back to home');
     expect(html).toContain('At least 10 characters');
@@ -60,8 +60,7 @@ describe('Wave rc1-2 auth UI — Back to home, live password checklist, 2-step P
     expect(html).toContain('Passwords match');
   });
 
-  it('renders Login page with Back to home and no PIN tab', async () => {
-    const { default: LoginPage } = await import('../../src/app/(auth)/login/page');
+  it('renders Login page with Back to home and no PIN tab', () => {
     const html = renderToStaticMarkup(React.createElement(LoginPage));
     expect(html).toContain('Back to home');
     expect(html).not.toContain('6-Digit PIN');

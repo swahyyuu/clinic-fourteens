@@ -14,7 +14,7 @@ export class ReviewModal {
     await dialog.getByLabel(/Review Comment/i).fill(opts.comment);
 
     if (opts.photoBuffer) {
-      await dialog.locator('input[type="file"]').setInputFiles(opts.photoBuffer);
+      await dialog.locator('input[type="file"][accept*="image"]').setInputFiles(opts.photoBuffer);
     }
 
     await dialog.getByRole('button', { name: 'Submit Review' }).click();

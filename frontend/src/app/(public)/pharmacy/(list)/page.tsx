@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { fetchServerPublicJson } from '@/lib/public-api';
 import type { PharmacyCatalogResponse } from '@/lib/pharmacy-api';
-import { PharmacyCatalogClient } from './PharmacyCatalogClient';
+import { PharmacyCatalogClient } from '../PharmacyCatalogClient';
 
 export const dynamic = 'force-dynamic';
 

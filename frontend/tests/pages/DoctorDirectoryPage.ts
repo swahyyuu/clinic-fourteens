@@ -15,12 +15,10 @@ export class DoctorDirectoryPage {
     await expect(chip).toHaveAttribute('aria-pressed', 'true');
   }
 
-  async filterByAvailability(label: 'All' | 'Online' | 'Lembur'): Promise<void> {
-    const btn = this.page
-      .getByRole('group', { name: 'Availability filter' })
-      .getByRole('button', { name: label, exact: true });
+  async openFiltersPanel(): Promise<void> {
+    const btn = this.page.getByRole('button', { name: /^Filters/i });
     await btn.click();
-    await expect(btn).toHaveAttribute('aria-pressed', 'true');
+    await expect(this.page.getByTestId('doctor-filters-panel')).toBeVisible();
   }
 
   async openDoctorProfileByIndex(index = 0): Promise<string> {

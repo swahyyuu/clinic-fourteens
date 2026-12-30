@@ -257,8 +257,10 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     );
     for (const row of revRows.rows) cleanupReviewIds.push(row.id);
 
-    // Verify .webp review photo renders cleanly on public product detail
+    // Verify .webp review photo renders cleanly on product detail (scroll to trigger LazySection)
     await detail.goto('vitamin-c-500mg');
+    const reviewHeading = page.getByRole('heading', { name: 'Product Review' });
+    await reviewHeading.scrollIntoViewIfNeeded();
     await expect(page.getByText(`Fresh sealed Vitamin C batch verified cleanly (${tag}).`)).toBeVisible();
     await expect(page.locator('img[src^="/api/public/reviews/media/"]').first()).toBeVisible();
 

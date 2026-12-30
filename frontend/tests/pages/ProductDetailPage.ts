@@ -10,9 +10,14 @@ export class ProductDetailPage {
 
   async expectProvenanceAndClinicalSpecs(): Promise<void> {
     await expect(this.page.getByText('BPOM Verified').first()).toBeVisible();
+    const bpomTab = this.page.getByRole('tab', { name: 'BPOM & Storage' });
+    await bpomTab.click();
     await expect(this.page.getByText(/BPOM NIE \(15-Char\)/i)).toBeVisible();
     await expect(this.page.getByText(/Manufacturer & CPOB/i)).toBeVisible();
     await expect(this.page.getByText(/Earliest Active Unexpired Batch/i)).toBeVisible();
+
+    const clinicalHeading = this.page.getByRole('heading', { name: 'Clinical & Handling Ways' });
+    await clinicalHeading.scrollIntoViewIfNeeded();
     for (const heading of [
       'Active Ingredients',
       'Indications (Best Used For)',
@@ -37,10 +42,10 @@ export class ProductDetailPage {
     await expect(
       this.page.getByRole('button', { name: /Add to Cart \(Prescription Required\)/i }),
     ).toBeDisabled();
-    await expect(
-      this.page.getByRole('heading', { name: /Consult Specialist \(Discounted Rate\)/i }),
-    ).toBeVisible();
-    await expect(this.page.getByText(/Obat Keras Consult Rate/i).first()).toBeVisible();
+    const consultHeading = this.page.getByRole('heading', { name: /^Consult Specialist$/i });
+    await consultHeading.scrollIntoViewIfNeeded();
+    await expect(consultHeading).toBeVisible();
+    await expect(this.page.getByText(/Obat Keras Consultation Rate/i).first()).toBeVisible();
   }
 
   async saveToWishlist(): Promise<void> {

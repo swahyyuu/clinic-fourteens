@@ -7,7 +7,6 @@ export class AdminLoginPage {
   async loginAsStaff(email: string, password: string, adminPrefix: string): Promise<void> {
     await this.page.goto('/login', { waitUntil: 'load' });
     await expect(this.page.getByRole('heading', { name: /Sign in to Clinic Fourteens/i })).toBeVisible();
-    await this.page.getByRole('tab', { name: /Email & Password/i }).click();
     await this.page.getByLabel('Email address').fill(email);
     await this.page.getByLabel('Password', { exact: true }).fill(password);
     await waitForE2eLoginSlot();

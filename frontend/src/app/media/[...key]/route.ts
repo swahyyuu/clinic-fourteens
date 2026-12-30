@@ -13,7 +13,7 @@ const CONTENT_TYPE_BY_EXT: Record<string, string> = {
 
 /**
  * Runtime proxy for public MinIO objects so client bundles never hardcode
- * S3 hostnames (e.g. localhost:9000) and static logo SVGs always carry nosniff.
+ * S3 hostnames and static logo SVGs always carry nosniff.
  */
 export async function GET(
   _req: Request,
