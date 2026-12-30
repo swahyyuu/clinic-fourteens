@@ -395,11 +395,13 @@ export default async function LandingPage() {
                 className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <DoctorStatusBadge
-                    status={doctor.availabilityStatus}
-                    activeChatCount={doctor.activeChatCount}
-                    maxActiveChats={doctor.maxActiveChats}
-                  />
+                  {doctor.onlineBadgeVisible && doctor.availabilityStatus ? (
+                    <DoctorStatusBadge
+                      status={doctor.availabilityStatus}
+                      activeChatCount={doctor.activeChatCount}
+                      maxActiveChats={doctor.maxActiveChats}
+                    />
+                  ) : null}
                 </div>
                 <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
                   {doctor.fullName}
@@ -409,17 +411,21 @@ export default async function LandingPage() {
                 </p>
                 <div className="mt-3 space-y-1 text-xs text-cf-muted">
                   <p className="flex items-center justify-between">
-                    <span>Live chat</span>
+                    <span>Live consultation</span>
                     <span className="font-mono font-semibold text-cf-ink tabular-nums">
-                      {formatIdr(doctor.generalChatFeeIdr)}
+                      {formatIdr(
+                        doctor.pricing?.liveConsultation.finalFeeIdr ?? doctor.generalChatFeeIdr,
+                      )}
                     </span>
                   </p>
-                  <p className="flex items-center justify-between">
-                    <span>Active load</span>
-                    <span className="font-mono text-cf-ink tabular-nums">
-                      {doctor.activeChatCount}/{doctor.maxActiveChats}
-                    </span>
-                  </p>
+                  {doctor.onlineBadgeVisible && typeof doctor.activeChatCount === 'number' ? (
+                    <p className="flex items-center justify-between">
+                      <span>Active chats</span>
+                      <span className="font-mono text-cf-ink tabular-nums">
+                        {doctor.activeChatCount}/{doctor.maxActiveChats}
+                      </span>
+                    </p>
+                  ) : null}
                 </div>
                 <Link
                   href={`/doctors/${doctor.id}`}

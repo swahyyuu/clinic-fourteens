@@ -12,6 +12,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -193,8 +194,11 @@ export function AppointmentBookingClient({ doctor }: { doctor: PublicDoctorDetai
             <p className="text-[11px] font-semibold uppercase tracking-wide text-cf-muted">
               Visit Fee (Paid After Confirm)
             </p>
-            <p className="mt-0.5 font-mono text-xl font-bold text-cf-ink tabular-nums">
-              {formatIdr(doctor.appointmentFeeIdr)}
+            <p className="mt-0.5 text-xl">
+              <FeeDiscountDisplay
+                quote={doctor.pricing?.appointment}
+                fallbackFeeIdr={doctor.appointmentFeeIdr}
+              />
             </p>
             <p className="text-[11px] text-cf-muted">Coupons not applicable</p>
           </div>

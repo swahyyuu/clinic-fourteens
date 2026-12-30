@@ -43,6 +43,10 @@ export interface AppointmentItem {
   slotLabelWib: string;
   visitReason: string;
   feeIdr: string;
+  originalFeeIdr?: string;
+  discountPercent?: number;
+  finalFeeIdr?: string;
+  discountSource?: string;
   status: string;
   declineNote: string | null;
   confirmedAt: string | null;
@@ -74,6 +78,7 @@ export interface DoctorAvailabilityResponse {
   sipNumber: string;
   availabilityStatus: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
   effectiveStatus: 'ONLINE' | 'LEMBUR' | 'BUSY' | 'OFFLINE';
+  showOnlineIndicator?: boolean;
   breakBlocked: boolean;
   activeChatCount: number;
   maxActiveChats: number;
@@ -132,6 +137,10 @@ export interface DoctorCalendarAppointment {
   slotLabelWib: string;
   visitReason: string;
   feeIdr: string;
+  originalFeeIdr?: string;
+  discountPercent?: number;
+  finalFeeIdr?: string;
+  discountSource?: string;
   status: string;
   declineNote?: string | null;
   confirmedAt?: string | null;

@@ -247,7 +247,7 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     expect(keras.recommendedSpecialists.length).toBeGreaterThanOrEqual(1);
     const doc = keras.recommendedSpecialists[0]!;
     expect(BigInt(doc.obatKerasChatFeeIdr)).toBeLessThanOrEqual(BigInt(doc.generalChatFeeIdr));
-    expect(['ONLINE', 'LEMBUR', 'BUSY', 'OFFLINE']).toContain(doc.availabilityStatus);
+    expect(doc.availabilityStatus).toBeNull();
     expect(doc.doctorId).not.toBe(tempDoctorId);
   });
 

@@ -32,6 +32,7 @@ export default function DoctorWorkspaceOverviewPage() {
 
   const [pendingStatus, setPendingStatus] = useState<'ONLINE' | 'LEMBUR' | 'OFFLINE' | null>(null);
   const [updatingStatus, setUpdatingStatus] = useState(false);
+  const [updatingVisibility, setUpdatingVisibility] = useState(false);
 
   const [uploadingSig, setUploadingSig] = useState(false);
   const [sigError, setSigError] = useState<string | null>(null);
@@ -88,6 +89,34 @@ export default function DoctorWorkspaceOverviewPage() {
       return;
     }
     void applyAvailability(target);
+  };
+
+  const handleToggleOnlineVisibility = async () => {
+    if (!data || updatingVisibility) return;
+    const nextValue = !(data.showOnlineIndicator ?? true);
+    setUpdatingVisibility(true);
+    setActionError(null);
+    setStatusNotice(null);
+    const res = await apiRequest<{ showOnlineIndicator: boolean }>(
+      '/api/doctor/workspace/online-visibility',
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ showOnlineIndicator: nextValue }),
+      },
+    );
+    setUpdatingVisibility(false);
+    if (!res.ok || !res.data) {
+      setActionError(res.message ?? 'Could not update online indicator visibility.');
+      return;
+    }
+    setData((prev) =>
+      prev ? { ...prev, showOnlineIndicator: res.data!.showOnlineIndicator } : prev,
+    );
+    setStatusNotice(
+      res.data.showOnlineIndicator
+        ? 'Online badge and Notify alerts are now visible to signed-in patients.'
+        : 'Online badge and Notify alerts are now hidden. Patients can still start Live Consultations while you are accepting sessions.',
+    );
   };
 
   const handleSignatureChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -191,7 +220,7 @@ export default function DoctorWorkspaceOverviewPage() {
       {/* Top KPI summary cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
-          <p className="text-xs font-semibold text-cf-muted">Active Live Chats</p>
+          <p className="text-xs font-semibold text-cf-muted">Active Live Consultations</p>
           <p
             data-testid="doctor-active-load-meter"
             className="mt-2 font-mono text-2xl font-bold text-cf-ink tabular-nums"
@@ -242,19 +271,19 @@ export default function DoctorWorkspaceOverviewPage() {
         {/* Availability controls */}
         <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
           <h2 className="font-display text-base font-bold text-cf-ink">
-            Live Chat Availability Toggle
+            Live Consultation Availability Toggle
           </h2>
           <p className="mt-1 text-xs text-cf-muted">
-            Switching from Offline to Online or Lembur notifies opted-in followers (4-hour
-            cooldown per doctor). Lembur always charges the normal fee and never opens clinic
-            appointment slots outside 09:00–16:00 WIB.
+            Switching from Offline to Online or After-Hours notifies opted-in followers (4-hour
+            cooldown per doctor). After-hours mode always charges the normal fee and never opens
+            clinic appointment slots outside 09:00–16:00 WIB.
           </p>
 
           <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Doctor availability mode">
             {(
               [
                 { key: 'ONLINE', label: 'Online' },
-                { key: 'LEMBUR', label: 'Online (Lembur)' },
+                { key: 'LEMBUR', label: 'Online (After-Hours)' },
                 { key: 'OFFLINE', label: 'Offline' },
               ] as const
             ).map((opt) => {
@@ -281,6 +310,36 @@ export default function DoctorWorkspaceOverviewPage() {
                 </button>
               );
             })}
+          </div>
+
+          <div className="mt-4 flex items-center justify-between gap-3 rounded-md border border-cf-border bg-white px-3.5 py-3">
+            <div className="min-w-0">
+              <p className="text-xs font-semibold text-cf-ink">
+                Show Online status to patients
+              </p>
+              <p className="mt-0.5 text-[11px] text-cf-muted">
+                When off, your Online badge and Notify button are hidden and online alerts are paused.
+                Signed-in patients can still start a Live Consultation while you are accepting sessions.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={data.showOnlineIndicator ?? true}
+              aria-label="Show Online status to patients"
+              data-testid="doctor-online-visibility-toggle"
+              disabled={updatingVisibility}
+              onClick={() => void handleToggleOnlineVisibility()}
+              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-60 ${
+                (data.showOnlineIndicator ?? true) ? 'bg-[#15803D]' : 'bg-slate-300'
+              }`}
+            >
+              <span
+                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                  (data.showOnlineIndicator ?? true) ? 'translate-x-6' : 'translate-x-1'
+                }`}
+              />
+            </button>
           </div>
 
           {data.activeChatCount > 0 ? (
@@ -353,7 +412,7 @@ export default function DoctorWorkspaceOverviewPage() {
         open={pendingStatus === 'OFFLINE'}
         mode="clinical"
         title="Switch Availability to Offline?"
-        description={`You currently have ${data.activeChatCount} active live chat(s). Switching Offline blocks new chat requests, but you must still finish all already-paid consultations.`}
+        description={`You currently have ${data.activeChatCount} active live consultation(s). Switching Offline blocks new requests, but you must still finish all already-paid consultations.`}
         confirmLabel="Confirm Switch Offline"
         loading={updatingStatus}
         onConfirm={() => void applyAvailability('OFFLINE')}

@@ -142,8 +142,9 @@ describe('public-seo API integration', () => {
     expect(data.doctors.length).toBeGreaterThan(0);
     const busy = data.doctors.find((d: { id: string }) => d.id === busyDoctorId);
     if (busy) {
-      expect(busy.availabilityStatus).toBe('BUSY');
-      expect(busy.activeChatCount).toBe(5);
+      // Wave rc1-6 Item #19: unauthenticated visitors never see doctor online/busy status
+      expect(busy.availabilityStatus).toBeNull();
+      expect(busy.activeChatCount).toBeNull();
     }
   });
 
@@ -193,14 +194,16 @@ describe('public-seo API integration', () => {
     expect(html).not.toMatch(/javascript:/i);
   });
 
-  it('GET /api/public/doctors and /:id compute 5/5 BUSY, hide storage keys, and 404 invalid IDs', async () => {
+  it('GET /api/public/doctors and /:id hide online status from visitors, hide storage keys, and 404 invalid IDs', async () => {
     const listRes = await app.inject({ method: 'GET', url: '/api/public/doctors' });
     expect(listRes.statusCode).toBe(200);
     const docs = listRes.json().items;
     const busy = docs.find((d: { id: string }) => d.id === busyDoctorId);
     expect(busy).toBeTruthy();
-    expect(busy.availabilityStatus).toBe('BUSY');
-    expect(busy.activeChatCount).toBe(5);
+    expect(busy.availabilityStatus).toBeNull();
+    expect(busy.activeChatCount).toBeNull();
+    expect(busy.onlineBadgeVisible).toBe(false);
+    expect(busy.notifyEnabled).toBe(false);
 
     const detailRes = await app.inject({ method: 'GET', url: `/api/public/doctors/${sampleDoctorId}` });
     expect(detailRes.statusCode).toBe(200);

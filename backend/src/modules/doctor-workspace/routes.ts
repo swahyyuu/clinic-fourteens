@@ -34,6 +34,12 @@ const uuidSchema = z.string().uuid();
 const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024; // 2 MB
 const SIGNATURE_FILENAME_RE = /^[0-9a-f-]{36}\.webp$/i;
 
+const onlineVisibilityPatchSchema = z
+  .object({
+    showOnlineIndicator: z.boolean(),
+  })
+  .strict();
+
 const availabilityPatchSchema = z
   .object({
     availabilityStatus: z.enum(['ONLINE', 'LEMBUR', 'OFFLINE']).optional(),
@@ -135,8 +141,8 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
     const parsedId = uuidSchema.safeParse(params.id);
     if (!parsedId.success) return sendUniformNotFound(reply);
 
-    const docRes = await pool.query<{ user_id: string }>(
-      `SELECT dp.user_id
+    const docRes = await pool.query<{ user_id: string; show_online_indicator: boolean }>(
+      `SELECT dp.user_id, dp.show_online_indicator
        FROM doctor_profiles dp
        JOIN users u ON u.id = dp.user_id
        WHERE dp.user_id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'
@@ -144,6 +150,13 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
       [parsedId.data],
     );
     if (!docRes.rows[0]) return sendUniformNotFound(reply);
+
+    if (!docRes.rows[0].show_online_indicator) {
+      return reply.code(409).send({
+        error: 'ONLINE_NOTIFICATIONS_DISABLED',
+        message: 'Online status alerts are disabled because this doctor hides their online indicator.',
+      });
+    }
 
     await pool.query(
       `INSERT INTO doctor_online_follows (user_id, doctor_id)
@@ -194,6 +207,7 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
         full_name: string;
         specialty_name: string;
         availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+        show_online_indicator: boolean;
         break_blocked: boolean;
         last_online_alert_at: string | Date | null;
         signature_webp_key: string | null;
@@ -201,7 +215,7 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
         sip_number: string;
       }>(
         `SELECT dp.user_id, u.full_name, ds.name AS specialty_name,
-                dp.availability_status, dp.break_blocked, dp.last_online_alert_at,
+                dp.availability_status, dp.show_online_indicator, dp.break_blocked, dp.last_online_alert_at,
                 dp.signature_webp_key, dp.str_number, dp.sip_number
          FROM doctor_profiles dp
          JOIN users u ON u.id = dp.user_id
@@ -243,6 +257,7 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
       sipNumber: doc.sip_number,
       availabilityStatus: doc.availability_status,
       effectiveStatus: computed.status,
+      showOnlineIndicator: Boolean(doc.show_online_indicator),
       breakBlocked: doc.break_blocked,
       activeChatCount,
       maxActiveChats: MAX_ACTIVE_CHATS_PER_DOCTOR,
@@ -280,10 +295,11 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
         user_id: string;
         full_name: string;
         availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+        show_online_indicator: boolean;
         break_blocked: boolean;
         last_online_alert_at: string | Date | null;
       }>(
-        `SELECT dp.user_id, u.full_name, dp.availability_status, dp.break_blocked, dp.last_online_alert_at
+        `SELECT dp.user_id, u.full_name, dp.availability_status, dp.show_online_indicator, dp.break_blocked, dp.last_online_alert_at
          FROM doctor_profiles dp
          JOIN users u ON u.id = dp.user_id
          WHERE dp.user_id = $1
@@ -301,6 +317,7 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
       const nextBreakBlocked = parsed.data.breakBlocked ?? doc.break_blocked;
 
       let alertSuppressedByCooldown = false;
+      let alertSuppressedByPrivacy = false;
       let notificationsSent = 0;
       let nextLastOnlineAlertAt = doc.last_online_alert_at
         ? new Date(doc.last_online_alert_at)
@@ -310,21 +327,23 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
         prevStatus === 'OFFLINE' && (nextStatus === 'ONLINE' || nextStatus === 'LEMBUR');
 
       if (transitioningOnline) {
-        if (isOnlineAlertCooldownElapsed(doc.last_online_alert_at, now)) {
+        if (!doc.show_online_indicator) {
+          // Item #19: suppress online fan-out while doctor hides their online indicator
+          alertSuppressedByPrivacy = true;
+        } else if (isOnlineAlertCooldownElapsed(doc.last_online_alert_at, now)) {
           nextLastOnlineAlertAt = now;
           const followersRes = await client.query<{ user_id: string }>(
             `SELECT user_id FROM doctor_online_follows WHERE doctor_id = $1`,
             [ctx.userId],
           );
-          const modeLabel = nextStatus === 'LEMBUR' ? 'Online (Lembur)' : 'Online';
           for (const follower of followersRes.rows) {
             await client.query(
               `INSERT INTO notifications (user_id, category, title, body, target_url)
                VALUES ($1, 'Doctor Online', $2, $3, $4)`,
               [
                 follower.user_id,
-                `${doc.full_name} is now ${modeLabel}`,
-                `Your followed specialist is now available for live chat at the normal consultation fee.`,
+                `${doc.full_name} is now Online`,
+                `Your followed specialist is now available for live consultation at the normal consultation fee.`,
                 `/doctors/${ctx.userId}`,
               ],
             );
@@ -370,17 +389,80 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
       return reply.code(200).send({
         availabilityStatus: nextStatus,
         effectiveStatus: computed.status,
+        showOnlineIndicator: Boolean(doc.show_online_indicator),
         breakBlocked: nextBreakBlocked,
         activeChatCount,
         maxActiveChats: MAX_ACTIVE_CHATS_PER_DOCTOR,
         isBusy: activeChatCount >= MAX_ACTIVE_CHATS_PER_DOCTOR,
         lastOnlineAlertAt: nextLastOnlineAlertAt ? nextLastOnlineAlertAt.toISOString() : null,
         alertSuppressedByCooldown,
+        alertSuppressedByPrivacy,
         notificationsSent,
         note:
           nextStatus === 'LEMBUR' && computed.isRegularHours
-            ? 'Lembur mode applies normal live chat fees and never opens clinic appointment slots outside 09:00-16:00 WIB.'
+            ? 'After-hours mode applies normal live consultation fees and never opens clinic appointment slots outside 09:00-16:00 WIB.'
             : null,
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  // 2b. Doctor Online Privacy Visibility Toggle (Wave rc1-6 Item #19)
+  app.patch('/api/doctor/workspace/online-visibility', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    if (!checkCsrf(req, reply)) return;
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const parsed = onlineVisibilityPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Provide showOnlineIndicator boolean.',
+      });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const prevRes = await client.query<{ show_online_indicator: boolean }>(
+        `SELECT show_online_indicator FROM doctor_profiles WHERE user_id = $1 FOR UPDATE`,
+        [ctx.userId],
+      );
+      const prev = prevRes.rows[0];
+      if (!prev) {
+        await client.query('ROLLBACK');
+        return sendUniformNotFound(reply);
+      }
+
+      await client.query(
+        `UPDATE doctor_profiles
+         SET show_online_indicator = $2, updated_at = now()
+         WHERE user_id = $1`,
+        [ctx.userId, parsed.data.showOnlineIndicator],
+      );
+
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1, $2, $3, 'DOCTOR_ONLINE_VISIBILITY_UPDATED', 'SUCCESS', $4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          ctx.userId,
+          JSON.stringify({
+            previousShowOnlineIndicator: Boolean(prev.show_online_indicator),
+            showOnlineIndicator: parsed.data.showOnlineIndicator,
+          }),
+        ],
+      );
+
+      await client.query('COMMIT');
+      return reply.code(200).send({
+        showOnlineIndicator: parsed.data.showOnlineIndicator,
       });
     } catch (err) {
       await client.query('ROLLBACK');

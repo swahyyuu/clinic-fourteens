@@ -1,10 +1,28 @@
 'use client';
 
-import { formatIdr } from '@clinic-fourteens/shared';
-import { CalendarClock, MessageSquareHeart, Search, ShieldCheck } from 'lucide-react';
+import type { ConsultationDiscountType } from '@clinic-fourteens/shared';
+import {
+  CalendarClock,
+  ChevronLeft,
+  ChevronRight,
+  MessageSquareHeart,
+  Search,
+  ShieldCheck,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+} from 'react';
+import { DoctorAvatar3D } from '@/components/ui/DoctorAvatar3D';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
 import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
 import {
   ApiErrorBanner,
@@ -19,31 +37,76 @@ interface DoctorDirectoryClientProps {
   initialError?: boolean;
 }
 
-const AVAILABILITY_OPTIONS = [
-  { key: 'ALL', label: 'All' },
-  { key: 'ONLINE', label: 'Online' },
-  { key: 'LEMBUR', label: 'Lembur' },
-] as const;
+interface FilterState {
+  consultationTypes: ConsultationDiscountType[];
+  hasDiscount: boolean;
+  onlineNow: boolean;
+  minFeeIdr: string;
+  maxFeeIdr: string;
+}
+
+const EMPTY_FILTERS: FilterState = {
+  consultationTypes: [],
+  hasDiscount: false,
+  onlineNow: false,
+  minFeeIdr: '',
+  maxFeeIdr: '',
+};
+
+const CONSULTATION_TYPE_OPTIONS: Array<{ value: ConsultationDiscountType; label: string }> = [
+  { value: 'APPOINTMENT', label: 'Appointment' },
+  { value: 'LIVE_CONSULTATION', label: 'Live Consultation' },
+  { value: 'OBAT_KERAS_CONSULTATION', label: 'Obat Keras Consultation' },
+];
 
 export function DoctorDirectoryClient({
   initialData,
   initialError = false,
 }: DoctorDirectoryClientProps) {
+  const tabsScrollRef = useRef<HTMLDivElement | null>(null);
+  const dragStateRef = useRef<{
+    active: boolean;
+    startX: number;
+    scrollLeft: number;
+    moved: boolean;
+  }>({ active: false, startX: 0, scrollLeft: 0, moved: false });
+
   const [data, setData] = useState<DoctorsListResponse | null>(initialData);
   const [specialty, setSpecialty] = useState('All');
-  const [availability, setAvailability] = useState<'ALL' | 'ONLINE' | 'LEMBUR'>('ALL');
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(initialData?.pagination?.page ?? 1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+
+  const [appliedFilters, setAppliedFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [draftFilters, setDraftFilters] = useState<FilterState>(EMPTY_FILTERS);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError);
   const [validationError, setValidationError] = useState<string | null>(null);
 
+  const viewerAuthenticated = Boolean(data?.viewerAuthenticated);
+
   const loadDoctors = useCallback(
-    async (nextSpec: string, nextAvail: string, nextQuery: string) => {
+    async (
+      nextSpec: string,
+      nextQuery: string,
+      nextFilters: FilterState,
+      nextPage: number,
+    ) => {
       const trimmed = nextQuery.trim();
       if (trimmed.length > 100) {
         setValidationError('Doctor name search must be at most 100 characters.');
         return;
       }
+      if (
+        nextFilters.minFeeIdr !== '' &&
+        nextFilters.maxFeeIdr !== '' &&
+        BigInt(nextFilters.minFeeIdr) > BigInt(nextFilters.maxFeeIdr)
+      ) {
+        setValidationError('Minimum fee cannot exceed maximum fee.');
+        return;
+      }
+
       setValidationError(null);
       setLoading(true);
       setError(false);
@@ -51,13 +114,27 @@ export function DoctorDirectoryClient({
       try {
         const params = new URLSearchParams();
         if (nextSpec !== 'All') params.set('specialty', nextSpec);
-        if (nextAvail !== 'ALL') params.set('availability', nextAvail);
         if (trimmed) params.set('q', trimmed);
-        const url = params.toString()
-          ? `/api/public/doctors?${params.toString()}`
-          : '/api/public/doctors';
-        const res = await fetch(url, { cache: 'no-store' });
-        if (!res.ok) throw new Error('Failed to load doctors');
+        if (nextFilters.consultationTypes.length > 0) {
+          params.set('consultationTypes', nextFilters.consultationTypes.join(','));
+        }
+        if (nextFilters.hasDiscount) params.set('hasDiscount', 'true');
+        if (viewerAuthenticated && nextFilters.onlineNow) params.set('onlineNow', 'true');
+        if (nextFilters.minFeeIdr !== '') params.set('minFeeIdr', nextFilters.minFeeIdr);
+        if (nextFilters.maxFeeIdr !== '') params.set('maxFeeIdr', nextFilters.maxFeeIdr);
+        params.set('page', String(nextPage));
+        params.set('pageSize', '12');
+
+        const url = `/api/public/doctors?${params.toString()}`;
+        const res = await fetch(url, { cache: 'no-store', credentials: 'include' });
+        if (!res.ok) {
+          if (res.status === 422) {
+            const errJson = (await res.json().catch(() => ({}))) as { message?: string };
+            setValidationError(errJson.message ?? 'Check your filter values.');
+            return;
+          }
+          throw new Error('Failed to load doctors');
+        }
         const json = (await res.json()) as DoctorsListResponse;
         setData(json);
       } catch {
@@ -66,27 +143,175 @@ export function DoctorDirectoryClient({
         setLoading(false);
       }
     },
-    [],
+    [viewerAuthenticated],
   );
 
+  // Quick search applies immediately (debounced)
+  const mountedRef = useRef(false);
   useEffect(() => {
-    if (specialty === 'All' && availability === 'ALL' && query === '' && !initialError) return;
+    if (!mountedRef.current) {
+      mountedRef.current = true;
+      return;
+    }
     const handle = setTimeout(() => {
-      void loadDoctors(specialty, availability, query);
-    }, 180);
+      setPage(1);
+      void loadDoctors(specialty, query, appliedFilters, 1);
+    }, 200);
     return () => clearTimeout(handle);
-  }, [specialty, availability, query, loadDoctors, initialError]);
+  }, [query]);
+
+  // Cursor-swipeable specialty tabs without accidental clicks
+  const handleTabsPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    const el = tabsScrollRef.current;
+    if (!el || event.button !== 0) return;
+    dragStateRef.current = {
+      active: true,
+      startX: event.clientX,
+      scrollLeft: el.scrollLeft,
+      moved: false,
+    };
+  };
+
+  const handleTabsPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const el = tabsScrollRef.current;
+    const state = dragStateRef.current;
+    if (!el || !state.active) return;
+    const delta = event.clientX - state.startX;
+    if (Math.abs(delta) > 5) state.moved = true;
+    el.scrollLeft = state.scrollLeft - delta;
+  };
+
+  const handleTabsPointerUp = () => {
+    dragStateRef.current.active = false;
+  };
+
+  const scrollTabsBy = (delta: number) => {
+    tabsScrollRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  const handleSpecialtyClick = (slug: string) => {
+    if (dragStateRef.current.moved) {
+      dragStateRef.current.moved = false;
+      return;
+    }
+    setSpecialty(slug);
+    setPage(1);
+    void loadDoctors(slug, query, appliedFilters, 1);
+  };
+
+  const toggleDraftConsultType = (val: ConsultationDiscountType) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      consultationTypes: prev.consultationTypes.includes(val)
+        ? prev.consultationTypes.filter((t) => t !== val)
+        : [...prev.consultationTypes, val],
+    }));
+  };
+
+  const handleApplyFilters = () => {
+    if (
+      draftFilters.minFeeIdr !== '' &&
+      draftFilters.maxFeeIdr !== '' &&
+      BigInt(draftFilters.minFeeIdr) > BigInt(draftFilters.maxFeeIdr)
+    ) {
+      setValidationError('Minimum fee cannot exceed maximum fee.');
+      return;
+    }
+    const nextFilters: FilterState = {
+      ...draftFilters,
+      onlineNow: viewerAuthenticated ? draftFilters.onlineNow : false,
+    };
+    setAppliedFilters(nextFilters);
+    setPage(1);
+    setFiltersOpen(false);
+    void loadDoctors(specialty, query, nextFilters, 1);
+  };
+
+  const handleClearAll = () => {
+    setSpecialty('All');
+    setQuery('');
+    setDraftFilters(EMPTY_FILTERS);
+    setAppliedFilters(EMPTY_FILTERS);
+    setValidationError(null);
+    setPage(1);
+    void loadDoctors('All', '', EMPTY_FILTERS, 1);
+  };
+
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+    for (const type of appliedFilters.consultationTypes) {
+      const label =
+        CONSULTATION_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
+      chips.push({
+        key: `type-${type}`,
+        label,
+        onRemove: () => {
+          const next = {
+            ...appliedFilters,
+            consultationTypes: appliedFilters.consultationTypes.filter((t) => t !== type),
+          };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void loadDoctors(specialty, query, next, 1);
+        },
+      });
+    }
+    if (appliedFilters.hasDiscount) {
+      chips.push({
+        key: 'discount',
+        label: 'Has Discount',
+        onRemove: () => {
+          const next = { ...appliedFilters, hasDiscount: false };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void loadDoctors(specialty, query, next, 1);
+        },
+      });
+    }
+    if (viewerAuthenticated && appliedFilters.onlineNow) {
+      chips.push({
+        key: 'online',
+        label: 'Online Now',
+        onRemove: () => {
+          const next = { ...appliedFilters, onlineNow: false };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void loadDoctors(specialty, query, next, 1);
+        },
+      });
+    }
+    if (appliedFilters.minFeeIdr !== '' || appliedFilters.maxFeeIdr !== '') {
+      chips.push({
+        key: 'fee',
+        label: `Fee ${appliedFilters.minFeeIdr || '0'}–${appliedFilters.maxFeeIdr || '∞'}`,
+        onRemove: () => {
+          const next = { ...appliedFilters, minFeeIdr: '', maxFeeIdr: '' };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void loadDoctors(specialty, query, next, 1);
+        },
+      });
+    }
+    return chips;
+  }, [appliedFilters, viewerAuthenticated, specialty, query, loadDoctors]);
 
   const specialties = [
-    { slug: 'All', name: 'All Specialties' },
+    { slug: 'All', name: 'All Specialist' },
     ...(data?.specialties ?? []),
   ];
+
+  const pagination = data?.pagination;
 
   return (
     <div className="space-y-6">
       <div className="space-y-4 rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="md:col-span-8">
+        {/* Search + compact Filters trigger */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="flex-1">
             <label htmlFor="doctor-search" className="block text-sm font-semibold text-cf-ink">
               Search specialist by name
             </label>
@@ -102,91 +327,284 @@ export function DoctorDirectoryClient({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search doctor name or specialty..."
                 aria-invalid={Boolean(validationError)}
-                aria-describedby={validationError ? 'doctor-search-error' : undefined}
+                aria-describedby={validationError ? 'doctor-filter-error' : undefined}
                 className="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
               />
             </div>
-            {validationError ? (
-              <ValidationErrorBanner
-                id="doctor-search-error"
-                message={validationError}
-                className="mt-2"
-              />
-            ) : null}
           </div>
 
-          <div className="md:col-span-4">
-            <span className="block text-sm font-semibold text-cf-ink">Availability</span>
-            <div className="mt-2 flex flex-wrap gap-2" role="group" aria-label="Availability filter">
-              {AVAILABILITY_OPTIONS.map((opt) => {
-                const active = availability === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setAvailability(opt.key)}
-                    className={`rounded-pill border px-3.5 py-2 text-xs font-semibold transition-colors duration-micro ${
-                      active
-                        ? 'border-cf-navy bg-cf-sky text-cf-navy'
-                        : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/60 hover:text-cf-navy'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            aria-controls="doctor-filters-panel"
+            onClick={() => {
+              if (!filtersOpen) setDraftFilters(appliedFilters);
+              setFiltersOpen((prev) => !prev);
+            }}
+            className={`inline-flex h-[42px] shrink-0 items-center justify-center gap-2 rounded-pill border px-5 text-sm font-semibold transition-colors duration-micro ${
+              filtersOpen || activeChips.length > 0
+                ? 'border-cf-navy bg-cf-sky text-cf-navy'
+                : 'border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60'
+            }`}
+          >
+            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
+            <span>Filters</span>
+            {activeChips.length > 0 ? (
+              <span
+                data-testid="doctor-filters-count"
+                className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-cf-navy px-1.5 font-mono text-[11px] font-bold text-white tabular-nums"
+              >
+                {activeChips.length}
+              </span>
+            ) : null}
+          </button>
         </div>
 
-        <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by specialty">
-          {specialties.map((spec) => {
-            const active = specialty === spec.slug;
-            return (
+        {/* Staged multi-checkbox Filters grid */}
+        {filtersOpen ? (
+          <div
+            id="doctor-filters-panel"
+            data-testid="doctor-filters-panel"
+            className="space-y-4 rounded-lg border border-cf-border-strong bg-white p-4"
+          >
+            <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
+              <fieldset>
+                <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
+                  Consultation Type
+                </legend>
+                <div className="mt-2.5 space-y-2">
+                  {CONSULTATION_TYPE_OPTIONS.map((opt) => (
+                    <label
+                      key={opt.value}
+                      className="flex cursor-pointer items-center gap-2 text-sm text-cf-ink"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draftFilters.consultationTypes.includes(opt.value)}
+                        onChange={() => toggleDraftConsultType(opt.value)}
+                        className="h-4 w-4 rounded border-cf-border-strong accent-cf-navy"
+                      />
+                      <span>{opt.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
+                  Promotions{viewerAuthenticated ? ' & Presence' : ''}
+                </legend>
+                <div className="mt-2.5 space-y-2">
+                  <label className="flex cursor-pointer items-center gap-2 text-sm text-cf-ink">
+                    <input
+                      type="checkbox"
+                      checked={draftFilters.hasDiscount}
+                      onChange={(e) =>
+                        setDraftFilters((prev) => ({
+                          ...prev,
+                          hasDiscount: e.target.checked,
+                        }))
+                      }
+                      className="h-4 w-4 rounded border-cf-border-strong accent-cf-navy"
+                    />
+                    <span>Has Discount</span>
+                  </label>
+
+                  {viewerAuthenticated ? (
+                    <label className="flex cursor-pointer items-center gap-2 text-sm text-cf-ink">
+                      <input
+                        type="checkbox"
+                        checked={draftFilters.onlineNow}
+                        onChange={(e) =>
+                          setDraftFilters((prev) => ({
+                            ...prev,
+                            onlineNow: e.target.checked,
+                          }))
+                        }
+                        className="h-4 w-4 rounded border-cf-border-strong accent-cf-navy"
+                      />
+                      <span>Online Now</span>
+                    </label>
+                  ) : null}
+                </div>
+              </fieldset>
+
+              <fieldset>
+                <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
+                  Fee Range (IDR)
+                </legend>
+                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
+                  <div>
+                    <label htmlFor="doctor-min-fee" className="block text-[11px] font-medium text-cf-muted">
+                      Min Fee
+                    </label>
+                    <input
+                      id="doctor-min-fee"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={draftFilters.minFeeIdr}
+                      onChange={(e) =>
+                        setDraftFilters((prev) => ({
+                          ...prev,
+                          minFeeIdr: e.target.value.replace(/[^0-9]/g, ''),
+                        }))
+                      }
+                      placeholder="0"
+                      className="mt-1 w-full rounded-md border border-cf-border-strong bg-cf-surface px-3 py-1.5 font-mono text-xs text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="doctor-max-fee" className="block text-[11px] font-medium text-cf-muted">
+                      Max Fee
+                    </label>
+                    <input
+                      id="doctor-max-fee"
+                      type="text"
+                      inputMode="numeric"
+                      pattern="[0-9]*"
+                      value={draftFilters.maxFeeIdr}
+                      onChange={(e) =>
+                        setDraftFilters((prev) => ({
+                          ...prev,
+                          maxFeeIdr: e.target.value.replace(/[^0-9]/g, ''),
+                        }))
+                      }
+                      placeholder="500000"
+                      className="mt-1 w-full rounded-md border border-cf-border-strong bg-cf-surface px-3 py-1.5 font-mono text-xs text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 border-t border-cf-border pt-3">
               <button
-                key={spec.slug}
                 type="button"
-                aria-pressed={active}
-                onClick={() => setSpecialty(spec.slug)}
-                className={`rounded-pill border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-                  active
-                    ? 'border-cf-navy bg-cf-cyan text-cf-navy'
-                    : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
-                }`}
+                onClick={handleClearAll}
+                className="rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-muted hover:text-cf-navy"
               >
-                {spec.name}
+                Clear all
               </button>
-            );
-          })}
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                className="rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-ink"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyFilters}
+                className="rounded-pill bg-cf-sky px-5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Apply
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        {validationError ? (
+          <ValidationErrorBanner id="doctor-filter-error" message={validationError} />
+        ) : null}
+
+        {/* Active removable filter chips */}
+        {activeChips.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-2" aria-label="Active filters">
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onRemove}
+                className="inline-flex items-center gap-1 rounded-pill border border-cf-navy/20 bg-cf-cyan px-3 py-1 text-xs font-semibold text-cf-navy hover:bg-cf-sky"
+              >
+                <span>{chip.label}</span>
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleClearAll}
+              className="text-xs font-semibold text-cf-muted hover:text-cf-navy"
+            >
+              Clear all
+            </button>
+          </div>
+        ) : null}
+
+        {/* Cursor-swipeable + arrow-clickable specialty category tabs */}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            aria-label="Scroll specialties left"
+            onClick={() => scrollTabsBy(-220)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+
+          <div
+            ref={tabsScrollRef}
+            onPointerDown={handleTabsPointerDown}
+            onPointerMove={handleTabsPointerMove}
+            onPointerUp={handleTabsPointerUp}
+            onPointerLeave={handleTabsPointerUp}
+            onPointerCancel={handleTabsPointerUp}
+            role="group"
+            aria-label="Filter by specialty"
+            className="flex flex-1 cursor-grab select-none items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] active:cursor-grabbing [&::-webkit-scrollbar]:hidden"
+          >
+            {specialties.map((spec) => {
+              const active = specialty === spec.slug;
+              return (
+                <button
+                  key={spec.slug}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => handleSpecialtyClick(spec.slug)}
+                  className={`shrink-0 whitespace-nowrap rounded-pill border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
+                    active
+                      ? 'border-cf-navy bg-cf-cyan text-cf-navy'
+                      : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
+                  }`}
+                >
+                  {spec.name}
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            aria-label="Scroll specialties right"
+            onClick={() => scrollTabsBy(220)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
         </div>
       </div>
 
       {error ? (
         <ApiErrorBanner
-          title="Unable to load specialist directory"
-          message="Please retry to fetch live doctor availability."
-          onRetry={() => void loadDoctors(specialty, availability, query)}
+          title="Unable to load doctor lists"
+          message="Please retry to fetch specialist details."
+          onRetry={() => void loadDoctors(specialty, query, appliedFilters, page)}
         />
       ) : loading ? (
         <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          <LoadingSkeleton heightClass="h-64" label="Loading specialist card" />
-          <LoadingSkeleton heightClass="h-64" label="Loading specialist card" />
-          <LoadingSkeleton heightClass="h-64" label="Loading specialist card" />
+          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
+          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
+          <LoadingSkeleton heightClass="h-72" label="Loading specialist card" />
         </div>
       ) : !data || data.items.length === 0 ? (
         <EmptyState
           title="No specialists match your filters"
-          description="Try switching availability back to All or clearing the specialty filter."
+          description="Try clearing your search or adjusting the filter options."
           action={
             <button
               type="button"
-              onClick={() => {
-                setSpecialty('All');
-                setAvailability('ALL');
-                setQuery('');
-                void loadDoctors('All', 'ALL', '');
-              }}
+              onClick={handleClearAll}
               className="rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
             >
               Show all specialists
@@ -194,118 +612,188 @@ export function DoctorDirectoryClient({
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          {data.items.map((doctor) => {
-            const isBusy = doctor.availabilityStatus === 'BUSY';
-            return (
-              <article
-                key={doctor.id}
-                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <DoctorStatusBadge
-                    status={doctor.availabilityStatus}
-                    activeChatCount={doctor.activeChatCount}
-                    maxActiveChats={doctor.maxActiveChats}
-                  />
-                  <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
-                    <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    STR/SIP
-                  </span>
-                </div>
+        <>
+          <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
+            {data.items.map((doctor) => {
+              const showOnline = Boolean(doctor.onlineBadgeVisible && doctor.availabilityStatus);
+              const isBusy = showOnline && doctor.availabilityStatus === 'BUSY';
+              const isOffline = showOnline && doctor.availabilityStatus === 'OFFLINE';
 
-                <h2 className="mt-4 font-display text-lg font-semibold text-cf-ink">
-                  <Link href={`/doctors/${doctor.id}`} className="hover:text-cf-navy hover:underline">
-                    {doctor.fullName}
-                  </Link>
-                </h2>
-                <p className="mt-0.5 text-sm font-medium text-cf-navy">
-                  {doctor.specialization.name}
-                </p>
+              return (
+                <article
+                  key={doctor.id}
+                  className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex min-h-[26px] items-center gap-2">
+                      {showOnline ? (
+                        <DoctorStatusBadge
+                          status={doctor.availabilityStatus}
+                          activeChatCount={doctor.activeChatCount}
+                          maxActiveChats={doctor.maxActiveChats}
+                        />
+                      ) : null}
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
+                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                      STR/SIP
+                    </span>
+                  </div>
 
-                <dl className="mt-4 space-y-2 border-t border-cf-border pt-4 text-xs">
-                  <div className="flex items-center justify-between">
-                    <dt className="text-cf-muted">General Live Chat (15 min)</dt>
-                    <dd className="font-mono font-semibold text-cf-ink tabular-nums">
-                      {formatIdr(doctor.generalChatFeeIdr)}
-                    </dd>
+                  {/* Avatar + name + specialty tagline */}
+                  <div className="mt-4 flex items-center gap-3.5">
+                    <DoctorAvatar3D name={doctor.fullName} specialtySlug={doctor.specialization.slug} />
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg font-semibold leading-snug text-cf-ink">
+                        <Link
+                          href={`/doctors/${doctor.id}`}
+                          className="no-underline transition-colors hover:text-cf-navy"
+                        >
+                          {doctor.fullName}
+                        </Link>
+                      </h2>
+                      <p className="mt-0.5 text-sm font-medium text-cf-navy">
+                        {doctor.specialization.name}
+                      </p>
+                    </div>
                   </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-cf-muted">Obat Keras Chat (Discounted)</dt>
-                    <dd className="font-mono font-semibold text-cf-navy tabular-nums">
-                      {formatIdr(doctor.obatKerasChatFeeIdr)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-cf-muted">Clinic Appointment (30 min)</dt>
-                    <dd className="font-mono font-semibold text-cf-ink tabular-nums">
-                      {formatIdr(doctor.appointmentFeeIdr)}
-                    </dd>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <dt className="text-cf-muted">Active chat load</dt>
-                    <dd className="font-mono text-cf-ink tabular-nums">
-                      {doctor.activeChatCount}/{doctor.maxActiveChats}
-                    </dd>
-                  </div>
-                </dl>
 
-                <div className="mt-5 flex flex-wrap gap-2">
-                  {isBusy ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted cursor-not-allowed"
-                    >
-                      <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Chat Busy (5/5)</span>
-                    </button>
-                  ) : doctor.availabilityStatus === 'OFFLINE' ? (
-                    <button
-                      type="button"
-                      disabled
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted cursor-not-allowed"
-                    >
-                      <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Offline</span>
-                    </button>
-                  ) : (
+                  {/* Profile, Notify (auth + show_online_indicator only), Book Visit directly underneath tagline */}
+                  <div className="mt-4 flex flex-wrap items-center gap-2">
                     <Link
-                      href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
-                      className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-2 text-xs font-semibold text-cf-umber hover:bg-cf-apricot-hover"
+                      href={`/doctors/${doctor.id}`}
+                      className="inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-sky-hover"
                     >
-                      <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Start Live Chat</span>
+                      Profile
                     </Link>
-                  )}
-                  <Link
-                    href={`/doctors/${doctor.id}`}
-                    className="inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-                  >
-                    Profile
-                  </Link>
-                </div>
-
-                {isBusy || doctor.availabilityStatus === 'OFFLINE' ? (
-                  <div className="mt-2.5 flex items-center justify-between gap-2 text-xs">
-                    <NotifyWhenOnlineButton
-                      doctorId={doctor.id}
-                      initialFollowing={Boolean(doctor.isFollowingOnline)}
-                      compact
-                    />
+                    {viewerAuthenticated && doctor.notifyEnabled ? (
+                      <NotifyWhenOnlineButton
+                        doctorId={doctor.id}
+                        initialFollowing={Boolean(doctor.isFollowingOnline)}
+                        enabled={Boolean(doctor.notifyEnabled)}
+                        isAuthenticated={viewerAuthenticated}
+                        compact
+                      />
+                    ) : null}
                     <Link
                       href={`/doctors/${doctor.id}/book`}
-                      className="inline-flex items-center gap-1 font-semibold text-cf-muted hover:text-cf-navy hover:underline"
+                      className="inline-flex items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-cyan/60"
                     >
                       <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                      Book Visit
+                      <span>Book Visit</span>
                     </Link>
                   </div>
-                ) : null}
-              </article>
-            );
-          })}
-        </div>
+
+                  <dl className="mt-4 space-y-2.5 border-t border-cf-border pt-4 text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-cf-muted">Live Consultation (15 min)</dt>
+                      <dd>
+                        <FeeDiscountDisplay
+                          quote={doctor.pricing?.liveConsultation}
+                          fallbackFeeIdr={doctor.generalChatFeeIdr}
+                        />
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-cf-muted">Obat Keras Consultation</dt>
+                      <dd>
+                        <FeeDiscountDisplay
+                          quote={doctor.pricing?.obatKerasConsultation}
+                          fallbackFeeIdr={doctor.obatKerasChatFeeIdr}
+                          emphasize
+                        />
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-cf-muted">Clinic Appointment (30 min)</dt>
+                      <dd>
+                        <FeeDiscountDisplay
+                          quote={doctor.pricing?.appointment}
+                          fallbackFeeIdr={doctor.appointmentFeeIdr}
+                        />
+                      </dd>
+                    </div>
+                    {showOnline && typeof doctor.activeChatCount === 'number' ? (
+                      <div className="flex items-center justify-between gap-2">
+                        <dt className="text-cf-muted">Active chats</dt>
+                        <dd className="font-mono text-cf-ink tabular-nums">
+                          {doctor.activeChatCount}/{doctor.maxActiveChats}
+                        </dd>
+                      </div>
+                    ) : null}
+                  </dl>
+
+                  <div className="mt-5 pt-1">
+                    {isBusy ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted"
+                      >
+                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Busy (5/5)</span>
+                      </button>
+                    ) : isOffline ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted"
+                      >
+                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Offline</span>
+                      </button>
+                    ) : (
+                      <Link
+                        href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
+                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-2 text-xs font-semibold text-cf-umber no-underline transition-colors hover:bg-cf-apricot-hover"
+                      >
+                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Start Live Consultation</span>
+                      </Link>
+                    )}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {pagination && pagination.totalPages > 1 ? (
+            <nav
+              aria-label="Doctor lists pagination"
+              className="flex items-center justify-center gap-2 pt-2"
+            >
+              <button
+                type="button"
+                disabled={pagination.page <= 1}
+                onClick={() => {
+                  const next = pagination.page - 1;
+                  setPage(next);
+                  void loadDoctors(specialty, query, appliedFilters, next);
+                }}
+                className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Previous</span>
+              </button>
+              <span className="px-2 font-mono text-xs text-cf-muted tabular-nums">
+                Page {pagination.page} of {pagination.totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={pagination.page >= pagination.totalPages}
+                onClick={() => {
+                  const next = pagination.page + 1;
+                  setPage(next);
+                  void loadDoctors(specialty, query, appliedFilters, next);
+                }}
+                className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <span>Next</span>
+                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </nav>
+          ) : null}
+        </>
       )}
     </div>
   );

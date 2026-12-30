@@ -44,7 +44,7 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
     { href: '/doctor/workspace', label: 'Overview', icon: LayoutDashboard, exact: true, prefetch: true },
     {
       href: '/doctor/workspace/chats',
-      label: `Live Chat Queue ${activeChatCount}/5`,
+      label: `Live Consultation Queue ${activeChatCount}/5`,
       icon: MessageSquareHeart,
       exact: false,
       prefetch: true,

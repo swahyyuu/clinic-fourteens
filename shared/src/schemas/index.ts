@@ -2,6 +2,7 @@ import { z } from 'zod';
 import {
   ARTICLE_DRUG_TAGS,
   AUDIT_STATUSES,
+  CONSULTATION_DISCOUNT_TYPES,
   DRUG_CLASSIFICATIONS,
   INDONESIA_BOUNDS,
   ORDER_STATUSES,
@@ -9,6 +10,7 @@ import {
   REVIEW_SORTS,
   REVIEW_TOPICS,
   USER_ROLES,
+  type ConsultationDiscountSource,
 } from '../constants/enums.js';
 
 // BPOM NIE 15-character registration code: e.g., DBL2514000110A1
@@ -329,3 +331,166 @@ export const adminReviewModerationSchema = z
     reasonNote: z.string().trim().max(300).optional(),
   })
   .strict();
+
+// ---------------------------------------------------------------------------
+// Iteration 2 (Wave rc1-6) — Consultation Discounts, Experiences & Directory Filters
+// ---------------------------------------------------------------------------
+export const consultationDiscountTypeSchema = z.enum(CONSULTATION_DISCOUNT_TYPES);
+
+export interface ResolvedConsultationDiscount {
+  originalFeeIdr: bigint;
+  discountPercent: number;
+  finalFeeIdr: bigint;
+  discountSource: ConsultationDiscountSource;
+}
+
+/**
+ * Single non-stackable discount resolver.
+ * Precedence: active per-doctor override (>0%) replaces specialty default (>0%); never stacks.
+ * Computes rounded integer IDR floored at 0 using exact bigint arithmetic.
+ */
+export function resolveEffectiveConsultationDiscount(
+  originalFeeIdr: bigint,
+  specialtyPercent: number | null | undefined,
+  doctorPercent: number | null | undefined,
+): ResolvedConsultationDiscount {
+  const safeOriginal = originalFeeIdr < 0n ? 0n : originalFeeIdr;
+  const docPct =
+    typeof doctorPercent === 'number' && Number.isInteger(doctorPercent) && doctorPercent > 0
+      ? Math.min(90, doctorPercent)
+      : 0;
+  const specPct =
+    typeof specialtyPercent === 'number' &&
+    Number.isInteger(specialtyPercent) &&
+    specialtyPercent > 0
+      ? Math.min(90, specialtyPercent)
+      : 0;
+
+  let discountPercent = 0;
+  let discountSource: ConsultationDiscountSource = 'NONE';
+  if (docPct > 0) {
+    discountPercent = docPct;
+    discountSource = 'DOCTOR_OVERRIDE';
+  } else if (specPct > 0) {
+    discountPercent = specPct;
+    discountSource = 'SPECIALTY_DEFAULT';
+  }
+
+  const finalFeeIdr =
+    discountPercent > 0
+      ? (safeOriginal * BigInt(100 - discountPercent) + 50n) / 100n
+      : safeOriginal;
+
+  return {
+    originalFeeIdr: safeOriginal,
+    discountPercent,
+    finalFeeIdr: finalFeeIdr < 0n ? 0n : finalFeeIdr,
+    discountSource,
+  };
+}
+
+export const discountPercentInputSchema = z
+  .union([z.number(), z.string()])
+  .transform((val) => {
+    const str = String(val).trim();
+    if (!/^[0-9]+$/.test(str)) return Number.NaN;
+    return Number(str);
+  })
+  .refine(
+    (num) => Number.isInteger(num) && num >= 0 && num <= 90,
+    'Discount percent must be a whole number between 0 and 90.',
+  );
+
+export const discountUpsertSchema = z
+  .object({
+    consultationType: consultationDiscountTypeSchema,
+    discountPercent: discountPercentInputSchema,
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+
+const SAFE_EXPERIENCE_TEXT_RE = /^[^<>]+$/;
+
+const experienceYearInputSchema = z
+  .union([z.number(), z.string()])
+  .transform((val) => {
+    const str = String(val).trim();
+    if (!/^[0-9]{4}$/.test(str)) return Number.NaN;
+    return Number(str);
+  })
+  .refine(
+    (num) => Number.isInteger(num) && num >= 1950 && num <= 2100,
+    'Year must be a 4-digit year between 1950 and 2100.',
+  );
+
+const experienceEndYearInputSchema = z
+  .union([z.number(), z.string(), z.null(), z.undefined()])
+  .transform((val) => {
+    if (val === null || val === undefined || String(val).trim() === '') return null;
+    const str = String(val).trim();
+    if (!/^[0-9]{4}$/.test(str)) return Number.NaN;
+    return Number(str);
+  })
+  .refine(
+    (num) => num === null || (Number.isInteger(num) && num >= 1950 && num <= 2100),
+    'End year must be blank (Present) or a 4-digit year between 1950 and 2100.',
+  );
+
+export const doctorExperienceInputSchema = z
+  .object({
+    institution: z
+      .string()
+      .trim()
+      .min(2, 'Institution must be at least 2 characters.')
+      .max(120, 'Institution must be at most 120 characters.')
+      .regex(SAFE_EXPERIENCE_TEXT_RE, 'Institution cannot contain angle brackets.'),
+    roleTitle: z
+      .string()
+      .trim()
+      .min(2, 'Role title must be at least 2 characters.')
+      .max(120, 'Role title must be at most 120 characters.')
+      .regex(SAFE_EXPERIENCE_TEXT_RE, 'Role title cannot contain angle brackets.'),
+    startYear: experienceYearInputSchema,
+    endYear: experienceEndYearInputSchema.default(null),
+    sortOrder: z.coerce.number().int().min(0).max(999).default(0),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.endYear !== null && data.endYear < data.startYear) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['endYear'],
+        message: 'End year must be greater than or equal to start year.',
+      });
+    }
+  });
+
+export const publicDoctorsQuerySchema = z
+  .object({
+    specialty: z.string().trim().max(64).optional(),
+    availability: z.enum(['ALL', 'ONLINE', 'LEMBUR', 'all', 'online', 'lembur']).optional(),
+    q: z.string().trim().max(100).optional(),
+    consultationTypes: z
+      .unknown()
+      .transform((raw) => normalizeMultiParam(raw)?.map((v) => v.toUpperCase()))
+      .pipe(z.array(consultationDiscountTypeSchema).max(3).optional()),
+    hasDiscount: optionalBoolQuerySchema,
+    onlineNow: optionalBoolQuerySchema,
+    minFeeIdr: nonNegBigIntParamSchema.optional(),
+    maxFeeIdr: nonNegBigIntParamSchema.optional(),
+    page: z.coerce.number().int().min(1).max(1000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(24).default(12),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.minFeeIdr !== undefined &&
+      data.maxFeeIdr !== undefined &&
+      data.minFeeIdr > data.maxFeeIdr
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['minFeeIdr'],
+        message: 'Minimum fee cannot exceed maximum fee.',
+      });
+    }
+  });

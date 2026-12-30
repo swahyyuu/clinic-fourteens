@@ -1,4 +1,4 @@
-import { Clock, Moon, Radio, Users } from 'lucide-react';
+import { Clock, Radio, Users } from 'lucide-react';
 import type { ComputedDoctorStatus } from '@/lib/public-api';
 
 const STATUS_STYLE: Record<
@@ -11,9 +11,10 @@ const STATUS_STYLE: Record<
     icon: Radio,
   },
   LEMBUR: {
-    label: 'Online (Lembur)',
-    classes: 'bg-cf-apricot text-cf-umber border-[#F5C690]',
-    icon: Moon,
+    // Wave rc1-6 Item #18: never render "lembur" in storefront doctor badges
+    label: 'Online',
+    classes: 'bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]',
+    icon: Radio,
   },
   BUSY: {
     label: 'Busy (5/5)',
@@ -32,10 +33,11 @@ export function DoctorStatusBadge({
   activeChatCount,
   maxActiveChats = 5,
 }: {
-  status: ComputedDoctorStatus;
-  activeChatCount?: number;
+  status: ComputedDoctorStatus | null | undefined;
+  activeChatCount?: number | null;
   maxActiveChats?: number;
 }) {
+  if (!status) return null;
   const meta = STATUS_STYLE[status];
   const Icon = meta.icon;
   const label =

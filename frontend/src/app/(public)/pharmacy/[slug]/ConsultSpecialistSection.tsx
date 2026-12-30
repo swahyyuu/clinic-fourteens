@@ -1,10 +1,10 @@
 'use client';
 
-import { formatIdr } from '@clinic-fourteens/shared';
 import { ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
 import { ApiErrorBanner, LoadingSkeleton } from '@/components/ui/UiStates';
 import { apiRequest } from '@/lib/auth-api';
 import type {
@@ -88,6 +88,12 @@ export function ConsultSpecialistSection({
         <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
           {doctors.map((doc) => {
             const consultType = isObatKeras ? 'OBAT_KERAS_PRODUCT' : 'GENERAL';
+            const showOnline = Boolean(doc.onlineBadgeVisible && doc.availabilityStatus);
+            const isBusy = showOnline && doc.availabilityStatus === 'BUSY';
+            const isOffline = showOnline && doc.availabilityStatus === 'OFFLINE';
+            const feeQuote = isObatKeras
+              ? doc.pricing?.obatKerasConsultation
+              : doc.pricing?.liveConsultation;
             return (
               <div
                 key={doc.doctorId}
@@ -97,55 +103,53 @@ export function ConsultSpecialistSection({
                   <div>
                     <Link
                       href={`/doctors/${doc.doctorId}`}
-                      className="font-display text-base font-semibold text-cf-ink hover:text-cf-navy"
+                      className="font-display text-base font-semibold text-cf-ink no-underline hover:text-cf-navy"
                     >
                       {doc.fullName}
                     </Link>
                     <p className="text-xs text-cf-muted">{doc.specialty.name}</p>
                   </div>
-                  <DoctorStatusBadge
-                    status={doc.availabilityStatus}
-                    activeChatCount={doc.activeChatCount}
-                    maxActiveChats={doc.maxActiveChats}
-                  />
+                  {showOnline ? (
+                    <DoctorStatusBadge
+                      status={doc.availabilityStatus}
+                      activeChatCount={doc.activeChatCount}
+                      maxActiveChats={doc.maxActiveChats}
+                    />
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cf-border pt-3">
                   <div>
                     <p className="text-[11px] font-medium text-cf-muted">
-                      {isObatKeras ? 'Obat Keras Consult Rate' : 'Live Consultation Rate'}
+                      {isObatKeras ? 'Obat Keras Consultation Rate' : 'Live Consultation Rate'}
                     </p>
-                    <div className="flex items-baseline gap-2">
-                      <span className="font-mono text-sm font-bold text-cf-ink tabular-nums">
-                        {formatIdr(isObatKeras ? doc.obatKerasChatFeeIdr : doc.generalChatFeeIdr)}
-                      </span>
-                      {isObatKeras && BigInt(doc.obatKerasChatFeeIdr) < BigInt(doc.generalChatFeeIdr) ? (
-                        <span className="font-mono text-xs text-cf-muted line-through tabular-nums">
-                          {formatIdr(doc.generalChatFeeIdr)}
-                        </span>
-                      ) : null}
+                    <div className="mt-0.5 text-sm">
+                      <FeeDiscountDisplay
+                        quote={feeQuote}
+                        fallbackFeeIdr={isObatKeras ? doc.obatKerasChatFeeIdr : doc.generalChatFeeIdr}
+                      />
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
                     <Link
                       href={`/doctors/${doc.doctorId}`}
-                      className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60"
+                      className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60"
                     >
                       View Profile
                     </Link>
-                    {doc.availabilityStatus === 'BUSY' || doc.availabilityStatus === 'OFFLINE' ? (
+                    {isBusy || isOffline ? (
                       <button
                         type="button"
                         disabled
                         className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-semibold text-cf-muted"
                       >
                         <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>{doc.availabilityStatus === 'BUSY' ? 'Busy (5/5)' : 'Offline'}</span>
+                        <span>{isBusy ? 'Busy (5/5)' : 'Offline'}</span>
                       </button>
                     ) : (
                       <Link
                         href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&type=${consultType}&productId=${encodeURIComponent(productId)}`}
-                        className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                        className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover"
                       >
                         <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Consult</span>

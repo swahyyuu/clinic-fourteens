@@ -90,7 +90,8 @@ export function getPendingSymptomAttachmentOwner(key: string): string | null {
 // shortcut: in-memory EventEmitter for single-instance Tier 0; swap to PG LISTEN/NOTIFY or Redis if horizontally scaled
 export type ChatStreamEvent =
   | { type: 'message'; data: Record<string, unknown> }
-  | { type: 'state'; data: Record<string, unknown> };
+  | { type: 'state'; data: Record<string, unknown> }
+  | { type: 'read_receipt'; data: Record<string, unknown> };
 
 const chatHub = new EventEmitter();
 chatHub.setMaxListeners(0);

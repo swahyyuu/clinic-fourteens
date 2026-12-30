@@ -222,3 +222,24 @@ export type ReviewSort = (typeof REVIEW_SORTS)[number];
 export const MAX_REVIEW_PHOTOS = 3;
 export const MAX_REVIEW_VIDEOS = 1;
 export const MAX_REVIEW_VIDEO_BYTES = 15 * 1024 * 1024; // 15 MB
+
+// Wave rc1-6: Non-stackable consultation discounts
+export const CONSULTATION_DISCOUNT_TYPES = [
+  'APPOINTMENT',
+  'OBAT_KERAS_CONSULTATION',
+  'LIVE_CONSULTATION',
+] as const;
+export type ConsultationDiscountType = (typeof CONSULTATION_DISCOUNT_TYPES)[number];
+
+export const CONSULTATION_DISCOUNT_TYPE_LABELS: Record<ConsultationDiscountType, string> = {
+  APPOINTMENT: 'Appointment',
+  OBAT_KERAS_CONSULTATION: 'Obat Keras Consultation',
+  LIVE_CONSULTATION: 'Live Consultation',
+};
+
+export const CONSULTATION_DISCOUNT_SOURCES = [
+  'NONE',
+  'SPECIALTY_DEFAULT',
+  'DOCTOR_OVERRIDE',
+] as const;
+export type ConsultationDiscountSource = (typeof CONSULTATION_DISCOUNT_SOURCES)[number];

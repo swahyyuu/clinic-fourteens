@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: 'FAQ Center — Clinic Fourteens',
   description:
-    'Searchable frequently asked questions covering BPOM pharmacy verification, Obat Keras E-Prescriptions, 15-minute live chat, clinic appointments, Paid Finality, and UU PDP privacy.',
+    'Searchable frequently asked questions covering BPOM pharmacy verification, Obat Keras E-Prescriptions, 15-minute live consultation, clinic appointments, Paid Finality, and UU PDP privacy.',
 };
 
 const FALLBACK_TOPICS = [
