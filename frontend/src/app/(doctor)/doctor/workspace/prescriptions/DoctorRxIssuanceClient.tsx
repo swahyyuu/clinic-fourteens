@@ -434,7 +434,7 @@ export function DoctorRxIssuanceClient({
 
                     {lines.map((line, index) => {
                       const prod = line.productId ? productById.get(line.productId) : undefined;
-                      const stockLow = prod && prod.availableStock < line.prescribedQty;
+                      const stockOut = prod && !prod.inStock;
                       return (
                         <div
                           key={line.key}
@@ -456,7 +456,8 @@ export function DoctorRxIssuanceClient({
                               <option value="">Select medicine...</option>
                               {catalog.map((p) => (
                                 <option key={p.id} value={p.id}>
-                                  {p.name} ({p.classification.label}) · {p.availableStock} in stock
+                                  {p.name} ({p.classification.label}) ·{' '}
+                                  {p.inStock ? 'Stock Available' : 'Stock Unavailable'}
                                 </option>
                               ))}
                             </select>
@@ -464,11 +465,12 @@ export function DoctorRxIssuanceClient({
                               <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-cf-muted">
                                 <GolonganObatBadge classification={prod.classification.code} compact />
                                 <span className="font-mono tabular-nums">
-                                  {formatIdr(prod.priceIdr)} · Stock {prod.availableStock}
+                                  {formatIdr(prod.priceIdr)} ·{' '}
+                                  {prod.inStock ? 'Stock Available' : 'Stock Unavailable'}
                                 </span>
-                                {stockLow ? (
+                                {stockOut ? (
                                   <span className="font-semibold text-cf-umber">
-                                    Low stock warning
+                                    Out of stock warning
                                   </span>
                                 ) : null}
                               </div>

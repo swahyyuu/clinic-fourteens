@@ -1,5 +1,6 @@
 'use client';
 
+import { formatIdr } from '@clinic-fourteens/shared';
 import {
   Heart,
   Loader2,
@@ -23,6 +24,7 @@ interface ProductDetailActionsProps {
   productId: string;
   slug: string;
   productName: string;
+  unitPriceIdr: string;
   isObatKeras: boolean;
   availableStock: number;
 }
@@ -31,6 +33,7 @@ export function ProductDetailActions({
   productId,
   slug,
   productName,
+  unitPriceIdr,
   isObatKeras,
   availableStock,
 }: ProductDetailActionsProps) {
@@ -117,6 +120,8 @@ export function ProductDetailActions({
 
   const inStock = availableStock > 0;
   const maxQty = Math.min(99, Math.max(1, availableStock));
+  const unitPriceBigInt = BigInt(unitPriceIdr || '0');
+  const liveTotalIdr = unitPriceBigInt * BigInt(quantity);
 
   return (
     <div className="mt-5 space-y-3">
@@ -133,6 +138,23 @@ export function ProductDetailActions({
               or checkout.
             </p>
           </div>
+        </div>
+      ) : null}
+
+      {!isObatKeras && inStock ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border border-cf-border bg-white px-4 py-2.5">
+          <span className="text-xs font-medium text-cf-muted">
+            Estimated total ({quantity} × {formatIdr(unitPriceBigInt)})
+          </span>
+          <span
+            data-testid="live-total-price"
+            className="font-mono text-base font-bold text-cf-navy tabular-nums"
+          >
+            {formatIdr(liveTotalIdr)}
+          </span>
+          <span className="w-full text-[11px] text-cf-muted">
+            Final price is validated by the server at cart and checkout.
+          </span>
         </div>
       ) : null}
 

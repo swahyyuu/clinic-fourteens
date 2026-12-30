@@ -154,12 +154,13 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     });
     expect(filtered.statusCode).toBe(200);
     const body = filtered.json() as {
-      items: Array<{ slug: string; classification: { code: string }; availableStock: number; priceIdr: string; bpomNie: string }>;
+      items: Array<{ slug: string; classification: { code: string }; inStock: boolean; stockAvailable: boolean; availableStock?: number; priceIdr: string; bpomNie: string }>;
       facets: { categories: unknown[]; classifications: unknown[]; dosageForms: unknown[] };
-      pagination: { page: number; pageSize: number; total: number };
+      pagination: { page: number; pageSize: number; total: number; totalItems: number; totalPages: number };
     };
     expect(body.items.length).toBeGreaterThanOrEqual(1);
-    expect(body.items.every((i) => i.classification.code === 'OBAT_BEBAS' && i.availableStock > 0)).toBe(true);
+    expect(body.items.every((i) => i.classification.code === 'OBAT_BEBAS' && i.inStock === true && i.stockAvailable === true)).toBe(true);
+    expect(body.items.every((i) => i.availableStock === undefined)).toBe(true);
     expect(body.facets.categories.length).toBeGreaterThan(0);
     expect(body.facets.classifications.length).toBe(3);
     expect(body.facets.dosageForms.length).toBeGreaterThan(0);
@@ -183,12 +184,17 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
       expect(prices[i]!).toBeGreaterThanOrEqual(prices[i - 1]!);
     }
 
-    // Expired batch (500 units) MUST NOT be counted in Ibuprofen availableStock (only 120 unexpired units)
-    const ibu = (sorted.json() as { items: Array<{ slug: string; availableStock: number }> }).items.find(
+    // Expired batch (500 units) MUST NOT be counted on Ibuprofen; public catalog card hides raw count
+    const ibuCard = (sorted.json() as { items: Array<{ slug: string; availableStock?: number; stockAvailable: boolean }> }).items.find(
       (i) => i.slug === 'ibuprofen-200mg',
     );
-    expect(ibu).toBeDefined();
-    expect(ibu!.availableStock).toBe(120);
+    expect(ibuCard).toBeDefined();
+    expect(ibuCard!.stockAvailable).toBe(true);
+    expect(ibuCard!.availableStock).toBeUndefined();
+
+    const ibuDetailRes = await app.inject({ method: 'GET', url: '/api/public/pharmacy/ibuprofen-200mg' });
+    expect(ibuDetailRes.statusCode).toBe(200);
+    expect((ibuDetailRes.json() as { availableStock: number }).availableStock).toBe(120);
   });
 
   it('returns full provenance, 7 clinical fields, earliest unexpired batch, and discounted specialists on OBAT_KERAS', async () => {

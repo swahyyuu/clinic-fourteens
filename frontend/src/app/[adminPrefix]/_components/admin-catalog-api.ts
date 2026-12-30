@@ -97,6 +97,7 @@ export interface AdminProductDetail {
   manufacturerId: string;
   manufacturerName: string;
   recommendedSpecId: string | null;
+  responsibleSpecialtyIds?: string[];
   bpomNie: string;
   bpomIssueDate: string;
   bpomValidUntil: string;

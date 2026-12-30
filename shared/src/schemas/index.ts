@@ -206,3 +206,54 @@ export const publicArticlesQuerySchema = z.object({
 export const publicArticleWritersQuerySchema = z.object({
   q: z.string().trim().max(80).optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Iteration 2 (Wave rc1-4) — Public Pharmacy Catalog & Drug Detail Queries
+// ---------------------------------------------------------------------------
+export const pharmacyPriceStringSchema = z
+  .string()
+  .trim()
+  .refine((val) => val === '' || /^[0-9]+$/.test(val), 'Price must be a non-negative whole number');
+
+const nonNegBigIntParamSchema = z
+  .union([z.string(), z.number()])
+  .transform((val) => String(val).trim())
+  .refine((val) => /^[0-9]+$/.test(val), 'Price filter must be a non-negative integer')
+  .transform((val) => BigInt(val));
+
+export const publicPharmacyQuerySchema = z
+  .object({
+    q: z.string().trim().max(100).optional(),
+    category: z.string().trim().max(80).optional(),
+    classification: z.union([z.string(), z.array(z.string())]).optional(),
+    dosageForm: z.union([z.string(), z.array(z.string())]).optional(),
+    inStock: z
+      .enum(['true', 'false', '1', '0'])
+      .optional()
+      .transform((v) => v === 'true' || v === '1'),
+    minPriceIdr: nonNegBigIntParamSchema.optional(),
+    maxPriceIdr: nonNegBigIntParamSchema.optional(),
+    sort: z.enum(['relevance', 'price_asc', 'price_desc', 'top_rated']).default('relevance'),
+    page: z.coerce.number().int().min(1).max(1000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(24).default(12),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.minPriceIdr !== undefined &&
+      data.maxPriceIdr !== undefined &&
+      data.minPriceIdr > data.maxPriceIdr
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['minPriceIdr'],
+        message: 'Minimum price cannot exceed maximum price.',
+      });
+    }
+  });
+
+export const productDoctorsQuerySchema = z.object({
+  doctorPage: z.coerce.number().int().min(1).max(1000).optional(),
+  doctorPageSize: z.coerce.number().int().min(1).max(24).optional(),
+  page: z.coerce.number().int().min(1).max(1000).optional(),
+  pageSize: z.coerce.number().int().min(1).max(24).optional(),
+});

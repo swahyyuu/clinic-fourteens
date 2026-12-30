@@ -199,7 +199,7 @@ function slugify(value: string): string {
 // ---------------------------------------------------------------------------
 // Zod DTOs — Strict BOPLA Allowlists
 // ---------------------------------------------------------------------------
-const drugCategoryIdsFieldSchema = z
+const uuidListFieldSchema = z
   .unknown()
   .optional()
   .transform((raw): string[] | undefined => {
@@ -231,6 +231,8 @@ const drugCategoryIdsFieldSchema = z
     return ['__INVALID__'];
   })
   .pipe(z.array(uuidSchema).max(20).optional());
+
+const drugCategoryIdsFieldSchema = uuidListFieldSchema;
 
 const articleCreateSchema = z
   .object({
@@ -288,6 +290,7 @@ const productCreateSchema = z
       .union([uuidSchema, z.literal(''), z.null()])
       .optional()
       .transform((v) => (v ? v : null)),
+    responsibleSpecialtyIds: uuidListFieldSchema,
     bpomNie: z
       .string()
       .trim()
@@ -323,6 +326,7 @@ const productPatchSchema = z
       .union([uuidSchema, z.literal(''), z.null()])
       .optional()
       .transform((v) => (v === undefined ? undefined : v || null)),
+    responsibleSpecialtyIds: uuidListFieldSchema,
     bpomNie: z
       .string()
       .trim()
@@ -1458,7 +1462,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
     await sweepBatchExpiryStatuses();
     const todayWib = getWibClock().dateIso;
 
-    const [prodRes, batchRes] = await Promise.all([
+    const [prodRes, batchRes, specLinksRes] = await Promise.all([
       pool.query<{
         id: string;
         slug: string;
@@ -1511,6 +1515,14 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
          ORDER BY expiry_date ASC, id ASC`,
         [idParsed.data],
       ),
+      pool.query<{ specialty_id: string }>(
+        `SELECT ps.specialty_id
+         FROM product_specialties ps
+         JOIN doctor_specializations ds ON ds.id = ps.specialty_id
+         WHERE ps.product_id = $1
+         ORDER BY ds.name ASC`,
+        [idParsed.data],
+      ),
     ]);
 
     const p = prodRes.rows[0];
@@ -1553,6 +1565,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         manufacturerId: p.manufacturer_id,
         manufacturerName: p.manufacturer_name,
         recommendedSpecId: p.recommended_spec_id,
+        responsibleSpecialtyIds: specLinksRes.rows.map((r) => r.specialty_id),
         bpomNie: p.bpom_nie.trim(),
         bpomIssueDate: formatDateOnly(p.bpom_issue_date),
         bpomValidUntil: formatDateOnly(p.bpom_valid_until),
@@ -1639,6 +1652,23 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       });
     }
 
+    const responsibleSpecialtyIds = d.responsibleSpecialtyIds;
+    if (responsibleSpecialtyIds && responsibleSpecialtyIds.length > 0) {
+      const checkSpecs = await pool.query<{ id: string }>(
+        `SELECT id FROM doctor_specializations WHERE id = ANY($1::uuid[]) AND is_active = true`,
+        [responsibleSpecialtyIds],
+      );
+      if (checkSpecs.rows.length !== responsibleSpecialtyIds.length) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'One or more selected responsible specialties do not exist or are inactive.',
+        });
+      }
+    }
+
+    const effectiveRecommendedSpecId =
+      d.recommendedSpecId ?? (responsibleSpecialtyIds?.[0] ?? null);
+
     const slug = d.slug ?? slugify(d.name);
     if (!slugSchema.safeParse(slug).success) {
       return reply.code(422).send({
@@ -1683,7 +1713,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           d.classificationId,
           d.dosageFormId,
           d.manufacturerId,
-          d.recommendedSpecId,
+          effectiveRecommendedSpecId,
           d.bpomNie,
           d.bpomIssueDate,
           d.bpomValidUntil,
@@ -1700,6 +1730,16 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         ],
       );
       const productId = insRes.rows[0]!.id;
+      const specialtyIdsToPersist =
+        responsibleSpecialtyIds ?? (effectiveRecommendedSpecId ? [effectiveRecommendedSpecId] : []);
+      for (const specId of specialtyIdsToPersist) {
+        await client.query(
+          `INSERT INTO product_specialties (product_id, specialty_id)
+           VALUES ($1, $2::uuid)
+           ON CONFLICT (product_id, specialty_id) DO NOTHING`,
+          [productId, specId],
+        );
+      }
       await client.query(
         `INSERT INTO products_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
          VALUES ($1,$2,$3,'PRODUCT_CREATED','SUCCESS',NULL,$4::jsonb,$5::jsonb)`,
@@ -1707,8 +1747,25 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           ctx.userId,
           ctx.role,
           productId,
-          JSON.stringify({ name: d.name, slug, bpomNie: d.bpomNie, status: d.status, priceIdr: d.priceIdr }),
+          JSON.stringify({
+            name: d.name,
+            slug,
+            bpomNie: d.bpomNie,
+            status: d.status,
+            priceIdr: d.priceIdr,
+            responsibleSpecialtyCount: specialtyIdsToPersist.length,
+          }),
           JSON.stringify({ uploadedImageCount: uploadedKeys.length }),
+        ],
+      );
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1,$2,$3,'PRODUCT_SPECIALTIES_SET','SUCCESS',$4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          productId,
+          JSON.stringify({ specialtyIds: specialtyIdsToPersist }),
         ],
       );
       await client.query('COMMIT');
@@ -1722,6 +1779,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           cpobCertRef: d.cpobCertRef,
           priceIdr: d.priceIdr,
           status: d.status,
+          responsibleSpecialtyIds: specialtyIdsToPersist,
           imageUrls: toProductImageUrls(uploadedKeys),
         },
       });
@@ -1814,6 +1872,21 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       }
 
       const d = parsed.data;
+      if (d.responsibleSpecialtyIds !== undefined && d.responsibleSpecialtyIds.length > 0) {
+        const checkSpecs = await client.query<{ id: string }>(
+          `SELECT id FROM doctor_specializations WHERE id = ANY($1::uuid[]) AND is_active = true`,
+          [d.responsibleSpecialtyIds],
+        );
+        if (checkSpecs.rows.length !== d.responsibleSpecialtyIds.length) {
+          await client.query('ROLLBACK');
+          for (const k of uploadedKeys) await storage.deleteObject(k);
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'One or more selected responsible specialties do not exist or are inactive.',
+          });
+        }
+      }
+
       const next = {
         name: d.name ?? cur.name,
         slug: d.slug ?? cur.slug,
@@ -1823,7 +1896,11 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         dosageFormId: d.dosageFormId ?? cur.dosage_form_id,
         manufacturerId: d.manufacturerId ?? cur.manufacturer_id,
         recommendedSpecId:
-          d.recommendedSpecId === undefined ? cur.recommended_spec_id : d.recommendedSpecId,
+          d.recommendedSpecId !== undefined
+            ? d.recommendedSpecId
+            : d.responsibleSpecialtyIds !== undefined
+              ? (d.responsibleSpecialtyIds[0] ?? null)
+              : cur.recommended_spec_id,
         bpomNie: d.bpomNie ?? cur.bpom_nie.trim(),
         bpomIssueDate: d.bpomIssueDate ?? formatDateOnly(cur.bpom_issue_date),
         bpomValidUntil: d.bpomValidUntil ?? formatDateOnly(cur.bpom_valid_until),
@@ -1911,6 +1988,28 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         ],
       );
 
+      if (d.responsibleSpecialtyIds !== undefined) {
+        await client.query(`DELETE FROM product_specialties WHERE product_id = $1`, [cur.id]);
+        for (const specId of d.responsibleSpecialtyIds) {
+          await client.query(
+            `INSERT INTO product_specialties (product_id, specialty_id)
+             VALUES ($1, $2::uuid)
+             ON CONFLICT (product_id, specialty_id) DO NOTHING`,
+            [cur.id, specId],
+          );
+        }
+        await client.query(
+          `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+           VALUES ($1,$2,$3,'PRODUCT_SPECIALTIES_UPDATED','SUCCESS',$4::jsonb)`,
+          [
+            ctx.userId,
+            ctx.role,
+            cur.id,
+            JSON.stringify({ specialtyIds: d.responsibleSpecialtyIds }),
+          ],
+        );
+      }
+
       await client.query(
         `INSERT INTO products_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
          VALUES ($1,$2,$3,'PRODUCT_UPDATED','SUCCESS',$4::jsonb,$5::jsonb,$6::jsonb)`,
@@ -1919,10 +2018,26 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           ctx.role,
           cur.id,
           JSON.stringify({ name: cur.name, bpomNie: cur.bpom_nie.trim(), priceIdr: Number(cur.price_idr), status: cur.status }),
-          JSON.stringify({ name: next.name, bpomNie: next.bpomNie, priceIdr: next.priceIdr, status: next.status }),
+          JSON.stringify({
+            name: next.name,
+            bpomNie: next.bpomNie,
+            priceIdr: next.priceIdr,
+            status: next.status,
+            ...(d.responsibleSpecialtyIds !== undefined
+              ? { responsibleSpecialtyCount: d.responsibleSpecialtyIds.length }
+              : {}),
+          }),
           JSON.stringify({ imageCount: finalKeys.length }),
         ],
       );
+
+      const finalSpecsRes =
+        d.responsibleSpecialtyIds !== undefined
+          ? { rows: d.responsibleSpecialtyIds.map((id) => ({ specialty_id: id })) }
+          : await client.query<{ specialty_id: string }>(
+              `SELECT specialty_id FROM product_specialties WHERE product_id = $1`,
+              [cur.id],
+            );
 
       await client.query('COMMIT');
       for (const k of removedKeys) await storage.deleteObject(k);
@@ -1935,6 +2050,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           bpomNie: next.bpomNie,
           priceIdr: next.priceIdr,
           status: next.status,
+          responsibleSpecialtyIds: finalSpecsRes.rows.map((r) => r.specialty_id),
           imageUrls: toProductImageUrls(finalKeys),
         },
       });

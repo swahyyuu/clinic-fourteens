@@ -11,6 +11,7 @@ import { z } from 'zod';
 import {
   createCourierFulfillmentAdapter,
   fromDbFulfillmentMode,
+  type CourierServiceOverride,
 } from '../../adapters/courier-fulfillment.adapter.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import {
@@ -49,6 +50,8 @@ const uuidSchema = z.string().uuid();
 const fulfillmentOptionSchema = z.enum([
   'REGULAR_COURIER',
   'INSTANT_SAMEDAY',
+  'GOSEND',
+  'GRAB_EXPRESS',
   'CLINIC_SELF_PICKUP',
 ]);
 const paymentMethodSchema = z.enum(PAYMENT_METHODS);
@@ -484,6 +487,31 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
   const signer = createPrescriptionSignerAdapter();
   const storage = createMediaStorageAdapter();
 
+  async function loadCourierOverrides(db: Pick<PoolClient, 'query'>): Promise<CourierServiceOverride[]> {
+    const res = await db.query<{
+      code: string;
+      display_name: string;
+      fulfillment_mode: FulfillmentMode;
+      base_rate_idr: string;
+      eta_label: string;
+      logo_slot: string;
+      is_active: boolean;
+    }>(
+      `SELECT code, display_name, fulfillment_mode, base_rate_idr::text, eta_label, logo_slot, is_active
+       FROM courier_services
+       WHERE code IN ('GOSEND', 'GRAB_EXPRESS')`,
+    );
+    return res.rows.map((r) => ({
+      code: r.code,
+      displayName: r.display_name,
+      fulfillmentMode: r.fulfillment_mode,
+      baseRateIdr: BigInt(r.base_rate_idr),
+      etaLabel: r.eta_label,
+      logoSlot: r.logo_slot,
+      isActive: r.is_active,
+    }));
+  }
+
   // -------------------------------------------------------------------------
   // 1. Shipping Rates Calculator (FR-22)
   // -------------------------------------------------------------------------
@@ -511,13 +539,15 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
       postalCode = addr.postal_code?.trim() ?? null;
     }
 
-    const rates = await courier.computeRates({ postalCode });
+    const courierOverrides = await loadCourierOverrides(pool);
+    const rates = await courier.computeRates({ postalCode, courierOverrides });
     return reply.code(200).send({
       postalCode,
       options: rates.map((r) => ({
         code: r.code,
         providerSlot: r.providerSlot,
         courierCode: r.courierCode,
+        logoObjectKey: r.logoObjectKey ?? null,
         label: r.label,
         description: r.description,
         etaLabel: r.etaLabel,
@@ -604,7 +634,8 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           };
         }
 
-        const rates = await courier.computeRates({ postalCode });
+        const courierOverrides = await loadCourierOverrides(client);
+        const rates = await courier.computeRates({ postalCode, courierOverrides });
         const chosenRate = rates.find((r) => r.code === fulfillmentMode);
         if (!chosenRate || !chosenRate.available) {
           await client.query('ROLLBACK');

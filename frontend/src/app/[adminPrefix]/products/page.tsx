@@ -71,6 +71,7 @@ export default function AdminProductsPage() {
   const [dosageFormId, setDosageFormId] = useState('');
   const [manufacturerId, setManufacturerId] = useState('');
   const [recommendedSpecId, setRecommendedSpecId] = useState('');
+  const [responsibleSpecialtyIds, setResponsibleSpecialtyIds] = useState<string[]>([]);
   const [bpomNie, setBpomNie] = useState('');
   const [bpomIssueDate, setBpomIssueDate] = useState('2026-01-01');
   const [bpomValidUntil, setBpomValidUntil] = useState('2030-01-01');
@@ -168,6 +169,7 @@ export default function AdminProductsPage() {
     setDosageFormId(lookups.dosageForms[0]?.id ?? '');
     setManufacturerId(lookups.manufacturers[0]?.id ?? '');
     setRecommendedSpecId('');
+    setResponsibleSpecialtyIds([]);
     setBpomNie('');
     setBpomIssueDate('2026-01-01');
     setBpomValidUntil('2030-01-01');
@@ -201,6 +203,9 @@ export default function AdminProductsPage() {
       setDosageFormId(p.dosageFormId);
       setManufacturerId(p.manufacturerId);
       setRecommendedSpecId(p.recommendedSpecId ?? '');
+      setResponsibleSpecialtyIds(
+        p.responsibleSpecialtyIds ?? (p.recommendedSpecId ? [p.recommendedSpecId] : []),
+      );
       setBpomNie(p.bpomNie);
       setBpomIssueDate(p.bpomIssueDate);
       setBpomValidUntil(p.bpomValidUntil);
@@ -245,6 +250,7 @@ export default function AdminProductsPage() {
     fd.set('dosageFormId', dosageFormId);
     fd.set('manufacturerId', manufacturerId);
     if (recommendedSpecId) fd.set('recommendedSpecId', recommendedSpecId);
+    fd.set('responsibleSpecialtyIds', JSON.stringify(responsibleSpecialtyIds));
     fd.set('bpomNie', bpomNie.trim().toUpperCase());
     fd.set('bpomIssueDate', bpomIssueDate);
     fd.set('bpomValidUntil', bpomValidUntil);
@@ -636,6 +642,40 @@ export default function AdminProductsPage() {
                   <option value="ARCHIVED">ARCHIVED</option>
                 </select>
               </div>
+              <fieldset className="sm:col-span-2 rounded-md border border-cf-border bg-white p-3">
+                <legend className="px-1 text-xs font-semibold text-cf-ink">
+                  Responsible Specialties (Internal Matching — Hidden from Storefront)
+                </legend>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3">
+                  {lookups.specializations.map((spec) => {
+                    const checked = responsibleSpecialtyIds.includes(spec.id);
+                    return (
+                      <label
+                        key={spec.id}
+                        className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs transition-colors duration-micro ${
+                          checked
+                            ? 'border-cf-navy bg-cf-cyan/40 font-semibold text-cf-navy'
+                            : 'border-cf-border bg-cf-surface text-cf-ink hover:bg-cf-cyan/20'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() =>
+                            setResponsibleSpecialtyIds((prev) =>
+                              prev.includes(spec.id)
+                                ? prev.filter((id) => id !== spec.id)
+                                : [...prev, spec.id],
+                            )
+                          }
+                          className="h-3.5 w-3.5 shrink-0 accent-[#0F2942]"
+                        />
+                        <span className="truncate">{spec.name}</span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </fieldset>
             </div>
 
             <div className="mt-4 space-y-3">
