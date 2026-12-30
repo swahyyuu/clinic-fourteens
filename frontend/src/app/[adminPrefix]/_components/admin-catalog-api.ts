@@ -2,6 +2,13 @@ export { adminApi } from './admin-ops-api';
 
 export type ArticleStatus = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED';
 
+export interface AdminArticleDrugCategory {
+  categoryId: string;
+  slug: string;
+  name: string;
+  articleTag: string;
+}
+
 export interface AdminArticleSummary {
   id: string;
   slug: string;
@@ -14,6 +21,8 @@ export interface AdminArticleSummary {
   reviewerNote: string | null;
   authorName: string;
   reviewerName: string | null;
+  articleTag?: string;
+  drugCategories?: AdminArticleDrugCategory[];
   publishedAt: string | null;
   updatedAt: string;
   updatedAtWib: string;
@@ -34,6 +43,8 @@ export interface AdminArticlesResponse {
     archived: number;
   };
   categories: string[];
+  availableDrugCategories?: Array<{ id: string; slug: string; name: string }>;
+  availableArticleTags?: Array<{ code: string; label: string }>;
   pagination: { page: number; pageSize: number; total: number };
   items: AdminArticleSummary[];
 }

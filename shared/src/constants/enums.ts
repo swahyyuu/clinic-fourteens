@@ -150,6 +150,21 @@ export type TicketStatus = (typeof TICKET_STATUSES)[number];
 export const ARTICLE_STATUSES = ['DRAFT', 'PENDING_REVIEW', 'PUBLISHED', 'UNPUBLISHED', 'ARCHIVED'] as const;
 export type ArticleStatus = (typeof ARTICLE_STATUSES)[number];
 
+export const ARTICLE_DRUG_TAGS = [
+  'DISEASE_TOPIC',
+  'FACT_CHECK',
+  'MEDICATION_GUIDE',
+  'PREVENTION',
+] as const;
+export type ArticleDrugTag = (typeof ARTICLE_DRUG_TAGS)[number];
+
+export const ARTICLE_DRUG_TAG_LABELS: Record<ArticleDrugTag, string> = {
+  DISEASE_TOPIC: 'Disease Topic',
+  FACT_CHECK: 'Fact & Check',
+  MEDICATION_GUIDE: 'Medication Guide',
+  PREVENTION: 'Prevention',
+};
+
 export const AUDIT_STATUSES = ['SUCCESS', 'DENIED', 'FAILED', 'CONFLICT'] as const;
 export type AuditStatus = (typeof AUDIT_STATUSES)[number];
 

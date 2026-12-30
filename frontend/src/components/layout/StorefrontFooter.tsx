@@ -16,7 +16,7 @@ const FOOTER_COLUMNS = [
     heading: 'Resources',
     links: [
       { href: '/articles', label: 'Health Articles' },
-      { href: '/guide', label: 'Usage Guide' },
+      { href: '/guide', label: 'User Guide' },
       { href: '/faq', label: 'FAQ Center' },
     ],
   },
@@ -52,7 +52,7 @@ export function StorefrontFooter() {
             </p>
             <p className="mt-4 inline-flex items-center gap-1.5 rounded-pill border border-cf-border bg-cf-cyan/60 px-3 py-1 text-xs font-medium text-cf-navy">
               <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Asia/Jakarta (WIB) · IDR Pharmacy Care</span>
+              <span>BPOM &amp; UU PDP Verified Care</span>
             </p>
           </div>
 
@@ -91,7 +91,6 @@ export function StorefrontFooter() {
 
         <div className="mt-10 flex flex-col items-start justify-between gap-2 border-t border-cf-border pt-6 text-xs text-cf-muted sm:flex-row sm:items-center">
           <p>© {new Date().getFullYear()} Clinic Fourteens. All rights reserved.</p>
-          <p>Paid transactions are final and cannot be cancelled or refunded in-app.</p>
         </div>
       </div>
     </footer>

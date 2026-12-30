@@ -18,6 +18,8 @@ import {
   strNumberSchema,
   strongPasswordSchema,
   evaluatePasswordRules,
+  publicArticlesQuerySchema,
+  ARTICLE_DRUG_TAGS,
 } from '../src/index.js';
 
 describe('Shared Zod schemas and domain invariants', () => {
@@ -101,5 +103,30 @@ describe('Shared Zod schemas and domain invariants', () => {
     expect(isSafeRelativeRedirect('//evil.example/path')).toBe(false);
     expect(isSafeRelativeRedirect('/\\evil.example')).toBe(false);
     expect(isSafeRelativeRedirect('javascript:alert(1)')).toBe(false);
+  });
+
+  it('validates publicArticlesQuerySchema multi-value drugCategory, tag, writer, and writerQ params', () => {
+    expect(ARTICLE_DRUG_TAGS).toContain('FACT_CHECK');
+    expect(ARTICLE_DRUG_TAGS).toContain('DISEASE_TOPIC');
+
+    const ok = publicArticlesQuerySchema.safeParse({
+      drugCategory: ['demam-nyeri', 'batuk-flu'],
+      tag: 'FACT_CHECK,disease_topic',
+      writer: '11111111-1111-4111-8111-111111111111',
+      writerQ: '  Nadia  ',
+      q: '  BPOM NIE  ',
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.drugCategory).toEqual(['demam-nyeri', 'batuk-flu']);
+      expect(ok.data.tag).toEqual(['FACT_CHECK', 'DISEASE_TOPIC']);
+      expect(ok.data.writer).toEqual(['11111111-1111-4111-8111-111111111111']);
+      expect(ok.data.writerQ).toBe('Nadia');
+      expect(ok.data.q).toBe('BPOM NIE');
+    }
+
+    expect(publicArticlesQuerySchema.safeParse({ drugCategory: 'BAD SLUG!' }).success).toBe(false);
+    expect(publicArticlesQuerySchema.safeParse({ tag: 'INVALID_TAG' }).success).toBe(false);
+    expect(publicArticlesQuerySchema.safeParse({ writer: 'not-a-uuid' }).success).toBe(false);
   });
 });

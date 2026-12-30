@@ -408,6 +408,33 @@ async function seed() {
           ],
         );
       }
+
+      // 8b. Realistic article -> drug category/tag links for Health Articles & Specific Drug Page integration
+      const articleDrugLinks = [
+        ['how-to-verify-bpom-nie', 'demam-nyeri', 'FACT_CHECK'],
+        ['how-to-verify-bpom-nie', 'batuk-flu', 'FACT_CHECK'],
+        ['understanding-golongan-obat', 'antibiotik-resep', 'FACT_CHECK'],
+        ['understanding-golongan-obat', 'alergi-kulit', 'MEDICATION_GUIDE'],
+        ['preparing-for-15-min-teleconsultation', 'demam-nyeri', 'DISEASE_TOPIC'],
+        ['preparing-for-15-min-teleconsultation', 'pencernaan', 'DISEASE_TOPIC'],
+        ['when-to-book-clinic-appointment', 'batuk-flu', 'DISEASE_TOPIC'],
+        ['when-to-book-clinic-appointment', 'vitamin-imunitas', 'PREVENTION'],
+        ['draft-antibiotic-stewardship-guide', 'antibiotik-resep', 'FACT_CHECK'],
+      ] as const;
+
+      for (const [articleSlug, catSlug, articleTag] of articleDrugLinks) {
+        const categoryId = catMap.get(catSlug);
+        if (!categoryId) continue;
+        await client.query(
+          `INSERT INTO article_drug_categories (article_id, category_id, article_tag)
+           SELECT a.id, $2::uuid, $3
+           FROM seo_articles a
+           WHERE a.slug = $1
+           ON CONFLICT (article_id, category_id)
+           DO UPDATE SET article_tag = EXCLUDED.article_tag`,
+          [articleSlug, categoryId, articleTag],
+        );
+      }
     }
 
     // 9. 1 Active OTC_ONLY Coupon

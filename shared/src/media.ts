@@ -69,4 +69,9 @@ export function resolvePublicMediaUrl(objectKey: string, explicitBaseUrl?: strin
 
 export const PUBLIC_CLINIC_LOGO_KEY = 'clinic-logo/c14-logo.webp';
 export const PUBLIC_HERO_BANNER_KEY = 'landing-page/landing-image-1.webp';
+export const PUBLIC_LANDING_BANNER_KEYS = [
+  'landing-page/landing-image-1.webp',
+  'landing-page/landing-image-2.webp',
+  'landing-page/landing-page-3.webp',
+] as const;
 export const PUBLIC_AUTH_VISUAL_KEY = 'login-register/fourteens-1.webp';
