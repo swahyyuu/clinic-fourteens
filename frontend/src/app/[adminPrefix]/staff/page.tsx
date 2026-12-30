@@ -36,6 +36,7 @@ import {
 } from '../_components/admin-governance-api';
 import { formatRoleLabel } from '../_components/admin-nav-config';
 import { adminApi } from '../_components/admin-ops-api';
+import { DoctorExperiencesEditor } from './DoctorExperiencesEditor';
 
 interface StaffFormState {
   fullName: string;
@@ -961,6 +962,10 @@ export default function AdminStaffPage() {
                 </button>
               </div>
             </form>
+
+            {editingStaff && editingStaff.role === 'DOCTOR' ? (
+              <DoctorExperiencesEditor adminPrefix={adminPrefix} doctorId={editingStaff.id} />
+            ) : null}
           </div>
         </div>
       ) : null}

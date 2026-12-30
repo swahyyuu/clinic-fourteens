@@ -1,5 +1,9 @@
 import crypto from 'node:crypto';
-import { MAX_MEDIA_BYTES, type UserRole } from '@clinic-fourteens/shared';
+import {
+  doctorExperienceInputSchema,
+  MAX_MEDIA_BYTES,
+  type UserRole,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import {
@@ -905,5 +909,298 @@ export async function adminStaffRoutes(app: FastifyInstance) {
     return reply.code(200).send({
       signature: { doctorId: target.id, uploaded: true },
     });
+  });
+
+  // -------------------------------------------------------------------------
+  // Wave rc1-6 (Item #16): Doctor Work Experience CRUD
+  // -------------------------------------------------------------------------
+  app.get(`${prefix}/staff/:id/experiences`, async (req, reply) => {
+    const ctx = await requireManagerOrDev(req, reply);
+    if (!ctx) return;
+
+    const idCheck = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!idCheck.success) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Doctor account not found' });
+    }
+
+    const docRes = await pool.query<{ user_id: string }>(
+      `SELECT dp.user_id FROM doctor_profiles dp WHERE dp.user_id = $1 LIMIT 1`,
+      [idCheck.data],
+    );
+    if (!docRes.rows[0]) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Doctor account not found' });
+    }
+
+    const expRes = await pool.query<{
+      id: string;
+      institution: string;
+      role_title: string;
+      start_year: number;
+      end_year: number | null;
+      sort_order: number;
+      created_at: string | Date;
+      updated_at: string | Date;
+    }>(
+      `SELECT id, institution, role_title, start_year, end_year, sort_order, created_at, updated_at
+       FROM doctor_experiences
+       WHERE doctor_id = $1
+       ORDER BY sort_order ASC, start_year DESC, id ASC`,
+      [idCheck.data],
+    );
+
+    return reply.code(200).send({
+      items: expRes.rows.map((e) => ({
+        id: e.id,
+        institution: e.institution,
+        roleTitle: e.role_title,
+        startYear: Number(e.start_year),
+        endYear: e.end_year === null ? null : Number(e.end_year),
+        sortOrder: Number(e.sort_order),
+        createdAt: toIsoOrNull(e.created_at),
+        updatedAt: toIsoOrNull(e.updated_at),
+      })),
+    });
+  });
+
+  app.post(`${prefix}/staff/:id/experiences`, async (req, reply) => {
+    const ctx = await requireManagerOrDev(req, reply);
+    if (!ctx) return;
+    if (!checkAdminCsrf(req, reply)) return;
+
+    const idCheck = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!idCheck.success) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Doctor account not found' });
+    }
+    const parsed = doctorExperienceInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid work experience entry.',
+      });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const docRes = await client.query<{ user_id: string }>(
+        `SELECT dp.user_id FROM doctor_profiles dp WHERE dp.user_id = $1 LIMIT 1`,
+        [idCheck.data],
+      );
+      if (!docRes.rows[0]) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Doctor account not found' });
+      }
+
+      const insRes = await client.query<{
+        id: string;
+        institution: string;
+        role_title: string;
+        start_year: number;
+        end_year: number | null;
+        sort_order: number;
+      }>(
+        `INSERT INTO doctor_experiences (doctor_id, institution, role_title, start_year, end_year, sort_order)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         RETURNING id, institution, role_title, start_year, end_year, sort_order`,
+        [
+          idCheck.data,
+          parsed.data.institution,
+          parsed.data.roleTitle,
+          parsed.data.startYear,
+          parsed.data.endYear,
+          parsed.data.sortOrder,
+        ],
+      );
+      const created = insRes.rows[0]!;
+
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1, $2, $3, 'DOCTOR_EXPERIENCE_CREATED', 'SUCCESS', $4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          created.id,
+          JSON.stringify({
+            doctorId: idCheck.data,
+            institution: created.institution,
+            roleTitle: created.role_title,
+            startYear: Number(created.start_year),
+            endYear: created.end_year === null ? null : Number(created.end_year),
+          }),
+        ],
+      );
+      await client.query('COMMIT');
+      return reply.code(201).send({
+        experience: {
+          id: created.id,
+          institution: created.institution,
+          roleTitle: created.role_title,
+          startYear: Number(created.start_year),
+          endYear: created.end_year === null ? null : Number(created.end_year),
+          sortOrder: Number(created.sort_order),
+        },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ??
+        (err as { cause?: { code?: string } })?.cause?.code;
+      if (pgCode === '23505') {
+        return reply.code(409).send({
+          error: 'CONFLICT',
+          message: 'An experience entry with the same institution, role, and start year already exists.',
+        });
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.patch(`${prefix}/staff/:id/experiences/:expId`, async (req, reply) => {
+    const ctx = await requireManagerOrDev(req, reply);
+    if (!ctx) return;
+    if (!checkAdminCsrf(req, reply)) return;
+
+    const params = req.params as { id?: string; expId?: string };
+    const docIdCheck = uuidSchema.safeParse(params.id);
+    const expIdCheck = uuidSchema.safeParse(params.expId);
+    if (!docIdCheck.success || !expIdCheck.success) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Experience entry not found' });
+    }
+    const parsed = doctorExperienceInputSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid work experience entry.',
+      });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const updRes = await client.query<{
+        id: string;
+        institution: string;
+        role_title: string;
+        start_year: number;
+        end_year: number | null;
+        sort_order: number;
+      }>(
+        `UPDATE doctor_experiences
+         SET institution = $3,
+             role_title = $4,
+             start_year = $5,
+             end_year = $6,
+             sort_order = $7,
+             updated_at = now()
+         WHERE id = $1 AND doctor_id = $2
+         RETURNING id, institution, role_title, start_year, end_year, sort_order`,
+        [
+          expIdCheck.data,
+          docIdCheck.data,
+          parsed.data.institution,
+          parsed.data.roleTitle,
+          parsed.data.startYear,
+          parsed.data.endYear,
+          parsed.data.sortOrder,
+        ],
+      );
+      const updated = updRes.rows[0];
+      if (!updated) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Experience entry not found' });
+      }
+
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1, $2, $3, 'DOCTOR_EXPERIENCE_UPDATED', 'SUCCESS', $4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          updated.id,
+          JSON.stringify({
+            doctorId: docIdCheck.data,
+            institution: updated.institution,
+            roleTitle: updated.role_title,
+            startYear: Number(updated.start_year),
+            endYear: updated.end_year === null ? null : Number(updated.end_year),
+          }),
+        ],
+      );
+      await client.query('COMMIT');
+      return reply.code(200).send({
+        experience: {
+          id: updated.id,
+          institution: updated.institution,
+          roleTitle: updated.role_title,
+          startYear: Number(updated.start_year),
+          endYear: updated.end_year === null ? null : Number(updated.end_year),
+          sortOrder: Number(updated.sort_order),
+        },
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ??
+        (err as { cause?: { code?: string } })?.cause?.code;
+      if (pgCode === '23505') {
+        return reply.code(409).send({
+          error: 'CONFLICT',
+          message: 'Another experience entry with the same institution, role, and start year already exists.',
+        });
+      }
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.delete(`${prefix}/staff/:id/experiences/:expId`, async (req, reply) => {
+    const ctx = await requireManagerOrDev(req, reply);
+    if (!ctx) return;
+    if (!checkAdminCsrf(req, reply)) return;
+
+    const params = req.params as { id?: string; expId?: string };
+    const docIdCheck = uuidSchema.safeParse(params.id);
+    const expIdCheck = uuidSchema.safeParse(params.expId);
+    if (!docIdCheck.success || !expIdCheck.success) {
+      return reply.code(404).send({ error: 'NOT_FOUND', message: 'Experience entry not found' });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const delRes = await client.query<{ id: string; institution: string; role_title: string }>(
+        `DELETE FROM doctor_experiences
+         WHERE id = $1 AND doctor_id = $2
+         RETURNING id, institution, role_title`,
+        [expIdCheck.data, docIdCheck.data],
+      );
+      const deleted = delRes.rows[0];
+      if (!deleted) {
+        await client.query('ROLLBACK');
+        return reply.code(404).send({ error: 'NOT_FOUND', message: 'Experience entry not found' });
+      }
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1, $2, $3, 'DOCTOR_EXPERIENCE_DELETED', 'SUCCESS', $4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          deleted.id,
+          JSON.stringify({
+            doctorId: docIdCheck.data,
+            institution: deleted.institution,
+            roleTitle: deleted.role_title,
+          }),
+        ],
+      );
+      await client.query('COMMIT');
+      return reply.code(200).send({ deleted: true });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   });
 }

@@ -15,6 +15,10 @@ export interface LiveChatSessionSummary {
   specialtyName: string;
   consultationType: ApiConsultationType;
   feeIdr: string;
+  originalFeeIdr?: string;
+  discountPercent?: number;
+  finalFeeIdr?: string;
+  discountSource?: string;
   status: string;
   startedAt: string | null;
   consultEndAt: string | null;
@@ -26,8 +30,9 @@ export interface LiveChatSessionSummary {
 }
 
 export interface LiveChatSessionDetail extends LiveChatSessionSummary {
-  doctorAvailability: ComputedDoctorStatus;
-  doctorActiveChats: number;
+  doctorAvailability: ComputedDoctorStatus | null;
+  onlineBadgeVisible?: boolean;
+  doctorActiveChats: number | null;
   doctorMaxActiveChats: number;
   triggerProduct: { id: string; slug: string; name: string } | null;
   wrapUpAt: string | null;
@@ -56,6 +61,7 @@ export interface LiveChatMessageItem {
   senderRole: 'DOCTOR' | 'PATIENT';
   body: string;
   symptomImageUrl: string | null;
+  readAt?: string | null;
   createdAt: string;
   createdAtWib: string;
   optimisticState?: 'pending' | 'sent' | 'failed';

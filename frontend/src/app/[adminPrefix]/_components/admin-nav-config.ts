@@ -119,6 +119,7 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
     roles: MANAGER_DEV,
     items: [
       { id: 'staff', label: 'Staff Management', slug: 'staff', roles: MANAGER_DEV, live: true },
+      { id: 'discounts', label: 'Consultation Discounts', slug: 'discounts', roles: MANAGER_DEV, live: true },
       { id: 'pii-requests', label: 'PII Requests', slug: 'pii-requests', roles: MANAGER_DEV, live: true },
     ],
   },

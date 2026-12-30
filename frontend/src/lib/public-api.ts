@@ -1,6 +1,31 @@
-import type { DrugClassification } from '@clinic-fourteens/shared';
+import type {
+  ConsultationDiscountSource,
+  DrugClassification,
+} from '@clinic-fourteens/shared';
 
 export type ComputedDoctorStatus = 'ONLINE' | 'LEMBUR' | 'BUSY' | 'OFFLINE';
+
+export interface DoctorConsultationFeeQuote {
+  originalFeeIdr: string;
+  discountPercent: number;
+  finalFeeIdr: string;
+  discountSource: ConsultationDiscountSource;
+}
+
+export interface DoctorPricingDto {
+  appointment: DoctorConsultationFeeQuote;
+  obatKerasConsultation: DoctorConsultationFeeQuote;
+  liveConsultation: DoctorConsultationFeeQuote;
+}
+
+export interface DoctorExperienceItem {
+  id: string;
+  institution: string;
+  roleTitle: string;
+  startYear: number;
+  endYear: number | null;
+  sortOrder: number;
+}
 
 export interface PublicCategory {
   id: string;
@@ -36,8 +61,12 @@ export interface PublicDoctorSummary {
   generalChatFeeIdr: string;
   obatKerasChatFeeIdr: string;
   appointmentFeeIdr: string;
-  availabilityStatus: ComputedDoctorStatus;
-  activeChatCount: number;
+  pricing?: DoctorPricingDto;
+  hasDiscount?: boolean;
+  availabilityStatus: ComputedDoctorStatus | null;
+  onlineBadgeVisible?: boolean;
+  notifyEnabled?: boolean;
+  activeChatCount: number | null;
   maxActiveChats: number;
   inBreakWindow: boolean;
   isRegularHours: boolean;
@@ -48,6 +77,7 @@ export interface PublicDoctorSummary {
 }
 
 export interface PublicDoctorDetail extends PublicDoctorSummary {
+  viewerAuthenticated?: boolean;
   strNumber: string;
   strValidityLabel: string;
   sipNumber: string;
@@ -55,6 +85,7 @@ export interface PublicDoctorDetail extends PublicDoctorSummary {
   sipValidityYears: number;
   breakWindowWib: string;
   breakBlocked: boolean;
+  experiences?: DoctorExperienceItem[];
   credentials: {
     str: { type: 'str'; available: boolean };
     sip: { type: 'sip'; available: boolean };
@@ -137,6 +168,13 @@ export interface ArticlesListResponse {
 export interface DoctorsListResponse {
   items: PublicDoctorSummary[];
   specialties: Array<{ slug: string; name: string }>;
+  pagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalPages: number;
+  };
+  viewerAuthenticated?: boolean;
   generatedAtWib: string;
 }
 
@@ -162,11 +200,16 @@ function getBackendBaseUrl(): string {
 
 export async function fetchServerPublicJson<T>(
   path: string,
+  options?: { cookieHeader?: string },
 ): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
   try {
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (options?.cookieHeader) {
+      headers.cookie = options.cookieHeader;
+    }
     const res = await fetch(`${getBackendBaseUrl()}${path}`, {
       cache: 'no-store',
-      headers: { Accept: 'application/json' },
+      headers,
     });
     if (!res.ok) {
       return { ok: false, status: res.status };

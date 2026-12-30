@@ -77,7 +77,7 @@ export function FaqAccordionClient({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search BPOM, Obat Keras, live chat, Paid Finality, UU PDP..."
+            placeholder="Search BPOM, Obat Keras, live consultation, Paid Finality, UU PDP..."
             aria-invalid={Boolean(validationError)}
             aria-describedby={validationError ? 'faq-search-error' : undefined}
             className="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"

@@ -20,6 +20,10 @@ import {
 } from '../auth-identity/helpers.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import {
+  buildDoctorPricing,
+  loadDiscountMaps,
+} from '../public-seo/consultation-discounts.js';
+import {
   computeDoctorAvailability,
   getWibClock,
   MAX_ACTIVE_DOCTOR_CHATS,
@@ -556,6 +560,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     page: number,
     pageSize: number,
     now: Date,
+    isAuthenticated: boolean,
   ) {
     const offset = (page - 1) * pageSize;
     const [countRes, docsRes] = await Promise.all([
@@ -570,19 +575,24 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       pool.query<{
         id: string;
         full_name: string;
+        specialization_id: string;
         specialization_slug: string;
         specialization_name: string;
         general_chat_fee_idr: string;
         obat_keras_chat_fee_idr: string;
+        appointment_fee_idr: string;
         availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+        show_online_indicator: boolean;
         break_blocked: boolean;
         active_chat_count: number;
       }>(
         `SELECT
            u.id, u.full_name,
+           dp.specialization_id,
            ds.slug AS specialization_slug, ds.name AS specialization_name,
            dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
-           dp.availability_status, dp.break_blocked,
+           dp.appointment_fee_idr::text,
+           dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            COUNT(cs.id) FILTER (
              WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
            )::int AS active_chat_count
@@ -592,14 +602,20 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
          JOIN doctor_specializations ds ON ds.id = dp.specialization_id
          LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
          WHERE ps.product_id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'
-         GROUP BY u.id, u.full_name, ds.slug, ds.name,
+         GROUP BY u.id, u.full_name, dp.specialization_id, ds.slug, ds.name,
                   dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
-                  dp.availability_status, dp.break_blocked, dp.str_number
+                  dp.appointment_fee_idr,
+                  dp.availability_status, dp.show_online_indicator, dp.break_blocked, dp.str_number
          ORDER BY dp.str_number ASC
          LIMIT $2 OFFSET $3`,
         [productId, pageSize, offset],
       ),
     ]);
+
+    const discountMaps = await loadDiscountMaps(pool, {
+      doctorIds: docsRes.rows.map((d) => d.id),
+      specialtyIds: docsRes.rows.map((d) => d.specialization_id),
+    });
 
     const totalItems = Number(countRes.rows[0]?.total ?? 0);
     const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -611,14 +627,28 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         breakBlocked: d.break_blocked,
         now,
       });
+      const canRevealOnline = isAuthenticated && Boolean(d.show_online_indicator);
+      const { pricing, hasDiscount } = buildDoctorPricing(
+        {
+          doctorId: d.id,
+          specialtyId: d.specialization_id,
+          appointmentFeeIdr: d.appointment_fee_idr,
+          obatKerasChatFeeIdr: d.obat_keras_chat_fee_idr,
+          generalChatFeeIdr: d.general_chat_fee_idr,
+        },
+        discountMaps,
+      );
       return {
         doctorId: d.id,
         fullName: d.full_name,
         specialty: { slug: d.specialization_slug, name: d.specialization_name },
         generalChatFeeIdr: String(d.general_chat_fee_idr),
         obatKerasChatFeeIdr: String(d.obat_keras_chat_fee_idr),
-        availabilityStatus: avail.status,
-        activeChatCount,
+        pricing,
+        hasDiscount,
+        availabilityStatus: canRevealOnline ? avail.status : null,
+        onlineBadgeVisible: canRevealOnline,
+        activeChatCount: canRevealOnline ? activeChatCount : null,
         maxActiveChats: MAX_ACTIVE_DOCTOR_CHATS,
       };
     });
@@ -648,14 +678,23 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     const page = parsedQuery.data.page ?? parsedQuery.data.doctorPage ?? 1;
     const pageSize = parsedQuery.data.pageSize ?? parsedQuery.data.doctorPageSize ?? 4;
 
-    const prodRes = await pool.query<{ id: string }>(
-      `SELECT id FROM products WHERE slug = $1 AND status = 'PUBLISHED' LIMIT 1`,
-      [parsedSlug.data],
-    );
+    const [prodRes, authCtx] = await Promise.all([
+      pool.query<{ id: string }>(
+        `SELECT id FROM products WHERE slug = $1 AND status = 'PUBLISHED' LIMIT 1`,
+        [parsedSlug.data],
+      ),
+      loadSessionContext(req),
+    ]);
     const prod = prodRes.rows[0];
     if (!prod) return sendUniformNotFound(reply);
 
-    const result = await fetchRecommendedDoctorsForProduct(prod.id, page, pageSize, new Date());
+    const result = await fetchRecommendedDoctorsForProduct(
+      prod.id,
+      page,
+      pageSize,
+      new Date(),
+      Boolean(authCtx),
+    );
     return reply.code(200).send(result);
   };
 
@@ -806,7 +845,13 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            LIMIT 6`,
           [p.category_id],
         ),
-        fetchRecommendedDoctorsForProduct(p.id, doctorPage, doctorPageSize, now),
+        fetchRecommendedDoctorsForProduct(
+          p.id,
+          doctorPage,
+          doctorPageSize,
+          now,
+          Boolean(viewerCtx),
+        ),
       ]);
 
     const availableStock = Number(stockRes.rows[0]?.available ?? 0);

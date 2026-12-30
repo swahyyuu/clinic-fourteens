@@ -5,7 +5,7 @@ import type {
   ReviewSort,
   ReviewTopic,
 } from '@clinic-fourteens/shared';
-import type { ComputedDoctorStatus } from './public-api';
+import type { ComputedDoctorStatus, DoctorPricingDto } from './public-api';
 
 export type FulfillmentOptionCode =
   | 'REGULAR_COURIER'
@@ -279,8 +279,11 @@ export interface RecommendedSpecialist {
   specialty: { slug: string; name: string };
   generalChatFeeIdr: string;
   obatKerasChatFeeIdr: string;
-  availabilityStatus: ComputedDoctorStatus;
-  activeChatCount: number;
+  pricing?: DoctorPricingDto;
+  hasDiscount?: boolean;
+  availabilityStatus: ComputedDoctorStatus | null;
+  onlineBadgeVisible?: boolean;
+  activeChatCount: number | null;
   maxActiveChats: number;
 }
 

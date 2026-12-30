@@ -16,6 +16,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
 import { PaymentSettlementPanel } from '@/components/ui/PaymentSettlementPanel';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
 import { ApiErrorBanner, EmptyState, ValidationErrorBanner } from '@/components/ui/UiStates';
@@ -88,28 +89,37 @@ export function LiveChatCheckoutClient({
     doctors.find((d) => d.id === selectedDoctorId) ??
     null;
 
-  const isBusy = selectedDoctor?.availabilityStatus === 'BUSY';
-  const isOffline = selectedDoctor?.availabilityStatus === 'OFFLINE';
-  const isLembur = selectedDoctor?.availabilityStatus === 'LEMBUR';
+  const showOnline = Boolean(selectedDoctor?.onlineBadgeVisible && selectedDoctor?.availabilityStatus);
+  const isBusy = showOnline && selectedDoctor?.availabilityStatus === 'BUSY';
+  const isOffline = showOnline && selectedDoctor?.availabilityStatus === 'OFFLINE';
+  const isLembur = showOnline && selectedDoctor?.availabilityStatus === 'LEMBUR';
   const isSelf = selectedDoctor?.id === currentUserId;
   const inBreak = Boolean(selectedDoctor?.inBreakWindow);
 
-  const feeIdr = selectedDoctor
+  const activeQuote = selectedDoctor
     ? consultType === 'OBAT_KERAS_PRODUCT'
-      ? selectedDoctor.obatKerasChatFeeIdr
-      : selectedDoctor.generalChatFeeIdr
-    : '0';
+      ? selectedDoctor.pricing?.obatKerasConsultation
+      : selectedDoctor.pricing?.liveConsultation
+    : null;
+
+  const feeIdr = activeQuote
+    ? activeQuote.finalFeeIdr
+    : selectedDoctor
+      ? consultType === 'OBAT_KERAS_PRODUCT'
+        ? selectedDoctor.obatKerasChatFeeIdr
+        : selectedDoctor.generalChatFeeIdr
+      : '0';
 
   const blockedReason = !selectedDoctor
-    ? 'Select a specialist to start a live chat.'
+    ? 'Select a specialist to start a live consultation.'
     : isSelf
       ? 'You cannot initiate a paid consultation with your own doctor account.'
       : isBusy
-        ? 'Doctor is currently busy (5/5 active chats). New live chat payments are temporarily paused.'
+        ? 'Doctor is currently busy (5/5 active chats). New live consultation payments are temporarily paused.'
         : isOffline
-          ? 'This specialist is currently offline and not accepting live chats.'
+          ? 'This specialist is currently offline and not accepting live consultations.'
           : inBreak
-            ? 'New live chat initiations are paused during the 11:30–13:00 WIB break window.'
+            ? 'New live consultation initiations are paused during the 11:30–13:00 WIB break window.'
             : null;
 
   const handleOpenConfirm = () => {
@@ -196,7 +206,7 @@ export function LiveChatCheckoutClient({
 
       <div className="mt-4">
         <h1 className="font-display text-[clamp(1.6rem,3vw,2rem)] font-bold tracking-[-0.02em] text-cf-ink">
-          Start 15-Minute Specialist Live Chat
+          Start 15-Minute Specialist Live Consultation
         </h1>
         <p className="mt-1 text-sm text-cf-muted">
           Your paid 15:00 countdown starts strictly when the doctor sends their first reply.
@@ -259,7 +269,7 @@ export function LiveChatCheckoutClient({
                 <h2 id="selected-doctor-heading" className="font-display text-base font-bold text-cf-ink">
                   Selected Specialist
                 </h2>
-                {selectedDoctor ? (
+                {selectedDoctor && showOnline ? (
                   <DoctorStatusBadge
                     status={selectedDoctor.availabilityStatus}
                     activeChatCount={selectedDoctor.activeChatCount}
@@ -280,7 +290,7 @@ export function LiveChatCheckoutClient({
                 >
                   {doctors.map((d) => (
                     <option key={d.id} value={d.id}>
-                      {d.fullName} — {d.specialization.name} ({d.availabilityStatus})
+                      {d.fullName} — {d.specialization.name}
                     </option>
                   ))}
                 </select>
@@ -297,9 +307,11 @@ export function LiveChatCheckoutClient({
                       <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
                       STR/SIP Verified
                     </span>
-                    <span>
-                      Load {selectedDoctor.activeChatCount}/{selectedDoctor.maxActiveChats}
-                    </span>
+                    {showOnline && typeof selectedDoctor.activeChatCount === 'number' ? (
+                      <span>
+                        Active chats {selectedDoctor.activeChatCount}/{selectedDoctor.maxActiveChats}
+                      </span>
+                    ) : null}
                   </div>
                 </div>
               ) : null}
@@ -343,12 +355,16 @@ export function LiveChatCheckoutClient({
                       : 'border-cf-border-strong bg-white hover:bg-cf-cyan/25'
                   }`}
                 >
-                  <p className="font-display text-sm font-bold text-cf-ink">General Specialist</p>
+                  <p className="font-display text-sm font-bold text-cf-ink">Live Consultation</p>
                   <p className="mt-0.5 text-xs text-cf-muted">15-min live clinical consultation</p>
                   {selectedDoctor ? (
-                    <p className="mt-2 font-mono text-sm font-bold text-cf-navy tabular-nums">
-                      {formatIdr(selectedDoctor.generalChatFeeIdr)}
-                    </p>
+                    <div className="mt-2 text-sm">
+                      <FeeDiscountDisplay
+                        quote={selectedDoctor.pricing?.liveConsultation}
+                        fallbackFeeIdr={selectedDoctor.generalChatFeeIdr}
+                        emphasize
+                      />
+                    </div>
                   ) : null}
                 </button>
 
@@ -363,13 +379,17 @@ export function LiveChatCheckoutClient({
                   }`}
                 >
                   <p className="font-display text-sm font-bold text-cf-ink">
-                    Obat Keras (Discounted)
+                    Obat Keras Consultation
                   </p>
                   <p className="mt-0.5 text-xs text-cf-muted">Lower fee linked to prescription medicine</p>
                   {selectedDoctor ? (
-                    <p className="mt-2 font-mono text-sm font-bold text-cf-navy tabular-nums">
-                      {formatIdr(selectedDoctor.obatKerasChatFeeIdr)}
-                    </p>
+                    <div className="mt-2 text-sm">
+                      <FeeDiscountDisplay
+                        quote={selectedDoctor.pricing?.obatKerasConsultation}
+                        fallbackFeeIdr={selectedDoctor.obatKerasChatFeeIdr}
+                        emphasize
+                      />
+                    </div>
                   ) : null}
                 </button>
               </div>
@@ -533,7 +553,7 @@ export function LiveChatCheckoutClient({
                 className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-cf-apricot px-5 py-3 text-sm font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
               >
                 <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
-                <span>Proceed to Live Chat Payment</span>
+                <span>Proceed to Live Consultation Payment</span>
               </button>
             </div>
           </aside>
@@ -543,15 +563,15 @@ export function LiveChatCheckoutClient({
       <CrudConfirmModal
         open={confirmOpen}
         mode="paid-finality"
-        title="Confirm Paid Live Chat Consultation"
-        description={`Start a 15-minute live chat consultation with ${selectedDoctor?.fullName ?? 'the selected specialist'}.`}
+        title="Confirm Paid Live Consultation"
+        description={`Start a 15-minute live consultation with ${selectedDoctor?.fullName ?? 'the selected specialist'}.`}
         impactSummary={[
-          `Type: ${consultType === 'OBAT_KERAS_PRODUCT' ? 'Obat Keras (Discounted)' : 'General Specialist'}`,
+          `Type: ${consultType === 'OBAT_KERAS_PRODUCT' ? 'Obat Keras Consultation' : 'Live Consultation'}`,
           `Exact Fee: ${formatIdr(feeIdr)} (normal fee, zero overtime surcharge)`,
           'Duration: 15:00 starting strictly on the doctor’s first reply',
-          'Coupons do not apply to live chat consultations',
+          'Coupons do not apply to live consultations',
         ]}
-        cautionNotice="Once payment is completed, live chat consultations cannot be cancelled or refunded in Clinic Fourteens."
+        cautionNotice="Once payment is completed, live consultations cannot be cancelled or refunded in Clinic Fourteens."
         confirmLabel="Confirm & Continue to Payment"
         loading={submitting}
         onConfirm={handleConfirmInitiate}

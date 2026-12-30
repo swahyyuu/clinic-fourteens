@@ -19,7 +19,7 @@ export function LiveChatsListClient() {
     const res = await apiRequest<{ items: LiveChatSessionSummary[] }>('/api/chats');
     setLoading(false);
     if (!res.ok || !res.data) {
-      setError(res.message ?? 'Unable to load your live chat consultations.');
+      setError(res.message ?? 'Unable to load your live consultations.');
       return;
     }
     setItems(res.data.items);
@@ -34,7 +34,7 @@ export function LiveChatsListClient() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id="live-chats-heading" className="font-display text-xl font-bold text-cf-ink">
-            Live Chat Consultations
+            Live Consultations
           </h2>
           <p className="text-sm text-cf-muted">
             Private 15-minute specialist consultations encrypted at rest with AEAD.
@@ -42,28 +42,28 @@ export function LiveChatsListClient() {
         </div>
         <Link
           href="/doctors"
-          className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+          className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover"
         >
           <PlusCircle className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>New Live Chat</span>
+          <span>New Live Consultation</span>
         </Link>
       </div>
 
       {error ? (
         <ApiErrorBanner
-          title="Unable to load live chats"
+          title="Unable to load live consultations"
           message={error}
           onRetry={() => void load()}
         />
       ) : loading ? (
         <div className="space-y-3">
-          <LoadingSkeleton heightClass="h-24" label="Loading live chat consultation" />
-          <LoadingSkeleton heightClass="h-24" label="Loading live chat consultation" />
+          <LoadingSkeleton heightClass="h-24" label="Loading live consultation" />
+          <LoadingSkeleton heightClass="h-24" label="Loading live consultation" />
         </div>
       ) : items.length === 0 ? (
         <EmptyState
           icon={<MessageSquareHeart className="h-6 w-6" aria-hidden="true" />}
-          title="No live chat consultations yet"
+          title="No live consultations yet"
           description="Browse licensed specialists to start a private 15-minute live consultation."
           action={
             <Link

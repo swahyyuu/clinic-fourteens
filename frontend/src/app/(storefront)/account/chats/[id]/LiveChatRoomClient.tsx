@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarClock,
+  Check,
+  CheckCheck,
   CheckCircle2,
   Clock,
   FileSignature,
@@ -69,6 +71,7 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
   const lastCursorRef = useRef<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const markReadTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -148,6 +151,49 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
 
   const hasSession = Boolean(session);
 
+  // Mandatory non-disableable read receipts (Wave rc1-6 Item #19)
+  const markPeerMessagesRead = useCallback(async () => {
+    if (!session) return;
+    if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+    const hasUnreadPeer = messages.some(
+      (m) =>
+        m.senderRole !== session.viewerRole &&
+        !m.id.startsWith('optimistic-') &&
+        !m.readAt,
+    );
+    if (!hasUnreadPeer) return;
+    const res = await apiRequest<{ messageIds: string[]; readAt: string | null }>(
+      `/api/chats/${sessionId}/messages/read`,
+      { method: 'POST' },
+    );
+    if (res.ok && res.data && res.data.readAt && res.data.messageIds.length > 0) {
+      const idSet = new Set(res.data.messageIds);
+      const readAtVal = res.data.readAt;
+      setMessages((prev) =>
+        prev.map((m) => (idSet.has(m.id) ? { ...m, readAt: readAtVal } : m)),
+      );
+    }
+  }, [session, sessionId, messages]);
+
+  useEffect(() => {
+    if (!mounted || !hasSession) return;
+    if (markReadTimerRef.current !== null) window.clearTimeout(markReadTimerRef.current);
+    markReadTimerRef.current = window.setTimeout(() => {
+      void markPeerMessagesRead();
+    }, 180);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void markPeerMessagesRead();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      if (markReadTimerRef.current !== null) window.clearTimeout(markReadTimerRef.current);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [mounted, hasSession, markPeerMessagesRead]);
+
   // Real-time SSE stream with clean reconnect + cursor backfill
   useEffect(() => {
     if (!mounted || notFoundState || !hasSession) return;
@@ -169,6 +215,24 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
         try {
           const msg = JSON.parse((evt as MessageEvent<string>).data) as LiveChatMessageItem;
           mergeMessages([msg]);
+        } catch {
+          // Ignore malformed event payload
+        }
+      });
+
+      es.addEventListener('read_receipt', (evt) => {
+        try {
+          const payload = JSON.parse((evt as MessageEvent<string>).data) as {
+            messageIds?: string[];
+            readAt?: string;
+          };
+          if (payload.messageIds?.length && payload.readAt) {
+            const idSet = new Set(payload.messageIds);
+            const readAtIso = payload.readAt;
+            setMessages((prev) =>
+              prev.map((m) => (idSet.has(m.id) ? { ...m, readAt: readAtIso } : m)),
+            );
+          }
         } catch {
           // Ignore malformed event payload
         }
@@ -394,10 +458,10 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
           href="/account/chats"
-          className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy hover:underline"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy no-underline hover:text-cf-ink"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>All Live Chats</span>
+          <span>All Live Consultations</span>
         </Link>
         <span className="font-mono text-xs text-cf-muted tabular-nums">
           Ref: {session.sessionRef}
@@ -635,6 +699,35 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
                                 alt={`Symptom attachment uploaded by ${msg.senderName}`}
                                 className="max-h-60 w-auto rounded-md border border-cf-border object-contain bg-white"
                               />
+                            </div>
+                          ) : null}
+                          {isMine &&
+                          msg.optimisticState !== 'pending' &&
+                          msg.optimisticState !== 'failed' ? (
+                            <div className="mt-1.5 flex items-center justify-end gap-1 text-[10px]">
+                              {msg.readAt ? (
+                                <span
+                                  data-testid={`msg-receipt-${msg.id}`}
+                                  data-receipt-state="read"
+                                  aria-label={`Read at ${msg.readAt}`}
+                                  title={`Read (${msg.readAt})`}
+                                  className="inline-flex items-center gap-0.5 font-semibold text-[#15803D]"
+                                >
+                                  <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Read</span>
+                                </span>
+                              ) : (
+                                <span
+                                  data-testid={`msg-receipt-${msg.id}`}
+                                  data-receipt-state="sent"
+                                  aria-label="Sent"
+                                  title="Sent"
+                                  className="inline-flex items-center gap-0.5 text-cf-navy/70"
+                                >
+                                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Sent</span>
+                                </span>
+                              )}
                             </div>
                           ) : null}
                         </article>

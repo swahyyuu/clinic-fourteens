@@ -17,6 +17,7 @@ import {
   verifyRequestOriginAndCsrf,
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
+import { resolveSingleConsultationFee } from '../public-seo/consultation-discounts.js';
 import { computeDoctorAvailability, getWibClock } from '../public-seo/helpers.js';
 import {
   ACTIVE_CHAT_CAP_STATUSES,
@@ -138,7 +139,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
-      // Reject ANY coupon field explicitly with 422 (zero coupons on live chats)
+      // Reject ANY coupon or tampered fee/discount field explicitly with 422
       const rawBody = (req.body ?? {}) as Record<string, unknown>;
       if (
         rawBody &&
@@ -147,7 +148,23 @@ export async function liveChatRoutes(app: FastifyInstance) {
       ) {
         return reply.code(422).send({
           error: 'COUPON_NOT_ALLOWED',
-          message: 'Coupons cannot be applied to live chat consultations.',
+          message: 'Coupons cannot be applied to live consultations.',
+        });
+      }
+      if (
+        rawBody &&
+        typeof rawBody === 'object' &&
+        ('feeIdr' in rawBody ||
+          'fee_idr' in rawBody ||
+          'originalFeeIdr' in rawBody ||
+          'finalFeeIdr' in rawBody ||
+          'discountPercent' in rawBody ||
+          'discount_percent' in rawBody ||
+          'discountSource' in rawBody)
+      ) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'Fee and discount fields are computed server-side and cannot be submitted.',
         });
       }
 
@@ -219,6 +236,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
           full_name: string;
           user_status: string;
           user_role: string;
+          specialization_id: string;
           specialty_name: string;
           general_chat_fee_idr: string;
           obat_keras_chat_fee_idr: string;
@@ -226,6 +244,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
           break_blocked: boolean;
         }>(
           `SELECT dp.user_id, u.full_name, u.status AS user_status, u.role AS user_role,
+                  dp.specialization_id,
                   ds.name AS specialty_name,
                   dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
                   dp.availability_status, dp.break_blocked
@@ -273,22 +292,43 @@ export async function liveChatRoutes(app: FastifyInstance) {
           });
         }
 
-        const feeIdr = computeChatFeeIdr(
+        const baseFeeIdr = computeChatFeeIdr(
           {
             generalChatFeeIdr: BigInt(doc.general_chat_fee_idr),
             obatKerasChatFeeIdr: BigInt(doc.obat_keras_chat_fee_idr),
           },
           consultationType,
         );
+        // Paid Finality snapshot: resolve single non-stackable discount server-side once at creation
+        const resolvedDiscount = await resolveSingleConsultationFee(client, {
+          doctorId,
+          specialtyId: doc.specialization_id,
+          consultationType:
+            consultationType === 'OBAT_KERAS_PRODUCT'
+              ? 'OBAT_KERAS_CONSULTATION'
+              : 'LIVE_CONSULTATION',
+          baseFeeIdr,
+        });
+        const feeIdr = resolvedDiscount.finalFeeIdr;
         const isLembur = doc.availability_status === 'LEMBUR' || !isRegularHours;
         const dbConsultType = mapApiConsultTypeToDb(consultationType);
 
         const sessRes = await client.query<{ id: string; created_at: string | Date }>(
           `INSERT INTO consultation_sessions (
-             patient_id, doctor_id, consultation_type, trigger_product_id, fee_idr, status
-           ) VALUES ($1, $2, $3::consult_type_enum, $4, $5::bigint, 'PENDING_PAYMENT')
+             patient_id, doctor_id, consultation_type, trigger_product_id,
+             fee_idr, original_fee_idr, discount_percent, final_fee_idr, discount_source, status
+           ) VALUES ($1, $2, $3::consult_type_enum, $4, $5::bigint, $6::bigint, $7, $5::bigint, $8, 'PENDING_PAYMENT')
            RETURNING id, created_at`,
-          [ctx.userId, doctorId, dbConsultType, triggerProduct?.id ?? null, feeIdr.toString()],
+          [
+            ctx.userId,
+            doctorId,
+            dbConsultType,
+            triggerProduct?.id ?? null,
+            feeIdr.toString(),
+            resolvedDiscount.originalFeeIdr.toString(),
+            resolvedDiscount.discountPercent,
+            resolvedDiscount.discountSource,
+          ],
         );
         const sessionId = sessRes.rows[0]!.id;
         const sessionRef = formatSessionRef(sessionId);
@@ -340,6 +380,10 @@ export async function liveChatRoutes(app: FastifyInstance) {
             consultationType,
             triggerProduct,
             feeIdr: feeIdr.toString(),
+            originalFeeIdr: resolvedDiscount.originalFeeIdr.toString(),
+            discountPercent: resolvedDiscount.discountPercent,
+            finalFeeIdr: resolvedDiscount.finalFeeIdr.toString(),
+            discountSource: resolvedDiscount.discountSource,
             isLembur,
             status: 'PENDING_PAYMENT',
             paymentExpiresAt: expiresAt.toISOString(),
@@ -398,6 +442,10 @@ export async function liveChatRoutes(app: FastifyInstance) {
       specialty_name: string;
       consultation_type: string;
       fee_idr: string;
+      original_fee_idr: string | null;
+      discount_percent: number;
+      final_fee_idr: string | null;
+      discount_source: string;
       status: string;
       started_at: string | Date | null;
       consult_end_at: string | Date | null;
@@ -412,7 +460,9 @@ export async function liveChatRoutes(app: FastifyInstance) {
       `SELECT
          cs.id, cs.patient_id, pat.full_name AS patient_name,
          cs.doctor_id, doc.full_name AS doctor_name, ds.name AS specialty_name,
-         cs.consultation_type, cs.fee_idr::text, cs.status,
+         cs.consultation_type, cs.fee_idr::text,
+         cs.original_fee_idr::text, cs.discount_percent, cs.final_fee_idr::text, cs.discount_source,
+         cs.status,
          cs.started_at, cs.consult_end_at, cs.wrap_up_at,
          cs.doctor_closed_at, cs.patient_closed_at, cs.closed_at,
          cs.closure_reason, cs.has_e_prescription, cs.created_at
@@ -447,6 +497,10 @@ export async function liveChatRoutes(app: FastifyInstance) {
           specialtyName: row.specialty_name,
           consultationType: mapDbConsultTypeToApi(row.consultation_type),
           feeIdr: row.fee_idr,
+          originalFeeIdr: row.original_fee_idr ?? row.fee_idr,
+          discountPercent: Number(row.discount_percent ?? 0),
+          finalFeeIdr: row.final_fee_idr ?? row.fee_idr,
+          discountSource: row.discount_source ?? 'NONE',
           status,
           startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
           consultEndAt: row.consult_end_at ? new Date(row.consult_end_at).toISOString() : null,
@@ -487,6 +541,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
       doctor_name: string;
       specialty_name: string;
       availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+      show_online_indicator: boolean;
       break_blocked: boolean;
       active_chat_count: number;
       consultation_type: string;
@@ -494,6 +549,10 @@ export async function liveChatRoutes(app: FastifyInstance) {
       trigger_product_slug: string | null;
       trigger_product_name: string | null;
       fee_idr: string;
+      original_fee_idr: string | null;
+      discount_percent: number;
+      final_fee_idr: string | null;
+      discount_source: string;
       status: string;
       started_at: string | Date | null;
       consult_end_at: string | Date | null;
@@ -508,11 +567,12 @@ export async function liveChatRoutes(app: FastifyInstance) {
       `SELECT
          cs.id, cs.patient_id, pat.full_name AS patient_name,
          cs.doctor_id, doc.full_name AS doctor_name, ds.name AS specialty_name,
-         dp.availability_status, dp.break_blocked,
+         dp.availability_status, dp.show_online_indicator, dp.break_blocked,
          (SELECT COUNT(*)::int FROM consultation_sessions s2 WHERE s2.doctor_id = cs.doctor_id AND s2.status = ANY($2::chat_status_enum[])) AS active_chat_count,
          cs.consultation_type, cs.trigger_product_id,
          p.slug AS trigger_product_slug, p.name AS trigger_product_name,
-         cs.fee_idr::text, cs.status,
+         cs.fee_idr::text, cs.original_fee_idr::text, cs.discount_percent, cs.final_fee_idr::text, cs.discount_source,
+         cs.status,
          cs.started_at, cs.consult_end_at, cs.wrap_up_at,
          cs.doctor_closed_at, cs.patient_closed_at, cs.closed_at,
          cs.closure_reason, cs.has_e_prescription, cs.created_at
@@ -562,6 +622,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
       now,
     });
     const viewerRole = row.doctor_id === ctx.userId ? 'DOCTOR' : 'PATIENT';
+    const revealDocOnline = viewerRole === 'DOCTOR' || Boolean(row.show_online_indicator);
     const paymentExpiresAt = new Date(
       new Date(row.created_at).getTime() + UNPAID_CHAT_HOLD_MS,
     ).toISOString();
@@ -575,8 +636,9 @@ export async function liveChatRoutes(app: FastifyInstance) {
       doctorId: row.doctor_id,
       doctorName: row.doctor_name,
       specialtyName: row.specialty_name,
-      doctorAvailability: docAvail.status,
-      doctorActiveChats: row.active_chat_count,
+      doctorAvailability: revealDocOnline ? docAvail.status : null,
+      onlineBadgeVisible: revealDocOnline,
+      doctorActiveChats: revealDocOnline ? row.active_chat_count : null,
       doctorMaxActiveChats: MAX_ACTIVE_CHATS_PER_DOCTOR,
       consultationType: mapDbConsultTypeToApi(row.consultation_type),
       triggerProduct:
@@ -588,6 +650,10 @@ export async function liveChatRoutes(app: FastifyInstance) {
             }
           : null,
       feeIdr: row.fee_idr,
+      originalFeeIdr: row.original_fee_idr ?? row.fee_idr,
+      discountPercent: Number(row.discount_percent ?? 0),
+      finalFeeIdr: row.final_fee_idr ?? row.fee_idr,
+      discountSource: row.discount_source ?? 'NONE',
       status: row.status,
       startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
       consultEndAt: row.consult_end_at ? new Date(row.consult_end_at).toISOString() : null,
@@ -818,10 +884,11 @@ export async function liveChatRoutes(app: FastifyInstance) {
         client_message_id: string;
         body_ciphertext: string | null;
         symptom_webp_key: string | null;
+        read_at: string | Date | null;
         created_at: string | Date;
       }>(
         `SELECT cm.id, cm.session_id, cm.sender_id, u.full_name AS sender_name,
-                cm.client_message_id, cm.body_ciphertext, cm.symptom_webp_key, cm.created_at
+                cm.client_message_id, cm.body_ciphertext, cm.symptom_webp_key, cm.read_at, cm.created_at
          FROM consultation_messages cm
          JOIN users u ON u.id = cm.sender_id
          WHERE cm.session_id = $1
@@ -839,10 +906,11 @@ export async function liveChatRoutes(app: FastifyInstance) {
         client_message_id: string;
         body_ciphertext: string | null;
         symptom_webp_key: string | null;
+        read_at: string | Date | null;
         created_at: string | Date;
       }>(
         `SELECT cm.id, cm.session_id, cm.sender_id, u.full_name AS sender_name,
-                cm.client_message_id, cm.body_ciphertext, cm.symptom_webp_key, cm.created_at
+                cm.client_message_id, cm.body_ciphertext, cm.symptom_webp_key, cm.read_at, cm.created_at
          FROM consultation_messages cm
          JOIN users u ON u.id = cm.sender_id
          WHERE cm.session_id = $1
@@ -868,6 +936,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
         senderRole: m.sender_id === access.doctor_id ? 'DOCTOR' : 'PATIENT',
         body,
         symptomImageUrl: toSymptomAttachmentUrl(m.session_id, m.symptom_webp_key),
+        readAt: m.read_at ? new Date(m.read_at).toISOString() : null,
         createdAt: new Date(m.created_at).toISOString(),
         createdAtWib: getWibClock(new Date(m.created_at)).timestampLabel,
       };
@@ -879,6 +948,70 @@ export async function liveChatRoutes(app: FastifyInstance) {
       nextCursor: last ? last.id : null,
     });
   });
+
+  // -------------------------------------------------------------------------
+  // 6b. POST /api/chats/:id/messages/read (Mandatory non-disableable read receipts)
+  // Strict participant-only (uniform 404 for third parties & admins per Privacy Wall)
+  // -------------------------------------------------------------------------
+  const handleMarkMessagesRead = async (req: FastifyRequest, reply: FastifyReply) => {
+    setNoStoreHeaders(reply);
+    if (!checkCsrf(req, reply)) return;
+    const ctx = await requireAuth(req, reply);
+    if (!ctx) return;
+
+    const parsedId = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!parsedId.success) return sendUniformNotFound(reply);
+
+    const access = await loadParticipantSession(parsedId.data, ctx.userId);
+    if (!access) return sendUniformNotFound(reply);
+
+    // Intentionally ignore any disable flag/param/body — read receipts are mandatory
+    const readRes = await pool.query<{ id: string; read_at: string | Date }>(
+      `UPDATE consultation_messages
+       SET read_at = now()
+       WHERE session_id = $1
+         AND sender_id <> $2
+         AND read_at IS NULL
+       RETURNING id, read_at`,
+      [parsedId.data, ctx.userId],
+    );
+
+    const messageIds = readRes.rows.map((r) => r.id);
+    const readAtIso =
+      readRes.rows[0]?.read_at
+        ? new Date(readRes.rows[0].read_at).toISOString()
+        : new Date().toISOString();
+    const readerRole = ctx.userId === access.doctor_id ? 'DOCTOR' : 'PATIENT';
+
+    if (messageIds.length > 0) {
+      publishChatEvent(parsedId.data, {
+        type: 'read_receipt',
+        data: {
+          sessionId: parsedId.data,
+          messageIds,
+          readAt: readAtIso,
+          readerRole,
+        },
+      });
+    }
+
+    return reply.code(200).send({
+      updatedCount: messageIds.length,
+      messageIds,
+      readAt: messageIds.length > 0 ? readAtIso : null,
+    });
+  };
+
+  app.post(
+    '/api/chats/:id/messages/read',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handleMarkMessagesRead,
+  );
+  app.post(
+    '/api/consultations/:id/messages/read',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handleMarkMessagesRead,
+  );
 
   // -------------------------------------------------------------------------
   // 7. POST /api/chats/:id/messages (idempotent AEAD + doctor first-reply 15:00 timer)
@@ -1126,6 +1259,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
           senderRole: ctx.userId === session.doctor_id ? 'DOCTOR' : 'PATIENT',
           body: cleanText,
           symptomImageUrl: toSymptomAttachmentUrl(session.id, attachmentKey),
+          readAt: null,
           createdAt: nowIso,
           createdAtWib: getWibClock(now).timestampLabel,
         };

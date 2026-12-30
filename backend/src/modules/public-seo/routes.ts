@@ -7,6 +7,7 @@ import {
   isValidPublicMediaKey,
   publicArticlesQuerySchema,
   publicArticleWritersQuerySchema,
+  publicDoctorsQuerySchema,
   resolvePublicMediaUrl,
 } from '@clinic-fourteens/shared';
 import { getEnv } from '../../config/env.js';
@@ -16,6 +17,11 @@ import {
   loadSessionContext,
 } from '../auth-identity/helpers.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
+import {
+  buildDoctorPricing,
+  loadDiscountMaps,
+  type DiscountMaps,
+} from './consultation-discounts.js';
 import {
   computeDoctorAvailability,
   estimateReadingTimeMinutes,
@@ -42,12 +48,6 @@ const faqQuerySchema = z.object({
   topic: z.string().trim().max(80).optional(),
 });
 
-const doctorsQuerySchema = z.object({
-  specialty: z.string().trim().max(64).optional(),
-  availability: z.enum(['ALL', 'ONLINE', 'LEMBUR', 'all', 'online', 'lembur']).optional(),
-  q: z.string().trim().max(100).optional(),
-});
-
 const credentialTokenQuerySchema = z.object({
   token: z.string().min(1).max(256).optional(),
 });
@@ -62,6 +62,7 @@ interface DoctorDbRow {
   id: string;
   full_name: string;
   bio: string | null;
+  specialization_id: string;
   specialization_slug: string;
   specialization_name: string;
   general_chat_fee_idr: string;
@@ -71,6 +72,7 @@ interface DoctorDbRow {
   sip_number: string;
   sip_expiry_date: string | Date;
   availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+  show_online_indicator: boolean;
   break_blocked: boolean;
   active_chat_count: string | number;
   updated_at: string | Date;
@@ -81,7 +83,15 @@ function formatDateOnly(value: string | Date): string {
   return value.toISOString().slice(0, 10);
 }
 
-function serializeDoctorSummary(row: DoctorDbRow, now: Date) {
+function serializeDoctorSummary(
+  row: DoctorDbRow,
+  now: Date,
+  options: {
+    isAuthenticated: boolean;
+    discountMaps: DiscountMaps;
+    isFollowingOnline?: boolean;
+  },
+) {
   const activeChatCount = Number(row.active_chat_count ?? 0);
   const avail = computeDoctorAvailability({
     storedStatus: row.availability_status,
@@ -89,6 +99,21 @@ function serializeDoctorSummary(row: DoctorDbRow, now: Date) {
     breakBlocked: row.break_blocked,
     now,
   });
+
+  // Strict privacy invariant (Wave rc1-6 Item #19):
+  // - Visitors NEVER receive online status, active chat count, or notify state.
+  // - Authenticated patients ONLY see online status when show_online_indicator=true.
+  const canRevealOnline = options.isAuthenticated && Boolean(row.show_online_indicator);
+  const { pricing, hasDiscount } = buildDoctorPricing(
+    {
+      doctorId: row.id,
+      specialtyId: row.specialization_id,
+      appointmentFeeIdr: row.appointment_fee_idr,
+      obatKerasChatFeeIdr: row.obat_keras_chat_fee_idr,
+      generalChatFeeIdr: row.general_chat_fee_idr,
+    },
+    options.discountMaps,
+  );
 
   return {
     id: row.id,
@@ -101,8 +126,13 @@ function serializeDoctorSummary(row: DoctorDbRow, now: Date) {
     generalChatFeeIdr: String(row.general_chat_fee_idr),
     obatKerasChatFeeIdr: String(row.obat_keras_chat_fee_idr),
     appointmentFeeIdr: String(row.appointment_fee_idr),
-    availabilityStatus: avail.status,
-    activeChatCount,
+    pricing,
+    hasDiscount,
+    availabilityStatus: canRevealOnline ? avail.status : null,
+    onlineBadgeVisible: canRevealOnline,
+    notifyEnabled: canRevealOnline,
+    isFollowingOnline: canRevealOnline ? Boolean(options.isFollowingOnline) : false,
+    activeChatCount: canRevealOnline ? activeChatCount : null,
     maxActiveChats: MAX_ACTIVE_DOCTOR_CHATS,
     inBreakWindow: avail.inBreakWindow,
     isRegularHours: avail.isRegularHours,
@@ -189,10 +219,11 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       pool.query<DoctorDbRow>(
         `SELECT
            u.id, u.full_name, dp.bio,
+           dp.specialization_id,
            ds.slug AS specialization_slug, ds.name AS specialization_name,
            dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
            dp.appointment_fee_idr::text, dp.str_number, dp.sip_number,
-           dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
+           dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            dp.updated_at,
            COUNT(cs.id) FILTER (
              WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
@@ -202,10 +233,10 @@ export async function publicSeoRoutes(app: FastifyInstance) {
          JOIN doctor_specializations ds ON ds.id = dp.specialization_id
          LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
          WHERE u.status = 'ACTIVE' AND u.role = 'DOCTOR'
-         GROUP BY u.id, u.full_name, dp.bio, ds.slug, ds.name,
+         GROUP BY u.id, u.full_name, dp.bio, dp.specialization_id, ds.slug, ds.name,
                   dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
                   dp.appointment_fee_idr, dp.str_number, dp.sip_number,
-                  dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
+                  dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
                   dp.updated_at
          ORDER BY dp.str_number ASC
          LIMIT 4`,
@@ -263,7 +294,19 @@ export async function publicSeoRoutes(app: FastifyInstance) {
               .filter((u): u is string => Boolean(u))
           : [],
       })),
-      doctors: doctorsRes.rows.map((d) => serializeDoctorSummary(d, now)),
+      doctors: await (async () => {
+        const authCtx = await loadSessionContext(_req);
+        const maps = await loadDiscountMaps(pool, {
+          doctorIds: doctorsRes.rows.map((d) => d.id),
+          specialtyIds: doctorsRes.rows.map((d) => d.specialization_id),
+        });
+        return doctorsRes.rows.map((d) =>
+          serializeDoctorSummary(d, now, {
+            isAuthenticated: Boolean(authCtx),
+            discountMaps: maps,
+          }),
+        );
+      })(),
       articles: articlesRes.rows.map((a) => ({
         id: a.id,
         slug: a.slug,
@@ -603,15 +646,30 @@ export async function publicSeoRoutes(app: FastifyInstance) {
 
   // 5. GET /api/public/doctors
   app.get('/api/public/doctors', async (req, reply) => {
-    const parsed = doctorsQuerySchema.safeParse(req.query);
+    const parsed = publicDoctorsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid doctor query parameters' });
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid doctor query parameters',
+      });
     }
 
     const now = new Date();
-    const specialty = parsed.data.specialty?.trim() ?? '';
-    const availabilityFilter = parsed.data.availability?.toUpperCase() ?? 'ALL';
-    const q = parsed.data.q?.trim() ?? '';
+    const {
+      specialty: rawSpec,
+      availability: rawAvail,
+      q: rawQ,
+      consultationTypes,
+      hasDiscount,
+      onlineNow,
+      minFeeIdr,
+      maxFeeIdr,
+      page,
+      pageSize,
+    } = parsed.data;
+    const specialty = rawSpec?.trim() ?? '';
+    const availabilityFilter = rawAvail?.toUpperCase() ?? 'ALL';
+    const q = rawQ?.trim() ?? '';
 
     const conditions: string[] = [`u.status = 'ACTIVE'`, `u.role = 'DOCTOR'`];
     const values: unknown[] = [];
@@ -625,14 +683,15 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       conditions.push(`(u.full_name ILIKE $${values.length} OR ds.name ILIKE $${values.length})`);
     }
 
-    const [docsRes, specsRes] = await Promise.all([
+    const [docsRes, specsRes, authCtx] = await Promise.all([
       pool.query<DoctorDbRow>(
         `SELECT
            u.id, u.full_name, dp.bio,
+           dp.specialization_id,
            ds.slug AS specialization_slug, ds.name AS specialization_name,
            dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
            dp.appointment_fee_idr::text, dp.str_number, dp.sip_number,
-           dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
+           dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            dp.updated_at,
            COUNT(cs.id) FILTER (
              WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
@@ -642,10 +701,10 @@ export async function publicSeoRoutes(app: FastifyInstance) {
          JOIN doctor_specializations ds ON ds.id = dp.specialization_id
          LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
          WHERE ${conditions.join(' AND ')}
-         GROUP BY u.id, u.full_name, dp.bio, ds.slug, ds.name,
+         GROUP BY u.id, u.full_name, dp.bio, dp.specialization_id, ds.slug, ds.name,
                   dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
                   dp.appointment_fee_idr, dp.str_number, dp.sip_number,
-                  dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
+                  dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
                   dp.updated_at
          ORDER BY dp.str_number ASC`,
         values,
@@ -653,9 +712,15 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       pool.query<{ slug: string; name: string }>(
         `SELECT slug, name FROM doctor_specializations WHERE is_active = true ORDER BY name ASC`,
       ),
+      loadSessionContext(req),
     ]);
 
-    const authCtx = await loadSessionContext(req);
+    const isAuthenticated = Boolean(authCtx);
+    const discountMaps = await loadDiscountMaps(pool, {
+      doctorIds: docsRes.rows.map((d) => d.id),
+      specialtyIds: docsRes.rows.map((d) => d.specialization_id),
+    });
+
     let followedIds = new Set<string>();
     if (authCtx && docsRes.rows.length > 0) {
       const followRes = await pool.query<{ doctor_id: string }>(
@@ -666,19 +731,71 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       followedIds = new Set(followRes.rows.map((r) => r.doctor_id));
     }
 
-    let items = docsRes.rows.map((d) => ({
-      ...serializeDoctorSummary(d, now),
-      isFollowingOnline: followedIds.has(d.id),
-    }));
-    if (availabilityFilter === 'ONLINE') {
-      items = items.filter((d) => d.availabilityStatus === 'ONLINE');
-    } else if (availabilityFilter === 'LEMBUR') {
-      items = items.filter((d) => d.availabilityStatus === 'LEMBUR');
+    let items = docsRes.rows.map((d) =>
+      serializeDoctorSummary(d, now, {
+        isAuthenticated,
+        discountMaps,
+        isFollowingOnline: followedIds.has(d.id),
+      }),
+    );
+
+    // CRITICAL PRIVACY INVARIANT: online filters are ONLY honored for authenticated users
+    // and only match doctors with show_online_indicator=true.
+    if (isAuthenticated && onlineNow === true) {
+      items = items.filter(
+        (d) =>
+          d.onlineBadgeVisible &&
+          (d.availabilityStatus === 'ONLINE' || d.availabilityStatus === 'LEMBUR'),
+      );
+    } else if (isAuthenticated && availabilityFilter === 'ONLINE') {
+      items = items.filter((d) => d.onlineBadgeVisible && d.availabilityStatus === 'ONLINE');
+    } else if (isAuthenticated && availabilityFilter === 'LEMBUR') {
+      items = items.filter((d) => d.onlineBadgeVisible && d.availabilityStatus === 'LEMBUR');
     }
 
+    // Filter by effective non-stackable discount flag
+    if (hasDiscount === true) {
+      items = items.filter((d) => d.hasDiscount);
+    }
+
+    // Filter by fee bounds across selected consultationTypes (or all 3 if none specified)
+    if (minFeeIdr !== undefined || maxFeeIdr !== undefined || (consultationTypes && consultationTypes.length > 0)) {
+      const selectedTypes =
+        consultationTypes && consultationTypes.length > 0
+          ? consultationTypes
+          : (['APPOINTMENT', 'OBAT_KERAS_CONSULTATION', 'LIVE_CONSULTATION'] as const);
+
+      items = items.filter((d) => {
+        const candidateFees = selectedTypes.map((type) => {
+          if (type === 'APPOINTMENT') return BigInt(d.pricing.appointment.finalFeeIdr);
+          if (type === 'OBAT_KERAS_CONSULTATION')
+            return BigInt(d.pricing.obatKerasConsultation.finalFeeIdr);
+          return BigInt(d.pricing.liveConsultation.finalFeeIdr);
+        });
+        return candidateFees.some((fee) => {
+          if (minFeeIdr !== undefined && fee < minFeeIdr) return false;
+          if (maxFeeIdr !== undefined && fee > maxFeeIdr) return false;
+          return true;
+        });
+      });
+    }
+
+    const total = items.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+    const pagedItems = items.slice(offset, offset + pageSize);
+
     return reply.code(200).send({
-      items,
+      items: pagedItems,
       specialties: specsRes.rows,
+      pagination: {
+        page: safePage,
+        pageSize,
+        total,
+        totalPages,
+      },
+      viewerAuthenticated: isAuthenticated,
       generatedAtWib: getWibClock(now).timestampLabel,
     });
   });
@@ -691,39 +808,62 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       return sendUniformNotFound(reply);
     }
 
-    const result = await pool.query<DoctorDbRow>(
-      `SELECT
-         u.id, u.full_name, dp.bio,
-         ds.slug AS specialization_slug, ds.name AS specialization_name,
-         dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
-         dp.appointment_fee_idr::text, dp.str_number, dp.sip_number,
-         dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
-         dp.updated_at,
-         COUNT(cs.id) FILTER (
-           WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
-         )::int AS active_chat_count
-       FROM doctor_profiles dp
-       JOIN users u ON u.id = dp.user_id
-       JOIN doctor_specializations ds ON ds.id = dp.specialization_id
-       LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
-       WHERE u.id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'
-       GROUP BY u.id, u.full_name, dp.bio, ds.slug, ds.name,
-                dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
-                dp.appointment_fee_idr, dp.str_number, dp.sip_number,
-                dp.sip_expiry_date, dp.availability_status, dp.break_blocked,
-                dp.updated_at
-       LIMIT 1`,
-      [parsedId.data],
-    );
+    const [result, experiencesRes, authCtx] = await Promise.all([
+      pool.query<DoctorDbRow>(
+        `SELECT
+           u.id, u.full_name, dp.bio,
+           dp.specialization_id,
+           ds.slug AS specialization_slug, ds.name AS specialization_name,
+           dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
+           dp.appointment_fee_idr::text, dp.str_number, dp.sip_number,
+           dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
+           dp.updated_at,
+           COUNT(cs.id) FILTER (
+             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+           )::int AS active_chat_count
+         FROM doctor_profiles dp
+         JOIN users u ON u.id = dp.user_id
+         JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+         LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
+         WHERE u.id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'
+         GROUP BY u.id, u.full_name, dp.bio, dp.specialization_id, ds.slug, ds.name,
+                  dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
+                  dp.appointment_fee_idr, dp.str_number, dp.sip_number,
+                  dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
+                  dp.updated_at
+         LIMIT 1`,
+        [parsedId.data],
+      ),
+      pool.query<{
+        id: string;
+        institution: string;
+        role_title: string;
+        start_year: number;
+        end_year: number | null;
+        sort_order: number;
+      }>(
+        `SELECT id, institution, role_title, start_year, end_year, sort_order
+         FROM doctor_experiences
+         WHERE doctor_id = $1
+         ORDER BY sort_order ASC, start_year DESC, id ASC`,
+        [parsedId.data],
+      ),
+      loadSessionContext(req),
+    ]);
 
     const row = result.rows[0];
     if (!row) {
       return sendUniformNotFound(reply);
     }
 
-    const authCtx = await loadSessionContext(req);
+    const isAuthenticated = Boolean(authCtx);
+    const discountMaps = await loadDiscountMaps(pool, {
+      doctorIds: [row.id],
+      specialtyIds: [row.specialization_id],
+    });
+
     let isFollowingOnline = false;
-    if (authCtx) {
+    if (authCtx && row.show_online_indicator) {
       const followRes = await pool.query<{ doctor_id: string }>(
         `SELECT doctor_id FROM doctor_online_follows WHERE user_id = $1 AND doctor_id = $2 LIMIT 1`,
         [authCtx.userId, row.id],
@@ -732,10 +872,14 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     }
 
     const now = new Date();
-    const summary = serializeDoctorSummary(row, now);
+    const summary = serializeDoctorSummary(row, now, {
+      isAuthenticated,
+      discountMaps,
+      isFollowingOnline,
+    });
     return reply.code(200).send({
       ...summary,
-      isFollowingOnline,
+      viewerAuthenticated: isAuthenticated,
       strNumber: row.str_number,
       strValidityLabel: 'Valid Seumur Hidup',
       sipNumber: row.sip_number,
@@ -743,6 +887,14 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       sipValidityYears: 5,
       breakWindowWib: '11:30-13:00 WIB',
       breakBlocked: row.break_blocked,
+      experiences: experiencesRes.rows.map((e) => ({
+        id: e.id,
+        institution: e.institution,
+        roleTitle: e.role_title,
+        startYear: Number(e.start_year),
+        endYear: e.end_year === null ? null : Number(e.end_year),
+        sortOrder: Number(e.sort_order),
+      })),
       credentials: {
         str: { type: 'str', available: true },
         sip: { type: 'sip', available: true },

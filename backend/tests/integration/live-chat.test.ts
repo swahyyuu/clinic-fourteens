@@ -474,8 +474,17 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     );
     expect(loserSessRow.rows[0]!.status).toBe('PAYMENT_FAILED');
 
-    // Public directory shows doctor BUSY (5/5)
-    const dirRes = await app.inject({ method: 'GET', url: `/api/public/doctors/${drAndi.userId}` });
+    // Authenticated directory view shows doctor BUSY (5/5); visitor view hides online status
+    const dirVisitorRes = await app.inject({ method: 'GET', url: `/api/public/doctors/${drAndi.userId}` });
+    const visitorDoc = dirVisitorRes.json() as { availabilityStatus: string | null; activeChatCount: number | null };
+    expect(visitorDoc.availabilityStatus).toBeNull();
+    expect(visitorDoc.activeChatCount).toBeNull();
+
+    const dirRes = await app.inject({
+      method: 'GET',
+      url: `/api/public/doctors/${drAndi.userId}`,
+      headers: { cookie: cookieHeader(budi.cookies) },
+    });
     const docDetail = dirRes.json() as { availabilityStatus: string; activeChatCount: number };
     expect(docDetail.availabilityStatus).toBe('BUSY');
     expect(docDetail.activeChatCount).toBe(5);
@@ -537,7 +546,11 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(docClose.statusCode).toBe(200);
     expect((docClose.json() as { status: string }).status).toBe('DOCTOR_CLOSE_PENDING');
 
-    const dirAfterRelease = await app.inject({ method: 'GET', url: `/api/public/doctors/${drAndi.userId}` });
+    const dirAfterRelease = await app.inject({
+      method: 'GET',
+      url: `/api/public/doctors/${drAndi.userId}`,
+      headers: { cookie: cookieHeader(budi.cookies) },
+    });
     const releasedDetail = dirAfterRelease.json() as { availabilityStatus: string; activeChatCount: number };
     expect(releasedDetail.activeChatCount).toBeLessThan(5);
 

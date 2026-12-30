@@ -16,6 +16,7 @@ import {
   verifyRequestOriginAndCsrf,
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
+import { resolveSingleConsultationFee } from '../public-seo/consultation-discounts.js';
 import {
   ACTIVE_APPOINTMENT_STATUSES,
   BREAK_SLOT_TIMES,
@@ -96,6 +97,10 @@ interface AppointmentDbRow {
   slot_end_at: string | Date;
   visit_reason: string;
   fee_idr: string;
+  original_fee_idr: string | null;
+  discount_percent: number;
+  final_fee_idr: string | null;
+  discount_source: string;
   status: string;
   decline_note: string | null;
   confirmed_at: string | Date | null;
@@ -122,6 +127,10 @@ function serializeAppointment(row: AppointmentDbRow) {
     slotLabelWib: slotMeta.labelWib,
     visitReason: row.visit_reason,
     feeIdr: row.fee_idr,
+    originalFeeIdr: row.original_fee_idr ?? row.fee_idr,
+    discountPercent: Number(row.discount_percent ?? 0),
+    finalFeeIdr: row.final_fee_idr ?? row.fee_idr,
+    discountSource: row.discount_source ?? 'NONE',
     status: row.status,
     declineNote: row.decline_note ?? null,
     confirmedAt: row.confirmed_at ? new Date(row.confirmed_at).toISOString() : null,
@@ -302,12 +311,20 @@ export async function appointmentsRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
-      // Explicit BOPLA guard rejecting fee/status/coupon tampering with 422
+      // Explicit BOPLA guard rejecting fee/discount/status/coupon tampering with 422
       const rawBody =
         req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
       if (
         'fee_idr' in rawBody ||
         'feeIdr' in rawBody ||
+        'originalFeeIdr' in rawBody ||
+        'original_fee_idr' in rawBody ||
+        'finalFeeIdr' in rawBody ||
+        'final_fee_idr' in rawBody ||
+        'discountPercent' in rawBody ||
+        'discount_percent' in rawBody ||
+        'discountSource' in rawBody ||
+        'discount_source' in rawBody ||
         'status' in rawBody ||
         'couponCode' in rawBody ||
         'coupon_code' in rawBody
@@ -315,7 +332,7 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         return reply.code(422).send({
           error: 'VALIDATION_ERROR',
           message:
-            'Tampered fee, status, or coupon fields are not permitted on appointment requests.',
+            'Tampered fee, discount, status, or coupon fields are not permitted on appointment requests.',
         });
       }
 
@@ -349,13 +366,14 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         const docRes = await client.query<{
           user_id: string;
           full_name: string;
+          specialization_id: string;
           specialty_name: string;
           appointment_fee_idr: string;
           break_blocked: boolean;
           user_status: string;
           user_role: string;
         }>(
-          `SELECT dp.user_id, u.full_name, ds.name AS specialty_name,
+          `SELECT dp.user_id, u.full_name, dp.specialization_id, ds.name AS specialty_name,
                   dp.appointment_fee_idr::text, dp.break_blocked,
                   u.status AS user_status, u.role AS user_role
            FROM doctor_profiles dp
@@ -407,6 +425,14 @@ export async function appointmentsRoutes(app: FastifyInstance) {
           });
         }
 
+        // Paid Finality snapshot: compute effective non-stackable discount server-side once at creation
+        const resolvedFee = await resolveSingleConsultationFee(client, {
+          doctorId: doc.user_id,
+          specialtyId: doc.specialization_id,
+          consultationType: 'APPOINTMENT',
+          baseFeeIdr: BigInt(doc.appointment_fee_idr),
+        });
+
         const appointmentRef = generateAppointmentRef(now);
         const insertRes = await client.query<{
           id: string;
@@ -415,10 +441,10 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         }>(
           `INSERT INTO appointments (
              appointment_ref, patient_id, doctor_id, slot_start_at, slot_end_at,
-             visit_reason, fee_idr, status
+             visit_reason, fee_idr, original_fee_idr, discount_percent, final_fee_idr, discount_source, status
            ) VALUES (
              $1, $2, $3, $4::timestamptz, $5::timestamptz,
-             $6, $7::bigint, 'PENDING_DOCTOR_CONFIRM'
+             $6, $7::bigint, $8::bigint, $9, $7::bigint, $10, 'PENDING_DOCTOR_CONFIRM'
            )
            RETURNING id, created_at, updated_at`,
           [
@@ -428,7 +454,10 @@ export async function appointmentsRoutes(app: FastifyInstance) {
             slotStartDate.toISOString(),
             slotCheck.endAt.toISOString(),
             parsed.data.visitReason,
-            doc.appointment_fee_idr,
+            resolvedFee.finalFeeIdr.toString(),
+            resolvedFee.originalFeeIdr.toString(),
+            resolvedFee.discountPercent,
+            resolvedFee.discountSource,
           ],
         );
         const created = insertRes.rows[0]!;
@@ -460,7 +489,11 @@ export async function appointmentsRoutes(app: FastifyInstance) {
             slotTimeWib: slotCheck.startTime,
             slotLabelWib: getWibSlotDateAndTime(slotStartDate).labelWib,
             visitReason: parsed.data.visitReason,
-            feeIdr: doc.appointment_fee_idr,
+            feeIdr: resolvedFee.finalFeeIdr.toString(),
+            originalFeeIdr: resolvedFee.originalFeeIdr.toString(),
+            discountPercent: resolvedFee.discountPercent,
+            finalFeeIdr: resolvedFee.finalFeeIdr.toString(),
+            discountSource: resolvedFee.discountSource,
             status: 'PENDING_DOCTOR_CONFIRM',
             createdAt: new Date(created.created_at).toISOString(),
             updatedAt: new Date(created.updated_at).toISOString(),
@@ -534,6 +567,7 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         `SELECT a.id, a.appointment_ref, a.patient_id, pu.full_name AS patient_name,
                 a.doctor_id, du.full_name AS doctor_name, ds.name AS specialty_name,
                 a.slot_start_at, a.slot_end_at, a.visit_reason, a.fee_idr::text,
+                a.original_fee_idr::text, a.discount_percent, a.final_fee_idr::text, a.discount_source,
                 a.status, a.decline_note, a.confirmed_at, a.payment_expires_at,
                 a.paid_at, a.created_at, a.updated_at
          FROM appointments a
@@ -580,6 +614,7 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         `SELECT a.id, a.appointment_ref, a.patient_id, pu.full_name AS patient_name,
                 a.doctor_id, du.full_name AS doctor_name, ds.name AS specialty_name,
                 a.slot_start_at, a.slot_end_at, a.visit_reason, a.fee_idr::text,
+                a.original_fee_idr::text, a.discount_percent, a.final_fee_idr::text, a.discount_source,
                 a.status, a.decline_note, a.confirmed_at, a.payment_expires_at,
                 a.paid_at, a.created_at, a.updated_at
          FROM appointments a

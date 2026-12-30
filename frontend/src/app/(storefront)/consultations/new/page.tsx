@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
 import type { PharmacyProductDetail } from '@/lib/pharmacy-api';
 import { fetchServerPublicJson, type PublicDoctorDetail } from '@/lib/public-api';
-import { fetchServerSessionUser } from '@/lib/server-auth';
+import { fetchServerSessionUser, getServerCookieHeader } from '@/lib/server-auth';
 import { LiveChatCheckoutClient } from './LiveChatCheckoutClient';
 
 export const dynamic = 'force-dynamic';
@@ -31,10 +31,12 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
   }
 
+  const cookieHeader = await getServerCookieHeader();
   let initialDoctor: PublicDoctorDetail | null = null;
   if (params.doctorId) {
     const docRes = await fetchServerPublicJson<PublicDoctorDetail>(
       `/api/public/doctors/${encodeURIComponent(params.doctorId)}`,
+      { cookieHeader: cookieHeader || undefined },
     );
     if (docRes.ok) initialDoctor = docRes.data;
   }
@@ -42,6 +44,7 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
   // Fallback: fetch list so user can select or inspect an Obat Keras trigger product cleanly
   const doctorsRes = await fetchServerPublicJson<{ items: PublicDoctorDetail[] }>(
     '/api/public/doctors',
+    { cookieHeader: cookieHeader || undefined },
   );
   const allDoctors = doctorsRes.ok ? doctorsRes.data.items : [];
 

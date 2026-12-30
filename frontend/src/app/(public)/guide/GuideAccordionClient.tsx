@@ -29,7 +29,7 @@ const GUIDE_SECTIONS = [
     icon: FileCheck2,
     title: 'Obat Keras & Dual-Path E-Prescriptions',
     summary:
-      'Obat Keras (Red K badge) medicines remain publicly visible for education, with public Add-to-Cart disabled until a licensed doctor signs an Ed25519 E-Prescription outside live chat.',
+      'Obat Keras (Red K badge) medicines remain publicly visible for education, with public Add-to-Cart disabled until a licensed doctor signs an Ed25519 E-Prescription outside live consultation.',
     points: [
       'Signed E-Prescriptions expire after 7 days and support either Path A (Online Cart) or Path B (Clinic Counter Pickup Slip QR).',
       'Both paths require fresh 16-digit KTP NIK re-entry and Face Confirmation bound to your account.',
@@ -39,12 +39,12 @@ const GUIDE_SECTIONS = [
   {
     id: 'live-chat',
     icon: MessageSquareHeart,
-    title: '15-Minute Specialist Live Chat',
+    title: '15-Minute Specialist Live Consultation',
     summary:
       'Paid consultations connect you directly with STR/SIP-licensed Indonesian specialists across 5 V1 specialties.',
     points: [
       'The 15:00 countdown begins on the doctor’s first reply, followed by Wrap-Up and dual-agreement closure (24-hour auto-close safety valve).',
-      'Doctors hold a maximum of 5 active chats (Busy 5/5 disables new live chats while keeping Notify When Online available).',
+      'Doctors hold a maximum of 5 active chats (Busy 5/5 disables new live consultations while keeping Notify available when online status is shown).',
       'Regular hours are 09:00–16:00 WIB; after-hours Online (Lembur) consultations carry the normal fee.',
     ],
   },
