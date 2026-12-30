@@ -1,10 +1,11 @@
 'use client';
 
 import {
+  evaluatePasswordRules,
   indonesianPhoneSchema,
   strongPasswordSchema,
 } from '@clinic-fourteens/shared';
-import { Loader2 } from 'lucide-react';
+import { Check, Loader2, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -23,6 +24,15 @@ export default function RegisterPage() {
   const [adultConfirmed, setAdultConfirmed] = useState(false);
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
+
+  const pwEvaluation = evaluatePasswordRules(password);
+  const passwordsMatch = confirmPassword.length > 0 && password === confirmPassword;
+  const strengthBarClass =
+    pwEvaluation.score <= 2
+      ? 'bg-cf-danger'
+      : pwEvaluation.score <= 4
+        ? 'bg-[#D97706]'
+        : 'bg-cf-success';
 
   useEffect(() => {
     let active = true;
@@ -132,6 +142,7 @@ export default function RegisterPage() {
           <input
             id="reg-phone"
             type="tel"
+            inputMode="numeric"
             autoComplete="tel"
             required
             value={phone}
@@ -173,9 +184,63 @@ export default function RegisterPage() {
             />
           </div>
         </div>
-        <p className="text-[11px] text-cf-muted">
-          Use at least 10 characters with uppercase, lowercase, and at least one number.
-        </p>
+        <div className="rounded-md border border-cf-border bg-cf-cyan/30 p-3">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-semibold text-cf-ink">Password strength</span>
+            <span
+              className={`font-semibold ${
+                pwEvaluation.score <= 2
+                  ? 'text-cf-danger'
+                  : pwEvaluation.score <= 4
+                    ? 'text-[#B45309]'
+                    : 'text-[#15803D]'
+              }`}
+            >
+              {password.length === 0 ? 'Not entered' : pwEvaluation.label}
+            </span>
+          </div>
+          <div className="mt-1.5 flex gap-1" aria-hidden="true">
+            {[1, 2, 3, 4, 5].map((step) => (
+              <span
+                key={step}
+                className={`h-1.5 flex-1 rounded-pill transition-colors duration-micro ${
+                  password.length > 0 && step <= pwEvaluation.score
+                    ? strengthBarClass
+                    : 'bg-cf-border-strong'
+                }`}
+              />
+            ))}
+          </div>
+          <ul className="mt-2.5 grid grid-cols-1 gap-1 text-[11px] sm:grid-cols-2">
+            {pwEvaluation.rules.map((rule) => (
+              <li
+                key={rule.id}
+                className={`flex items-center gap-1.5 ${
+                  rule.passed ? 'font-medium text-[#15803D]' : 'text-cf-muted'
+                }`}
+              >
+                {rule.passed ? (
+                  <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{rule.label}</span>
+              </li>
+            ))}
+            <li
+              className={`flex items-center gap-1.5 ${
+                passwordsMatch ? 'font-medium text-[#15803D]' : 'text-cf-muted'
+              }`}
+            >
+              {passwordsMatch ? (
+                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <X className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>Passwords match</span>
+            </li>
+          </ul>
+        </div>
 
         <div className="space-y-2.5 pt-1">
           <label className="flex items-start gap-2.5 text-xs text-cf-muted">

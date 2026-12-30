@@ -219,6 +219,7 @@ export function createEmailOtpAdapter(): EmailOtpAdapter {
 export type EmailTemplate =
   | 'REGISTER_VERIFY_OTP'
   | 'PASSWORD_RESET_OTP'
+  | 'PIN_RESET_OTP'
   | 'WALLET_LINK_OTP'
   | 'STAFF_INVITE_OTP'
   | 'DEVELOPER_STEP_UP_OTP';
@@ -232,6 +233,12 @@ export function renderEmailTemplate(
     return {
       subject: 'Clinic Fourteens — Password reset verification code',
       text: `Your Clinic Fourteens password reset code is ${code}. It expires in 10 minutes. If you did not request this, you can safely ignore this message.`,
+    };
+  }
+  if (template === 'PIN_RESET_OTP') {
+    return {
+      subject: 'Clinic Fourteens — Login PIN reset verification code',
+      text: `Your Clinic Fourteens 6-digit login PIN reset code is ${code}. It expires in 10 minutes. If you did not request this, you can safely ignore this message.`,
     };
   }
   if (template === 'WALLET_LINK_OTP') {

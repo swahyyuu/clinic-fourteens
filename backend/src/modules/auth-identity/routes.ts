@@ -36,8 +36,6 @@ import {
   OTP_MAX_ATTEMPTS,
   OTP_RESEND_COOLDOWN_MS,
   OTP_TTL_MS,
-  PIN_LOCKOUT_MS,
-  PIN_MAX_FAILURES,
   sendUniformNotFound,
   serializeSafeUser,
   setNoStoreHeaders,
@@ -48,6 +46,14 @@ import {
   type AuthenticatedContext,
   type UserDbRow,
 } from './helpers.js';
+import {
+  computeRetryAfterSeconds,
+  createPinLoginChallenge,
+  formatLockoutDuration,
+  recordFailedLoginAttempt,
+  resetLoginLockout,
+  verifyPinChallengeTokenSignature,
+} from './pin-lockout.js';
 
 const uuidSchema = z.string().uuid();
 const normalizedEmailSchema = z.string().trim().toLowerCase().email().max(160);
@@ -84,10 +90,24 @@ const loginBodySchema = z
   })
   .strict();
 
-const loginPinBodySchema = z
+const verifyPinChallengeBodySchema = z
+  .object({
+    pinChallengeToken: z.string().min(20).max(1024),
+    pin: pinSchema,
+  })
+  .strict();
+
+const forgotPinBodySchema = z
   .object({
     email: normalizedEmailSchema,
-    pin: pinSchema,
+  })
+  .strict();
+
+const resetPinBodySchema = z
+  .object({
+    email: normalizedEmailSchema,
+    code: otpCodeSchema,
+    newPin: pinSchema,
   })
   .strict();
 
@@ -526,95 +546,74 @@ export async function authIdentityRoutes(app: FastifyInstance) {
       }
 
       const { email, password } = parsed.data;
-      const res = await pool.query<UserDbRow & { password_hash: string }>(
-        `SELECT id, email, full_name, phone, dob, avatar_media_key, role, status,
-                password_hash, pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at
-         FROM users WHERE email = $1 LIMIT 1`,
-        [email],
-      );
-      const user = res.rows[0];
-      const hashToCheck = user ? user.password_hash : await getDummyPasswordHash();
-      const validPassword = await verifyPassword(hashToCheck, password);
-
-      if (!user || !validPassword || user.status !== 'ACTIVE') {
-        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
-      }
-
-      const { csrfToken } = await createSessionForUser({
-        userId: user.id,
-        role: user.role,
-        req,
-        reply,
-      });
-
-      return reply.code(200).send({
-        user: serializeSafeUser(user),
-        csrfToken,
-      });
-    },
-  );
-
-  app.post(
-    '/api/auth/login-pin',
-    { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } },
-    async (req, reply) => {
-      setNoStoreHeaders(reply);
-      if (!checkCsrf(req, reply)) return;
-
-      const parsed = loginPinBodySchema.safeParse(req.body);
-      if (!parsed.success) {
-        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or PIN' });
-      }
-
-      const { email, pin } = parsed.data;
       const client = await pool.connect();
-      let matchedUser: UserDbRow | null = null;
-      let locked = false;
+      let authenticatedUser: (UserDbRow & { password_hash: string }) | null = null;
+      let pinChallenge: { token: string; expiresInSeconds: number } | null = null;
+      let lockoutReply: { retryAfterSeconds: number; lockedUntil: string | null; message: string } | null = null;
+
       try {
         await client.query('BEGIN');
-        const res = await client.query<UserDbRow>(
+        const res = await client.query<
+          UserDbRow & {
+            password_hash: string;
+            failed_login_attempts: number;
+            lockout_level: number;
+            locked_until: string | Date | null;
+          }
+        >(
           `SELECT id, email, full_name, phone, dob, avatar_media_key, role, status,
-                  pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at
+                  password_hash, pin_hash, pin_failed_attempts, pin_locked_until,
+                  failed_login_attempts, lockout_level, locked_until, email_verified_at
            FROM users WHERE email = $1 LIMIT 1 FOR UPDATE`,
           [email],
         );
         const user = res.rows[0];
-        if (!user || user.status !== 'ACTIVE' || !user.pin_hash || isStaffRole(user.role)) {
-          await client.query('ROLLBACK');
-          return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or PIN' });
+
+        if (user) {
+          const activeRetrySec = computeRetryAfterSeconds(user.locked_until);
+          if (activeRetrySec > 0) {
+            await client.query('COMMIT');
+            lockoutReply = {
+              retryAfterSeconds: activeRetrySec,
+              lockedUntil: new Date(user.locked_until!).toISOString(),
+              message: `Too many failed sign-in attempts. Please wait before trying again.`,
+            };
+          }
         }
 
-        if (user.pin_locked_until && new Date(user.pin_locked_until).getTime() > Date.now()) {
-          locked = true;
-          await client.query('COMMIT');
-        } else {
-          const valid = await verifyPin(user.pin_hash, pin);
-          if (!valid) {
-            const nextFails = user.pin_failed_attempts + 1;
-            const shouldLock = nextFails >= PIN_MAX_FAILURES;
-            const lockUntil = shouldLock ? new Date(Date.now() + PIN_LOCKOUT_MS).toISOString() : null;
-            await client.query(
-              `UPDATE users
-               SET pin_failed_attempts = $2, pin_locked_until = $3::timestamptz, updated_at = now()
-               WHERE id = $1`,
-              [user.id, nextFails, lockUntil],
-            );
-            await client.query('COMMIT');
-            if (shouldLock) {
-              return reply.code(429).send({
-                error: 'RATE_LIMITED',
-                message: 'PIN login is locked for 30 minutes after 5 failed attempts. Sign in with your email and password.',
-              });
-            }
-            return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or PIN' });
-          }
+        if (!lockoutReply) {
+          const hashToCheck = user ? user.password_hash : await getDummyPasswordHash();
+          const validPassword = await verifyPassword(hashToCheck, password);
 
-          await client.query(
-            `UPDATE users SET pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = now() WHERE id = $1`,
-            [user.id],
-          );
-          matchedUser = user;
-          await client.query('COMMIT');
+          if (!user || !validPassword || user.status !== 'ACTIVE') {
+            if (user && user.status === 'ACTIVE') {
+              const lockResult = await recordFailedLoginAttempt(client, user, 'PASSWORD');
+              await client.query('COMMIT');
+              if (lockResult.locked) {
+                lockoutReply = {
+                  retryAfterSeconds: lockResult.retryAfterSeconds,
+                  lockedUntil: lockResult.lockedUntil,
+                  message: `Too many failed sign-in attempts. Try again in ${formatLockoutDuration(lockResult.lockoutMinutes)}.`,
+                };
+              } else {
+                return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
+              }
+            } else {
+              await client.query('COMMIT');
+              return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
+            }
+          } else {
+            // Customer with optional 6-digit PIN enabled enters 2-step challenge (NO session cookie yet).
+            // Doctor and Admin logins remain completely exempt from customer PIN screen.
+            if (user.role === 'CUSTOMER' && user.pin_hash) {
+              pinChallenge = await createPinLoginChallenge(client, user.id);
+              await client.query('COMMIT');
+            } else {
+              await resetLoginLockout(client, user.id);
+              authenticatedUser = user;
+              await client.query('COMMIT');
+            }
+          }
         }
       } catch (err) {
         await client.query('ROLLBACK');
@@ -623,15 +622,164 @@ export async function authIdentityRoutes(app: FastifyInstance) {
         client.release();
       }
 
-      if (locked) {
+      if (lockoutReply) {
+        reply.header('Retry-After', String(lockoutReply.retryAfterSeconds));
         return reply.code(429).send({
           error: 'RATE_LIMITED',
-          message: 'PIN login is locked for 30 minutes after 5 failed attempts. Sign in with your email and password.',
+          retryAfterSeconds: lockoutReply.retryAfterSeconds,
+          lockedUntil: lockoutReply.lockedUntil,
+          message: lockoutReply.message,
+        });
+      }
+
+      if (pinChallenge) {
+        return reply.code(200).send({
+          requiresPin: true,
+          pinChallengeToken: pinChallenge.token,
+          expiresInSeconds: pinChallenge.expiresInSeconds,
+          message: 'Enter your 6-digit login PIN to finish signing in.',
+        });
+      }
+
+      if (!authenticatedUser) {
+        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
+      }
+
+      const { csrfToken } = await createSessionForUser({
+        userId: authenticatedUser.id,
+        role: authenticatedUser.role,
+        req,
+        reply,
+      });
+
+      return reply.code(200).send({
+        user: serializeSafeUser({
+          ...authenticatedUser,
+          pin_failed_attempts: 0,
+          pin_locked_until: null,
+        }),
+        csrfToken,
+      });
+    },
+  );
+
+  app.post(
+    '/api/auth/login/verify-pin',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+
+      const parsed = verifyPinChallengeBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid or expired PIN verification' });
+      }
+
+      const verifiedToken = verifyPinChallengeTokenSignature(parsed.data.pinChallengeToken);
+      if (!verifiedToken) {
+        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid or expired PIN verification' });
+      }
+
+      const client = await pool.connect();
+      let matchedUser: UserDbRow | null = null;
+      let lockoutReply: { retryAfterSeconds: number; lockedUntil: string | null; message: string } | null = null;
+
+      try {
+        await client.query('BEGIN');
+        const chalRes = await client.query<{
+          id: string;
+          user_id: string;
+          nonce_hmac: string;
+          expires_at: string | Date;
+          used_at: string | Date | null;
+        }>(
+          `SELECT id, user_id, nonce_hmac, expires_at, used_at
+           FROM pin_login_challenges
+           WHERE id = $1 AND user_id = $2
+           LIMIT 1 FOR UPDATE`,
+          [verifiedToken.challengeId, verifiedToken.userId],
+        );
+        const chal = chalRes.rows[0];
+        if (
+          !chal ||
+          chal.used_at !== null ||
+          chal.nonce_hmac !== verifiedToken.nonceHmac ||
+          new Date(chal.expires_at).getTime() <= Date.now()
+        ) {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid or expired PIN verification' });
+        }
+
+        const userRes = await client.query<
+          UserDbRow & {
+            failed_login_attempts: number;
+            lockout_level: number;
+            locked_until: string | Date | null;
+          }
+        >(
+          `SELECT id, email, full_name, phone, dob, avatar_media_key, role, status,
+                  pin_hash, pin_failed_attempts, pin_locked_until,
+                  failed_login_attempts, lockout_level, locked_until, email_verified_at
+           FROM users WHERE id = $1 LIMIT 1 FOR UPDATE`,
+          [chal.user_id],
+        );
+        const user = userRes.rows[0];
+        if (!user || user.status !== 'ACTIVE' || user.role !== 'CUSTOMER' || !user.pin_hash) {
+          await client.query(`UPDATE pin_login_challenges SET used_at = now() WHERE id = $1`, [chal.id]);
+          await client.query('COMMIT');
+          return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid or expired PIN verification' });
+        }
+
+        const activeRetrySec = computeRetryAfterSeconds(user.locked_until);
+        if (activeRetrySec > 0) {
+          await client.query('COMMIT');
+          lockoutReply = {
+            retryAfterSeconds: activeRetrySec,
+            lockedUntil: new Date(user.locked_until!).toISOString(),
+            message: 'Too many failed sign-in attempts. Please wait before trying again.',
+          };
+        } else {
+          const validPin = await verifyPin(user.pin_hash, parsed.data.pin);
+          if (!validPin) {
+            const lockResult = await recordFailedLoginAttempt(client, user, 'PIN_CHALLENGE');
+            if (lockResult.locked) {
+              await client.query(`UPDATE pin_login_challenges SET used_at = now() WHERE id = $1`, [chal.id]);
+              await client.query('COMMIT');
+              lockoutReply = {
+                retryAfterSeconds: lockResult.retryAfterSeconds,
+                lockedUntil: lockResult.lockedUntil,
+                message: `Too many failed PIN attempts. Try again in ${formatLockoutDuration(lockResult.lockoutMinutes)}.`,
+              };
+            } else {
+              await client.query('COMMIT');
+              return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid 6-digit PIN' });
+            }
+          } else {
+            await client.query(`UPDATE pin_login_challenges SET used_at = now() WHERE id = $1`, [chal.id]);
+            await resetLoginLockout(client, user.id);
+            matchedUser = user;
+            await client.query('COMMIT');
+          }
+        }
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (lockoutReply) {
+        reply.header('Retry-After', String(lockoutReply.retryAfterSeconds));
+        return reply.code(429).send({
+          error: 'RATE_LIMITED',
+          retryAfterSeconds: lockoutReply.retryAfterSeconds,
+          lockedUntil: lockoutReply.lockedUntil,
+          message: lockoutReply.message,
         });
       }
 
       if (!matchedUser) {
-        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or PIN' });
+        return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid or expired PIN verification' });
       }
 
       const { csrfToken } = await createSessionForUser({
@@ -644,6 +792,149 @@ export async function authIdentityRoutes(app: FastifyInstance) {
       return reply.code(200).send({
         user: serializeSafeUser({ ...matchedUser, pin_failed_attempts: 0, pin_locked_until: null }),
         csrfToken,
+      });
+    },
+  );
+
+  app.post(
+    '/api/auth/forgot-pin',
+    { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+
+      const parsed = forgotPinBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Enter a valid email address' });
+      }
+
+      const { email } = parsed.data;
+      const uniformMessage = 'If an active account with a login PIN matches that email, a 6-digit reset code has been sent.';
+      const userRes = await pool.query<{ id: string; status: string; role: string; pin_hash: string | null }>(
+        `SELECT id, status, role, pin_hash FROM users WHERE email = $1 LIMIT 1`,
+        [email],
+      );
+      const user = userRes.rows[0];
+      if (!user || user.status !== 'ACTIVE' || user.role !== 'CUSTOMER' || !user.pin_hash) {
+        return reply.code(200).send({ message: uniformMessage });
+      }
+
+      const otpCode = generateSixDigitOtp();
+      const otpDigest = hashOtpCode(otpCode, email, 'PIN_RESET');
+      const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+
+      const client = await pool.connect();
+      let outboxId = '';
+      try {
+        await client.query('BEGIN');
+        await client.query(
+          `UPDATE email_otps SET used_at = now()
+           WHERE email = $1 AND purpose = 'PIN_RESET' AND used_at IS NULL`,
+          [email],
+        );
+        await client.query(
+          `INSERT INTO email_otps (user_id, email, purpose, code_hmac, attempts, expires_at)
+           VALUES ($1, $2, 'PIN_RESET', $3, 0, $4)`,
+          [user.id, email, otpDigest, expiresAt],
+        );
+        outboxId = await enqueueEmailOutbox(client, {
+          toEmail: email,
+          template: 'PIN_RESET_OTP',
+          payload: { code: otpCode },
+        });
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (outboxId) {
+        await dispatchEmailOutboxRow(outboxId);
+      }
+
+      return reply.code(200).send({ message: uniformMessage });
+    },
+  );
+
+  app.post(
+    '/api/auth/reset-pin',
+    { config: { rateLimit: { max: 12, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+
+      const parsed = resetPinBodySchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid PIN reset request',
+        });
+      }
+
+      const { email, code, newPin } = parsed.data;
+      const newPinHash = await hashPin(newPin);
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const otpRes = await client.query<{
+          id: string;
+          user_id: string | null;
+          code_hmac: string;
+          attempts: number;
+          expires_at: string | Date;
+        }>(
+          `SELECT id, user_id, code_hmac, attempts, expires_at
+           FROM email_otps
+           WHERE email = $1 AND purpose = 'PIN_RESET' AND used_at IS NULL
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+          [email],
+        );
+        const otp = otpRes.rows[0];
+        if (!otp || !otp.user_id || new Date(otp.expires_at).getTime() <= Date.now()) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid or expired reset code.' });
+        }
+
+        if (!verifyOtpCodeDigest(code, email, 'PIN_RESET', otp.code_hmac)) {
+          const nextAttempts = otp.attempts + 1;
+          const invalidate = nextAttempts >= OTP_MAX_ATTEMPTS;
+          await client.query(
+            `UPDATE email_otps
+             SET attempts = $2, used_at = CASE WHEN $3 THEN now() ELSE used_at END
+             WHERE id = $1`,
+            [otp.id, nextAttempts, invalidate],
+          );
+          await client.query('COMMIT');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: invalidate
+              ? 'Reset code invalidated after 5 failed attempts. Request a new code.'
+              : 'Invalid or expired reset code.',
+          });
+        }
+
+        await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
+        await client.query(
+          `UPDATE users SET pin_hash = $2, updated_at = now() WHERE id = $1`,
+          [otp.user_id, newPinHash],
+        );
+        await client.query(
+          `UPDATE pin_login_challenges SET used_at = now() WHERE user_id = $1 AND used_at IS NULL`,
+          [otp.user_id],
+        );
+        await resetLoginLockout(client, otp.user_id);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      return reply.code(200).send({
+        message: 'Login PIN reset successfully. You can now sign in with your email, password, and new PIN.',
       });
     },
   );
@@ -807,11 +1098,10 @@ export async function authIdentityRoutes(app: FastifyInstance) {
 
         await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
         await client.query(
-          `UPDATE users
-           SET password_hash = $2, pin_failed_attempts = 0, pin_locked_until = NULL, updated_at = now()
-           WHERE id = $1`,
+          `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`,
           [otp.user_id, newHash],
         );
+        await resetLoginLockout(client, otp.user_id);
 
         // Revoke all other tracked device sessions (keep only active reset session if same user)
         if (activeCtx && activeCtx.userId === otp.user_id) {

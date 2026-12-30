@@ -17,6 +17,7 @@ import {
   sipNumberSchema,
   strNumberSchema,
   strongPasswordSchema,
+  evaluatePasswordRules,
 } from '../src/index.js';
 
 describe('Shared Zod schemas and domain invariants', () => {
@@ -72,11 +73,22 @@ describe('Shared Zod schemas and domain invariants', () => {
     expect(maskIndonesianPhone('+6281234567890')).toBe('0812****890');
   });
 
-  it('validates strong passwords, 6-digit PINs, OTP codes, and safe relative redirects', () => {
-    expect(strongPasswordSchema.safeParse('ClinicPass2026').success).toBe(true);
-    expect(strongPasswordSchema.safeParse('short1A').success).toBe(false);
-    expect(strongPasswordSchema.safeParse('alllowercase123').success).toBe(false);
-    expect(strongPasswordSchema.safeParse('NoNumbersHere').success).toBe(false);
+  it('validates strong passwords (incl. symbol, no trimming/mutation), 6-digit PINs, OTP codes, and safe relative redirects', () => {
+    expect(strongPasswordSchema.safeParse('ClinicPass#2026').success).toBe(true);
+    expect(strongPasswordSchema.safeParse('  ClinicPass#2026  ').data).toBe('  ClinicPass#2026  ');
+    expect(strongPasswordSchema.safeParse('short1A!').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('alllowercase123!').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('ALLUPPERCASE123!').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('NoNumbersHere!').success).toBe(false);
+    expect(strongPasswordSchema.safeParse('NoSymbolHere2026').success).toBe(false);
+
+    const weak = evaluatePasswordRules('abc');
+    expect(weak.allPassed).toBe(false);
+    expect(weak.score).toBe(1);
+    const strong = evaluatePasswordRules('ClinicPass#2026');
+    expect(strong.allPassed).toBe(true);
+    expect(strong.score).toBe(5);
+    expect(strong.rules.every((r) => r.passed)).toBe(true);
 
     expect(pinSchema.safeParse('123456').success).toBe(true);
     expect(pinSchema.safeParse('12345').success).toBe(false);

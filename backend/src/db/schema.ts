@@ -41,9 +41,31 @@ export const accountStatusEnum = pgEnum('account_status_enum', [
 export const otpPurposeEnum = pgEnum('otp_purpose_enum', [
   'REGISTER_VERIFY',
   'PASSWORD_RESET',
+  'PIN_RESET',
   'EMAIL_CHANGE',
   'STAFF_INVITE',
   'DEVELOPER_STEP_UP',
+]);
+
+export const consultationDiscountTypeEnum = pgEnum('consultation_discount_type_enum', [
+  'APPOINTMENT',
+  'OBAT_KERAS_CONSULTATION',
+  'LIVE_CONSULTATION',
+]);
+
+export const reviewTopicEnum = pgEnum('review_topic_enum', [
+  'EFFECTIVENESS',
+  'PACKAGING',
+  'DELIVERY_SPEED',
+  'SIDE_EFFECTS',
+  'VALUE',
+]);
+
+export const reviewMediaStatusEnum = pgEnum('review_media_status_enum', [
+  'PENDING',
+  'APPROVED',
+  'HIDDEN',
+  'REJECTED',
 ]);
 
 export const ewalletEnum = pgEnum('ewallet_enum', ['OVO', 'GOPAY', 'DANA']);
@@ -231,6 +253,10 @@ export const users = pgTable('users', {
   pinHash: text('pin_hash'),
   pinFailedAttempts: integer('pin_failed_attempts').notNull().default(0),
   pinLockedUntil: timestamp('pin_locked_until', { withTimezone: true }),
+  failedLoginAttempts: integer('failed_login_attempts').notNull().default(0),
+  lockoutLevel: integer('lockout_level').notNull().default(0),
+  lockedUntil: timestamp('locked_until', { withTimezone: true }),
+  lastFailedLoginAt: timestamp('last_failed_login_at', { withTimezone: true }),
   emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -524,6 +550,7 @@ export const doctorProfiles = pgTable(
     signatureWebpKey: text('signature_webp_key'),
     availabilityStatus: docAvailEnum('availability_status').notNull().default('OFFLINE'),
     breakBlocked: boolean('break_blocked').notNull().default(true),
+    showOnlineIndicator: boolean('show_online_indicator').notNull().default(true),
     lastOnlineAlertAt: timestamp('last_online_alert_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -560,6 +587,10 @@ export const consultationSessions = pgTable(
     consultationType: consultTypeEnum('consultation_type').notNull(),
     triggerProductId: uuid('trigger_product_id').references(() => products.id),
     feeIdr: bigint('fee_idr', { mode: 'bigint' }).notNull(),
+    originalFeeIdr: bigint('original_fee_idr', { mode: 'bigint' }),
+    discountPercent: integer('discount_percent').notNull().default(0),
+    finalFeeIdr: bigint('final_fee_idr', { mode: 'bigint' }),
+    discountSource: text('discount_source').notNull().default('NONE'),
     status: chatStatusEnum('status').notNull().default('PENDING_PAYMENT'),
     startedAt: timestamp('started_at', { withTimezone: true }),
     consultEndAt: timestamp('consult_end_at', { withTimezone: true }),
@@ -589,9 +620,15 @@ export const consultationMessages = pgTable(
     bodyCiphertext: text('body_ciphertext'),
     symptomWebpKey: text('symptom_webp_key'),
     keyVersion: text('key_version').notNull(),
+    readAt: timestamp('read_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [uniqueIndex('uq_chat_msg_client_id').on(t.sessionId, t.clientMessageId)],
+  (t) => [
+    uniqueIndex('uq_chat_msg_client_id').on(t.sessionId, t.clientMessageId),
+    index('idx_consultation_messages_unread')
+      .on(t.sessionId, t.senderId, t.readAt)
+      .where(sql`${t.readAt} IS NULL`),
+  ],
 );
 
 export const ePrescriptions = pgTable('e_prescriptions', {
@@ -687,6 +724,10 @@ export const appointments = pgTable(
     slotEndAt: timestamp('slot_end_at', { withTimezone: true }).notNull(),
     visitReason: text('visit_reason').notNull(),
     feeIdr: bigint('fee_idr', { mode: 'bigint' }).notNull(),
+    originalFeeIdr: bigint('original_fee_idr', { mode: 'bigint' }),
+    discountPercent: integer('discount_percent').notNull().default(0),
+    finalFeeIdr: bigint('final_fee_idr', { mode: 'bigint' }),
+    discountSource: text('discount_source').notNull().default('NONE'),
     status: apptStatusEnum('status').notNull().default('PENDING_DOCTOR_CONFIRM'),
     declineNote: text('decline_note'),
     confirmedAt: timestamp('confirmed_at', { withTimezone: true }),
@@ -842,10 +883,30 @@ export const productReviews = pgTable(
       .references(() => users.id),
     rating: smallint('rating').notNull(),
     comment: text('comment').notNull(),
+    topic: reviewTopicEnum('topic'),
     photoMediaKeys: jsonb('photo_media_keys').$type<string[]>().notNull().default([]),
+    mediaItems: jsonb('media_items')
+      .$type<
+        Array<{
+          type: 'image' | 'video';
+          objectKey: string;
+          mimeType: string;
+          sizeBytes: number;
+          moderationStatus: 'PENDING' | 'APPROVED' | 'HIDDEN' | 'REJECTED';
+        }>
+      >()
+      .notNull()
+      .default([]),
+    mediaModerationStatus: reviewMediaStatusEnum('media_moderation_status')
+      .notNull()
+      .default('APPROVED'),
+    helpfulCount: integer('helpful_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [check('chk_product_reviews_rating', sql`${t.rating} BETWEEN 1 AND 5`)],
+  (t) => [
+    check('chk_product_reviews_rating', sql`${t.rating} BETWEEN 1 AND 5`),
+    check('chk_product_reviews_helpful_non_neg', sql`${t.helpfulCount} >= 0`),
+  ],
 );
 
 // ---------------------------------------------------------------------------
@@ -1045,4 +1106,154 @@ export const developerAccessLogs = pgTable(
     accessedAt: timestamp('accessed_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index('idx_dev_access_logs_user_time').on(t.developerUserId, t.accessedAt)],
+);
+
+// ---------------------------------------------------------------------------
+// Iteration 2 (v1.0.0-rc.1 Wave rc1-2) — Additive Tables
+// ---------------------------------------------------------------------------
+export const doctorExperiences = pgTable(
+  'doctor_experiences',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    doctorId: uuid('doctor_id')
+      .notNull()
+      .references(() => doctorProfiles.userId, { onDelete: 'cascade' }),
+    institution: text('institution').notNull(),
+    roleTitle: text('role_title').notNull(),
+    startYear: smallint('start_year').notNull(),
+    endYear: smallint('end_year'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('chk_doctor_experiences_start_year', sql`${t.startYear} BETWEEN 1950 AND 2100`),
+    check(
+      'chk_doctor_experiences_end_year',
+      sql`${t.endYear} IS NULL OR (${t.endYear} >= ${t.startYear} AND ${t.endYear} BETWEEN 1950 AND 2100)`,
+    ),
+    index('idx_doctor_experiences_doctor_id').on(t.doctorId, t.sortOrder, t.startYear),
+    uniqueIndex('uq_doctor_experiences_entry').on(t.doctorId, t.institution, t.roleTitle, t.startYear),
+  ],
+);
+
+export const productSpecialties = pgTable(
+  'product_specialties',
+  {
+    productId: uuid('product_id')
+      .notNull()
+      .references(() => products.id, { onDelete: 'cascade' }),
+    specialtyId: uuid('specialty_id')
+      .notNull()
+      .references(() => doctorSpecializations.id, { onDelete: 'cascade' }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.productId, t.specialtyId] }),
+    index('idx_product_specialties_specialty_id').on(t.specialtyId),
+  ],
+);
+
+export const articleDrugCategories = pgTable(
+  'article_drug_categories',
+  {
+    articleId: uuid('article_id')
+      .notNull()
+      .references(() => seoArticles.id, { onDelete: 'cascade' }),
+    categoryId: uuid('category_id')
+      .notNull()
+      .references(() => medicineCategories.id, { onDelete: 'cascade' }),
+    articleTag: text('article_tag').notNull().default('DISEASE_TOPIC'),
+  },
+  (t) => [
+    primaryKey({ columns: [t.articleId, t.categoryId] }),
+    index('idx_article_drug_categories_category_tag').on(t.categoryId, t.articleTag),
+  ],
+);
+
+export const specialtyConsultationDiscounts = pgTable(
+  'specialty_consultation_discounts',
+  {
+    specialtyId: uuid('specialty_id')
+      .notNull()
+      .references(() => doctorSpecializations.id, { onDelete: 'cascade' }),
+    consultationType: consultationDiscountTypeEnum('consultation_type').notNull(),
+    discountPercent: integer('discount_percent').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.specialtyId, t.consultationType] }),
+    check('chk_spec_discount_bounds', sql`${t.discountPercent} BETWEEN 0 AND 90`),
+  ],
+);
+
+export const doctorConsultationDiscounts = pgTable(
+  'doctor_consultation_discounts',
+  {
+    doctorId: uuid('doctor_id')
+      .notNull()
+      .references(() => doctorProfiles.userId, { onDelete: 'cascade' }),
+    consultationType: consultationDiscountTypeEnum('consultation_type').notNull(),
+    discountPercent: integer('discount_percent').notNull().default(0),
+    isActive: boolean('is_active').notNull().default(true),
+    updatedBy: uuid('updated_by').references(() => users.id),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.doctorId, t.consultationType] }),
+    check('chk_doc_discount_bounds', sql`${t.discountPercent} BETWEEN 0 AND 90`),
+  ],
+);
+
+export const reviewHelpfulVotes = pgTable(
+  'review_helpful_votes',
+  {
+    reviewId: uuid('review_id')
+      .notNull()
+      .references(() => productReviews.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.reviewId, t.userId] }),
+    index('idx_review_helpful_votes_user_id').on(t.userId),
+  ],
+);
+
+export const pinLoginChallenges = pgTable(
+  'pin_login_challenges',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    nonceHmac: text('nonce_hmac').notNull().unique(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    usedAt: timestamp('used_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_pin_login_challenges_user_created').on(t.userId, t.createdAt)],
+);
+
+export const auditLogs = pgTable(
+  'audit_logs',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    actorId: uuid('actor_id').references(() => users.id),
+    actorRole: text('actor_role'),
+    entityId: uuid('entity_id'),
+    action: text('action').notNull(),
+    status: auditStatusEnum('status').notNull().default('SUCCESS'),
+    metadata: jsonb('metadata'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_audit_logs_action_created').on(t.action, t.createdAt),
+    index('idx_audit_logs_actor_created').on(t.actorId, t.createdAt),
+  ],
 );

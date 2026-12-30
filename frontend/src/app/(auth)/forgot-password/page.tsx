@@ -173,7 +173,7 @@ export default function ForgotPasswordPage() {
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
-              placeholder="Min 10 characters"
+              placeholder="Min 10 chars, upper, lower, number, symbol"
               className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
