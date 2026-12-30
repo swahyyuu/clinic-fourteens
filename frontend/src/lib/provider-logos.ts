@@ -1,15 +1,33 @@
-import type { FulfillmentMode, PaymentMethod } from '@clinic-fourteens/shared';
+import {
+  resolvePublicMediaUrl,
+  type FulfillmentMode,
+  type PaymentMethod,
+} from '@clinic-fourteens/shared';
 
-export type ProviderLogoKey = PaymentMethod | FulfillmentMode;
+export type ProviderLogoKey =
+  | PaymentMethod
+  | FulfillmentMode
+  | 'GOSEND'
+  | 'GRAB_EXPRESS'
+  | 'JNE'
+  | 'JNT'
+  | 'SICEPAT'
+  | 'ANTERAJA';
 
 export interface ProviderLogoEntry {
   key: ProviderLogoKey;
   label: string;
   shortCode: string;
+  objectKey?: string;
   assetPath: string;
   hasAsset?: boolean;
   kind: 'payment' | 'courier';
   accentClass: string;
+}
+
+function logoAssetPath(objectKey?: string): string {
+  if (!objectKey) return '';
+  return resolvePublicMediaUrl(objectKey) ?? '';
 }
 
 export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> = {
@@ -17,7 +35,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'OVO',
     label: 'OVO',
     shortCode: 'OVO',
-    assetPath: '/assets/providers/ovo.webp',
+    objectKey: 'brand-logo/ovo.webp',
+    assetPath: logoAssetPath('brand-logo/ovo.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#F3E8FF] text-[#4C1D95] border-[#DDD6FE]',
   },
@@ -25,7 +45,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'GOPAY',
     label: 'GoPay',
     shortCode: 'GP',
-    assetPath: '/assets/providers/gopay.webp',
+    objectKey: 'brand-logo/gopay.webp',
+    assetPath: logoAssetPath('brand-logo/gopay.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#E0F2FE] text-[#0C4A6E] border-[#BAE6FD]',
   },
@@ -33,7 +55,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'DANA',
     label: 'DANA',
     shortCode: 'DANA',
-    assetPath: '/assets/providers/dana.webp',
+    objectKey: 'brand-logo/dana.webp',
+    assetPath: logoAssetPath('brand-logo/dana.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#DBEAFE] text-[#1E3A8A] border-[#BFDBFE]',
   },
@@ -41,7 +65,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'QRIS',
     label: 'QRIS',
     shortCode: 'QRIS',
-    assetPath: '/assets/providers/qris.webp',
+    objectKey: 'brand-logo/qris.webp',
+    assetPath: logoAssetPath('brand-logo/qris.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#FEE2E2] text-[#7F1D1D] border-[#FECACA]',
   },
@@ -49,7 +75,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'BCA_VA',
     label: 'BCA',
     shortCode: 'BCA',
-    assetPath: '/assets/providers/bca.webp',
+    objectKey: 'brand-logo/bca.webp',
+    assetPath: logoAssetPath('brand-logo/bca.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#DBEAFE] text-[#1E3A8A] border-[#BFDBFE]',
   },
@@ -57,7 +85,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'MANDIRI_VA',
     label: 'Mandiri',
     shortCode: 'MDR',
-    assetPath: '/assets/providers/mandiri.webp',
+    objectKey: 'brand-logo/mandiri.webp',
+    assetPath: logoAssetPath('brand-logo/mandiri.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#FEF3C7] text-[#78350F] border-[#FDE68A]',
   },
@@ -65,7 +95,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'BNI_VA',
     label: 'BNI',
     shortCode: 'BNI',
-    assetPath: '/assets/providers/bni.webp',
+    objectKey: 'brand-logo/bni.webp',
+    assetPath: logoAssetPath('brand-logo/bni.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#FFEDD5] text-[#7C2D12] border-[#FED7AA]',
   },
@@ -73,7 +105,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'BRI_VA',
     label: 'BRI',
     shortCode: 'BRI',
-    assetPath: '/assets/providers/bri.webp',
+    objectKey: 'brand-logo/bri.webp',
+    assetPath: logoAssetPath('brand-logo/bri.webp'),
+    hasAsset: true,
     kind: 'payment',
     accentClass: 'bg-[#E0E7FF] text-[#1E1B4B] border-[#C7D2FE]',
   },
@@ -81,7 +115,8 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'CARD',
     label: 'Visa / Mastercard',
     shortCode: 'CARD',
-    assetPath: '/assets/providers/card.webp',
+    assetPath: '',
+    hasAsset: false,
     kind: 'payment',
     accentClass: 'bg-[#F1F5F9] text-[#0F172A] border-[#CBD5E1]',
   },
@@ -89,7 +124,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'REGULAR',
     label: 'Regular Courier',
     shortCode: 'REG',
-    assetPath: '/assets/providers/courier-regular.webp',
+    objectKey: 'brand-logo/jne.webp',
+    assetPath: logoAssetPath('brand-logo/jne.webp'),
+    hasAsset: true,
     kind: 'courier',
     accentClass: 'bg-[#F1F5F9] text-[#0F2942] border-[#CBD5E1]',
   },
@@ -97,7 +134,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'INSTANT',
     label: 'Instant Delivery',
     shortCode: 'INST',
-    assetPath: '/assets/providers/courier-instant.webp',
+    objectKey: 'brand-logo/gosend.webp',
+    assetPath: logoAssetPath('brand-logo/gosend.webp'),
+    hasAsset: true,
     kind: 'courier',
     accentClass: 'bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]',
   },
@@ -105,7 +144,9 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'SAME_DAY',
     label: 'Same-Day Delivery',
     shortCode: 'SD',
-    assetPath: '/assets/providers/courier-sameday.webp',
+    objectKey: 'brand-logo/grab-express.webp',
+    assetPath: logoAssetPath('brand-logo/grab-express.webp'),
+    hasAsset: true,
     kind: 'courier',
     accentClass: 'bg-[#E0F2FE] text-[#0C4A6E] border-[#BAE6FD]',
   },
@@ -113,9 +154,71 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     key: 'CLINIC_SELF_PICKUP',
     label: 'Clinic Self-Pickup',
     shortCode: 'PICK',
-    assetPath: '/assets/providers/clinic-pickup.webp',
+    objectKey: 'clinic-logo/c14-logo.webp',
+    assetPath: logoAssetPath('clinic-logo/c14-logo.webp'),
+    hasAsset: true,
     kind: 'courier',
     accentClass: 'bg-cf-cyan text-cf-navy border-cf-border-strong',
+  },
+  GOSEND: {
+    key: 'GOSEND',
+    label: 'GoSend',
+    shortCode: 'GO',
+    objectKey: 'brand-logo/gosend.webp',
+    assetPath: logoAssetPath('brand-logo/gosend.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]',
+  },
+  GRAB_EXPRESS: {
+    key: 'GRAB_EXPRESS',
+    label: 'GrabExpress',
+    shortCode: 'GRAB',
+    objectKey: 'brand-logo/grab-express.webp',
+    assetPath: logoAssetPath('brand-logo/grab-express.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#DCFCE7] text-[#14532D] border-[#BBF7D0]',
+  },
+  JNE: {
+    key: 'JNE',
+    label: 'JNE',
+    shortCode: 'JNE',
+    objectKey: 'brand-logo/jne.webp',
+    assetPath: logoAssetPath('brand-logo/jne.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#DBEAFE] text-[#1E3A8A] border-[#BFDBFE]',
+  },
+  JNT: {
+    key: 'JNT',
+    label: 'J&T Express',
+    shortCode: 'J&T',
+    objectKey: 'brand-logo/jnt.webp',
+    assetPath: logoAssetPath('brand-logo/jnt.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#FEE2E2] text-[#7F1D1D] border-[#FECACA]',
+  },
+  SICEPAT: {
+    key: 'SICEPAT',
+    label: 'SiCepat',
+    shortCode: 'SCP',
+    objectKey: 'brand-logo/sicepat.webp',
+    assetPath: logoAssetPath('brand-logo/sicepat.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#FEE2E2] text-[#7F1D1D] border-[#FECACA]',
+  },
+  ANTERAJA: {
+    key: 'ANTERAJA',
+    label: 'Anteraja',
+    shortCode: 'ANT',
+    objectKey: 'brand-logo/anteraja.webp',
+    assetPath: logoAssetPath('brand-logo/anteraja.webp'),
+    hasAsset: true,
+    kind: 'courier',
+    accentClass: 'bg-[#F3E8FF] text-[#4C1D95] border-[#DDD6FE]',
   },
 };
 

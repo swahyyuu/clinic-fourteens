@@ -1,4 +1,9 @@
-import { DRUG_CLASSIFICATIONS, type DrugClassification } from '@clinic-fourteens/shared';
+import {
+  DRUG_CLASSIFICATIONS,
+  isValidPublicMediaKey,
+  resolvePublicMediaUrl,
+  type DrugClassification,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { pool } from '../../db/client.js';
@@ -88,10 +93,20 @@ const PUBLIC_PRODUCT_MEDIA_RE = /^[0-9a-f-]+\.webp$/;
 
 function toProductImageUrls(keys: unknown): string[] {
   if (!Array.isArray(keys)) return [];
-  return keys
-    .map((k) => (typeof k === 'string' ? k.split('/').pop() : null))
-    .filter((name): name is string => Boolean(name && PUBLIC_PRODUCT_MEDIA_RE.test(name)))
-    .map((name) => `/api/public/media/products/${name}`);
+  const urls: string[] = [];
+  for (const k of keys) {
+    if (typeof k !== 'string') continue;
+    if (k.startsWith('medicine-image/') && isValidPublicMediaKey(k)) {
+      const resolved = resolvePublicMediaUrl(k);
+      if (resolved) urls.push(resolved);
+      continue;
+    }
+    const name = k.split('/').pop();
+    if (name && PUBLIC_PRODUCT_MEDIA_RE.test(name)) {
+      urls.push(`/api/public/media/products/${name}`);
+    }
+  }
+  return urls;
 }
 
 const VALID_CLASS_SET = new Set<string>(DRUG_CLASSIFICATIONS);

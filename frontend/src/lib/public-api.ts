@@ -25,6 +25,7 @@ export interface PublicOtcProduct {
   availableStock: number;
   earliestLotCode: string | null;
   earliestExpiryDate: string | null;
+  imageUrls?: string[];
 }
 
 export interface PublicDoctorSummary {

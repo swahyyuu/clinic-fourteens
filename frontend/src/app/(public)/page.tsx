@@ -1,4 +1,8 @@
-import { formatIdr } from '@clinic-fourteens/shared';
+import {
+  PUBLIC_HERO_BANNER_KEY,
+  formatIdr,
+  resolvePublicMediaUrl,
+} from '@clinic-fourteens/shared';
 import {
   ArrowRight,
   BookOpen,
@@ -55,7 +59,8 @@ const PILLARS = [
 ] as const;
 
 const PAYMENT_SLOTS = ['OVO', 'GOPAY', 'DANA', 'QRIS', 'BCA_VA', 'MANDIRI_VA', 'BNI_VA', 'BRI_VA', 'CARD'] as const;
-const COURIER_SLOTS = ['REGULAR', 'INSTANT', 'SAME_DAY', 'CLINIC_SELF_PICKUP'] as const;
+const COURIER_SLOTS = ['GOSEND', 'GRAB_EXPRESS', 'JNE', 'JNT', 'SICEPAT', 'ANTERAJA', 'CLINIC_SELF_PICKUP'] as const;
+const HERO_BANNER_URL = resolvePublicMediaUrl(PUBLIC_HERO_BANNER_KEY);
 
 export default async function LandingPage() {
   const result = await fetchServerPublicJson<LandingResponse>('/api/public/landing');
@@ -63,42 +68,55 @@ export default async function LandingPage() {
 
   return (
     <div className="mx-auto max-w-[1200px] px-4 pb-8 pt-10 sm:px-6 lg:pt-14">
-      <section className="rounded-lg border border-cf-border bg-cf-surface/90 px-6 py-12 shadow-card sm:px-10 lg:px-14 lg:py-16">
-        <div className="max-w-2xl">
-          <span className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border bg-cf-cyan px-3.5 py-1 text-xs font-semibold text-cf-navy">
-            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Indonesian Regulated Pharmacy &amp; Telemedicine</span>
-          </span>
-          <h1 className="mt-5 font-display text-[clamp(2rem,3.5vw,3rem)] font-bold leading-[1.15] tracking-[-0.025em] text-cf-ink">
-            Verified Pharmacy &amp; Specialist Care, Built for Clinical Trust.
-          </h1>
-          <p className="mt-4 max-w-xl text-[15px] leading-[1.6] text-cf-muted">
-            Order BPOM-verified OTC medicines, consult STR/SIP-licensed specialists via focused
-            15-minute live chat, fulfill doctor-signed E-Prescriptions safely, and schedule
-            30-minute clinic appointments.
-          </p>
-          <div className="mt-8 flex flex-wrap items-center gap-3">
-            <Link
-              href="/pharmacy"
-              className="inline-flex items-center gap-2 rounded-pill bg-cf-sky px-6 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
-            >
-              <span>Explore Pharmacy</span>
-              <ArrowRight className="h-4 w-4" aria-hidden="true" />
-            </Link>
-            <Link
-              href="/doctors"
-              className="inline-flex items-center gap-2 rounded-pill bg-cf-apricot px-6 py-3 text-sm font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover"
-            >
-              <Stethoscope className="h-4 w-4" aria-hidden="true" />
-              <span>Consult a Specialist</span>
-            </Link>
-            <Link
-              href="/login?next=%2Fcheckout"
-              className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-5 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/50"
-            >
-              <span>Patient Sign In</span>
-            </Link>
+      <section className="overflow-hidden rounded-lg border border-cf-border bg-cf-surface/90 px-6 py-12 shadow-card sm:px-10 lg:px-14 lg:py-16">
+        <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
+          <div className="max-w-2xl lg:col-span-7">
+            <span className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border bg-cf-cyan px-3.5 py-1 text-xs font-semibold text-cf-navy">
+              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Indonesian Regulated Pharmacy &amp; Telemedicine</span>
+            </span>
+            <h1 className="mt-5 font-display text-[clamp(2rem,3.5vw,3rem)] font-bold leading-[1.15] tracking-[-0.025em] text-cf-ink">
+              Verified Pharmacy &amp; Specialist Care, Built for Clinical Trust.
+            </h1>
+            <p className="mt-4 max-w-xl text-[15px] leading-[1.6] text-cf-muted">
+              Order BPOM-verified OTC medicines, consult STR/SIP-licensed specialists via focused
+              15-minute live chat, fulfill doctor-signed E-Prescriptions safely, and schedule
+              30-minute clinic appointments.
+            </p>
+            <div className="mt-8 flex flex-wrap items-center gap-3">
+              <Link
+                href="/pharmacy"
+                className="inline-flex items-center gap-2 rounded-pill bg-cf-sky px-6 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+              >
+                <span>Explore Pharmacy</span>
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </Link>
+              <Link
+                href="/doctors"
+                className="inline-flex items-center gap-2 rounded-pill bg-cf-apricot px-6 py-3 text-sm font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover"
+              >
+                <Stethoscope className="h-4 w-4" aria-hidden="true" />
+                <span>Consult a Specialist</span>
+              </Link>
+              <Link
+                href="/login?next=%2Fcheckout"
+                className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-5 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/50"
+              >
+                <span>Patient Sign In</span>
+              </Link>
+            </div>
           </div>
+          {HERO_BANNER_URL ? (
+            <div className="lg:col-span-5">
+              <div className="overflow-hidden rounded-lg border border-cf-border bg-cf-cyan/40 shadow-card">
+                <img
+                  src={HERO_BANNER_URL}
+                  alt="Clinic Fourteens verified pharmacy and consultation banner"
+                  className="aspect-[4/3] w-full object-cover"
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
       </section>
 
@@ -237,6 +255,15 @@ export default async function LandingPage() {
                       {product.availableStock > 0 ? `${product.availableStock} in stock` : 'Restocking'}
                     </span>
                   </div>
+                  {product.imageUrls?.[0] ? (
+                    <div className="mt-3 flex h-32 items-center justify-center overflow-hidden rounded-md border border-cf-border bg-white p-2">
+                      <img
+                        src={product.imageUrls[0]}
+                        alt={`${product.name} product photo`}
+                        className="h-full w-full object-contain"
+                      />
+                    </div>
+                  ) : null}
                   <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
                     {product.name}
                   </h3>

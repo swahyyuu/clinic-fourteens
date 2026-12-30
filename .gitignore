@@ -44,3 +44,10 @@ dist/
 
 # Local media storage volume
 media-storage/
+
+# Assets Protection
+docs/assets/
+assets/
+
+# Release & Update File Protection
+docs/releases/
