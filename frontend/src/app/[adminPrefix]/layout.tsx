@@ -7,11 +7,28 @@ import { AdminShellLoader } from './_components/AdminShellLoader';
 
 export const dynamic = 'force-dynamic';
 
-export const metadata: Metadata = {
-  title: 'Store Dashboard — Clinic Fourteens',
-  robots: { index: false, follow: false },
-  referrer: 'no-referrer',
-};
+function checkAdminPrefix(candidate: string): boolean {
+  try {
+    return isMatchingAdminPrefix(candidate);
+  } catch {
+    return false;
+  }
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ adminPrefix: string }>;
+}): Promise<Metadata> {
+  const { adminPrefix } = await params;
+  return {
+    title: checkAdminPrefix(adminPrefix)
+      ? 'Store Dashboard — Clinic Fourteens'
+      : '404: This page could not be found.',
+    robots: { index: false, follow: false },
+    referrer: 'no-referrer',
+  };
+}
 
 export default async function AdminPrefixLayout({
   children,
@@ -22,14 +39,7 @@ export default async function AdminPrefixLayout({
 }) {
   const { adminPrefix } = await params;
 
-  let valid = false;
-  try {
-    valid = isMatchingAdminPrefix(adminPrefix);
-  } catch {
-    valid = false;
-  }
-
-  if (!valid) {
+  if (!checkAdminPrefix(adminPrefix)) {
     notFound();
   }
 
