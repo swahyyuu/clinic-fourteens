@@ -6,6 +6,7 @@ import { adminMasterDataCouponsRoutes } from './master-data-coupons-routes.js';
 import { adminStaffRoutes } from './staff-routes.js';
 import { adminPrivacyDevRoutes } from './privacy-dev-routes.js';
 import { adminAnalyticsReportsAuditRoutes } from './analytics-reports-audit-routes.js';
+import { adminReviewsRoutes } from './reviews-routes.js';
 
 export async function adminGovernanceRoutes(app: FastifyInstance) {
   await app.register(adminOpsRoutes);
@@ -15,4 +16,5 @@ export async function adminGovernanceRoutes(app: FastifyInstance) {
   await app.register(adminStaffRoutes);
   await app.register(adminPrivacyDevRoutes);
   await app.register(adminAnalyticsReportsAuditRoutes);
+  await app.register(adminReviewsRoutes);
 }

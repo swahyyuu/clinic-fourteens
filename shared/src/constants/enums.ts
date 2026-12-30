@@ -195,3 +195,30 @@ export const INDONESIA_BOUNDS = {
 } as const;
 
 export const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
+
+export const REVIEW_TOPICS = [
+  'EFFECTIVENESS',
+  'PACKAGING',
+  'DELIVERY_SPEED',
+  'SIDE_EFFECTS',
+  'VALUE',
+] as const;
+export type ReviewTopic = (typeof REVIEW_TOPICS)[number];
+
+export const REVIEW_TOPIC_LABELS: Record<ReviewTopic, string> = {
+  EFFECTIVENESS: 'Effectiveness',
+  PACKAGING: 'Packaging',
+  DELIVERY_SPEED: 'Delivery Speed',
+  SIDE_EFFECTS: 'Side Effects',
+  VALUE: 'Value',
+};
+
+export const REVIEW_MEDIA_STATUSES = ['PENDING', 'APPROVED', 'HIDDEN', 'REJECTED'] as const;
+export type ReviewMediaStatus = (typeof REVIEW_MEDIA_STATUSES)[number];
+
+export const REVIEW_SORTS = ['newest', 'highest', 'lowest', 'most_helpful'] as const;
+export type ReviewSort = (typeof REVIEW_SORTS)[number];
+
+export const MAX_REVIEW_PHOTOS = 3;
+export const MAX_REVIEW_VIDEOS = 1;
+export const MAX_REVIEW_VIDEO_BYTES = 15 * 1024 * 1024; // 15 MB

@@ -1,7 +1,8 @@
 import sharp from 'sharp';
-import { MAX_MEDIA_BYTES } from '@clinic-fourteens/shared';
+import { MAX_MEDIA_BYTES, MAX_REVIEW_VIDEO_BYTES } from '@clinic-fourteens/shared';
 
 export type AllowedImageFormat = 'jpeg' | 'png' | 'webp';
+export type AllowedVideoFormat = 'mp4' | 'webm' | 'mov';
 
 function detectImageMagicBytes(buf: Buffer): AllowedImageFormat | null {
   if (buf.length < 12) return null;
@@ -190,4 +191,188 @@ export function validateCredentialPdf(input: PdfValidationInput): void {
       throw new Error(`INVALID_PDF: Forbidden active PDF token detected (${pattern.source})`);
     }
   }
+}
+
+const ISO_MP4_BRANDS = new Set<string>([
+  'isom',
+  'iso2',
+  'iso3',
+  'iso4',
+  'iso5',
+  'iso6',
+  'avc1',
+  'mp41',
+  'mp42',
+  'M4V ',
+  'M4A ',
+  'MSNV',
+  'dash',
+  'cmfc',
+  '3gp4',
+  '3gp5',
+  '3gp6',
+  'f4v ',
+]);
+
+const ALLOWED_VIDEO_MIME: Record<AllowedVideoFormat, readonly string[]> = {
+  mp4: ['video/mp4', 'application/octet-stream'],
+  mov: ['video/quicktime', 'video/mp4', 'application/octet-stream'],
+  webm: ['video/webm', 'application/octet-stream'],
+};
+
+const CANONICAL_VIDEO_MIME: Record<AllowedVideoFormat, string> = {
+  mp4: 'video/mp4',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+};
+
+export function detectVideoMagicBytes(buf: Buffer): AllowedVideoFormat | null {
+  if (buf.length < 16) return null;
+
+  // Reject HTML/SVG/XML/executable/PDF/ZIP polyglots immediately
+  const headText = buf.subarray(0, 128).toString('utf8').trimStart().toLowerCase();
+  if (
+    headText.startsWith('<svg') ||
+    headText.startsWith('<?xml') ||
+    headText.startsWith('<!doctype html') ||
+    headText.startsWith('<html') ||
+    headText.includes('<script') ||
+    (buf[0] === 0x4d && buf[1] === 0x5a) || // PE MZ
+    (buf[0] === 0x7f && buf[1] === 0x45 && buf[2] === 0x4c && buf[3] === 0x46) || // ELF
+    (buf[0] === 0x50 && buf[1] === 0x4b) || // ZIP
+    buf.subarray(0, 5).toString('ascii') === '%PDF-'
+  ) {
+    return null;
+  }
+
+  // WebM: EBML header (1A 45 DF A3) with 'webm' DocType in initial header window
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) {
+    const ebmlWindow = buf.subarray(4, Math.min(buf.length, 64)).toString('ascii').toLowerCase();
+    return ebmlWindow.includes('webm') ? 'webm' : null;
+  }
+
+  // ISO BMFF (MP4 / MOV): box size (bytes 0..3) + 'ftyp' (bytes 4..7) + major brand (bytes 8..11)
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') {
+    const boxSize = buf.readUInt32BE(0);
+    if (boxSize !== 0 && boxSize !== 1 && boxSize < 16) return null;
+    const majorBrand = buf.subarray(8, 12).toString('ascii');
+    if (majorBrand === 'qt  ') return 'mov';
+    if (ISO_MP4_BRANDS.has(majorBrand)) return 'mp4';
+    // Check compatible brands if major brand is uncommon ISO BMFF variant
+    const compatEnd = boxSize >= 16 ? Math.min(buf.length, boxSize) : Math.min(buf.length, 64);
+    for (let offset = 16; offset + 4 <= compatEnd; offset += 4) {
+      const brand = buf.subarray(offset, offset + 4).toString('ascii');
+      if (brand === 'qt  ') return 'mov';
+      if (ISO_MP4_BRANDS.has(brand)) return 'mp4';
+    }
+  }
+
+  return null;
+}
+
+export interface VideoValidationInput {
+  buffer: Buffer;
+  filename: string;
+  mimeType: string;
+}
+
+export interface ValidatedVideoMeta {
+  format: AllowedVideoFormat;
+  ext: AllowedVideoFormat;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export function validateReviewVideo(input: VideoValidationInput): ValidatedVideoMeta {
+  const { buffer, filename, mimeType } = input;
+  if (buffer.length === 0 || buffer.length > MAX_REVIEW_VIDEO_BYTES) {
+    throw new Error('INVALID_MEDIA: Video must be non-empty and at most 15 MB');
+  }
+
+  const lowerName = filename.toLowerCase();
+  let expectedExt: AllowedVideoFormat | null = null;
+  if (lowerName.endsWith('.mp4')) expectedExt = 'mp4';
+  else if (lowerName.endsWith('.mov')) expectedExt = 'mov';
+  else if (lowerName.endsWith('.webm')) expectedExt = 'webm';
+
+  if (!expectedExt) {
+    throw new Error('INVALID_MEDIA: Video must be .mp4, .webm, or .mov');
+  }
+
+  const detected = detectVideoMagicBytes(buffer);
+  if (!detected) {
+    throw new Error('INVALID_MEDIA: Only valid MP4, WebM, or MOV video containers are permitted');
+  }
+
+  const sameFamily =
+    (expectedExt === 'webm' && detected === 'webm') ||
+    ((expectedExt === 'mp4' || expectedExt === 'mov') && (detected === 'mp4' || detected === 'mov'));
+  if (!sameFamily) {
+    throw new Error('INVALID_MEDIA: Video container does not match its file extension');
+  }
+
+  const cleanMime = mimeType.toLowerCase().split(';')[0]?.trim() ?? '';
+  if (cleanMime && !ALLOWED_VIDEO_MIME[expectedExt].includes(cleanMime)) {
+    throw new Error('INVALID_MEDIA: Unsupported video MIME type');
+  }
+
+  return {
+    format: detected,
+    ext: expectedExt,
+    mimeType: CANONICAL_VIDEO_MIME[expectedExt],
+    sizeBytes: buffer.length,
+  };
+}
+
+export function inferReviewMediaContentType(filename: string): string {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.mp4')) return 'video/mp4';
+  if (lower.endsWith('.webm')) return 'video/webm';
+  if (lower.endsWith('.mov')) return 'video/quicktime';
+  return 'image/webp';
+}
+
+export interface HttpByteRange {
+  start: number;
+  end: number;
+}
+
+/**
+ * Parses single-range HTTP `Range: bytes=...` headers for safe video scrubbing.
+ * Returns null when absent/ignored, or 'unsatisfiable' for out-of-bounds ranges (416).
+ */
+export function parseHttpRangeHeader(
+  rawHeader: string | undefined,
+  totalLength: number,
+): HttpByteRange | 'unsatisfiable' | null {
+  if (!rawHeader || totalLength <= 0) return null;
+  const trimmed = rawHeader.trim();
+  if (!trimmed.toLowerCase().startsWith('bytes=')) return null;
+  const spec = trimmed.slice(6).trim();
+  // Multiple ranges not needed for HTML5 video scrubbing
+  if (!spec || spec.includes(',')) return null;
+
+  const match = /^(\d*)-(\d*)$/.exec(spec);
+  if (!match) return 'unsatisfiable';
+  const startRaw = match[1] ?? '';
+  const endRaw = match[2] ?? '';
+  if (!startRaw && !endRaw) return 'unsatisfiable';
+
+  if (!startRaw) {
+    const suffixLength = Number.parseInt(endRaw, 10);
+    if (!Number.isFinite(suffixLength) || suffixLength <= 0) return 'unsatisfiable';
+    const start = Math.max(0, totalLength - suffixLength);
+    return { start, end: totalLength - 1 };
+  }
+
+  const start = Number.parseInt(startRaw, 10);
+  if (!Number.isFinite(start) || start < 0 || start >= totalLength) return 'unsatisfiable';
+
+  if (!endRaw) {
+    return { start, end: totalLength - 1 };
+  }
+
+  const requestedEnd = Number.parseInt(endRaw, 10);
+  if (!Number.isFinite(requestedEnd) || requestedEnd < start) return 'unsatisfiable';
+  return { start, end: Math.min(requestedEnd, totalLength - 1) };
 }

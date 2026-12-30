@@ -169,7 +169,7 @@ export function getWibDayStartIso(now: Date = new Date()): string {
 }
 
 export async function getAdminSidebarAlertDots(role: UserRole): Promise<Record<string, number>> {
-  const [batchesRes, slipsRes, uupdpTicketsRes, openOrdersRes] = await Promise.all([
+  const [batchesRes, slipsRes, uupdpTicketsRes, openOrdersRes, pendingReviewsRes] = await Promise.all([
     pool.query<{ cnt: string }>(
       `SELECT count(*)::text AS cnt
        FROM product_batches
@@ -191,13 +191,24 @@ export async function getAdminSidebarAlertDots(role: UserRole): Promise<Record<s
        FROM orders
        WHERE status IN ('PAID_PROCESSING','PACKING','READY_FOR_PICKUP')`,
     ),
+    pool.query<{ cnt: string }>(
+      `SELECT count(*)::text AS cnt
+       FROM product_reviews
+       WHERE media_moderation_status = 'PENDING'
+         AND (jsonb_array_length(media_items) > 0 OR jsonb_array_length(photo_media_keys) > 0)`,
+    ),
   ]);
 
+  const pendingReviewsCount = Number(pendingReviewsRes.rows[0]?.cnt ?? 0);
   const dots: Record<string, number> = {
-    'pharmacy-commerce': Number(batchesRes.rows[0]?.cnt ?? 0) + Number(slipsRes.rows[0]?.cnt ?? 0),
+    'pharmacy-commerce':
+      Number(batchesRes.rows[0]?.cnt ?? 0) +
+      Number(slipsRes.rows[0]?.cnt ?? 0) +
+      pendingReviewsCount,
     orders: Number(openOrdersRes.rows[0]?.cnt ?? 0),
     'pickup-slips': Number(slipsRes.rows[0]?.cnt ?? 0),
     products: Number(batchesRes.rows[0]?.cnt ?? 0),
+    reviews: pendingReviewsCount,
     'clinical-care': Number(uupdpTicketsRes.rows[0]?.cnt ?? 0),
     tickets: Number(uupdpTicketsRes.rows[0]?.cnt ?? 0),
   };

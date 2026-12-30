@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Loader2, ShieldAlert, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 export type CrudConfirmMode = 'routine' | 'customer' | 'paid-finality' | 'clinical' | 'pii' | 'destructive';
 
@@ -17,6 +17,7 @@ export interface CrudConfirmModalProps {
   cancelLabel?: string;
   requireTypedPhrase?: string;
   loading?: boolean;
+  children?: ReactNode;
   onConfirm: () => void | Promise<void>;
   onCancel: () => void;
 }
@@ -43,6 +44,7 @@ export function CrudConfirmModal({
   cancelLabel = 'Cancel',
   requireTypedPhrase,
   loading = false,
+  children,
   onConfirm,
   onCancel,
 }: CrudConfirmModalProps) {
@@ -215,6 +217,8 @@ export function CrudConfirmModal({
                 />
               </div>
             ) : null}
+
+            {children ? <div className="mt-4">{children}</div> : null}
 
             <div className="mt-6 flex items-center justify-end gap-2.5">
               <button

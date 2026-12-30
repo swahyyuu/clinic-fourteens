@@ -1,0 +1,813 @@
+'use client';
+
+import {
+  REVIEW_TOPICS,
+  REVIEW_TOPIC_LABELS,
+  type ReviewMediaStatus,
+  type ReviewSort,
+  type ReviewTopic,
+} from '@clinic-fourteens/shared';
+import {
+  CheckCircle2,
+  Clock,
+  EyeOff,
+  Loader2,
+  ShieldAlert,
+  ShieldCheck,
+  Star,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
+import Link from 'next/link';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { EmptyState, ApiErrorBanner } from '@/components/ui/UiStates';
+import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
+import type {
+  ProductReviewItem,
+  ProductReviewsResponse,
+  ProductReviewSummary,
+} from '@/lib/pharmacy-api';
+
+const STAR_OPTIONS = [5, 4, 3, 2, 1] as const;
+
+const SORT_OPTIONS: ReadonlyArray<{ value: ReviewSort; label: string }> = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'highest', label: 'Highest rated' },
+  { value: 'lowest', label: 'Lowest rated' },
+  { value: 'most_helpful', label: 'Most helpful' },
+];
+
+interface ReviewFilterDraft {
+  stars: number[];
+  topics: ReviewTopic[];
+  hasMedia: boolean;
+}
+
+const EMPTY_SUMMARY: ProductReviewSummary = {
+  totalReviews: 0,
+  averageRating: 0,
+  satisfactionPercent: null,
+  distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+  withMediaCount: 0,
+};
+
+function OwnerModerationBadge({ status }: { status: ReviewMediaStatus }) {
+  if (status === 'PENDING') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill bg-cf-apricot px-2.5 py-0.5 text-[11px] font-semibold text-cf-umber">
+        <Clock className="h-3 w-3" aria-hidden="true" />
+        <span>Pending moderation</span>
+      </span>
+    );
+  }
+  if (status === 'HIDDEN') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill bg-[#E2E8F0] px-2.5 py-0.5 text-[11px] font-semibold text-[#334155]">
+        <EyeOff className="h-3 w-3" aria-hidden="true" />
+        <span>Hidden by moderator</span>
+      </span>
+    );
+  }
+  if (status === 'REJECTED') {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-pill bg-[#FEE2E2] px-2.5 py-0.5 text-[11px] font-semibold text-[#7F1D1D]">
+        <ShieldAlert className="h-3 w-3" aria-hidden="true" />
+        <span>Rejected by moderator</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2.5 py-0.5 text-[11px] font-semibold text-[#14532D]">
+      <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
+      <span>Media approved</span>
+    </span>
+  );
+}
+
+export interface ProductReviewsSectionProps {
+  productSlug: string;
+  initialSummary?: ProductReviewSummary;
+  initialReviews?: ProductReviewItem[];
+  initialPagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalItems: number;
+    totalPages: number;
+  };
+  initialUser?: AuthUser | null;
+}
+
+export function ProductReviewsSection({
+  productSlug,
+  initialSummary,
+  initialReviews = [],
+  initialPagination,
+  initialUser,
+}: ProductReviewsSectionProps) {
+  const sortSelectId = useId();
+  const [summary, setSummary] = useState<ProductReviewSummary>(initialSummary ?? EMPTY_SUMMARY);
+  const [reviews, setReviews] = useState<ProductReviewItem[]>(initialReviews);
+  const [pagination, setPagination] = useState(
+    initialPagination ?? {
+      page: 1,
+      pageSize: 10,
+      total: initialReviews.length,
+      totalItems: initialReviews.length,
+      totalPages: 1,
+    },
+  );
+  const [sort, setSort] = useState<ReviewSort>('newest');
+  const [page, setPage] = useState(1);
+
+  const [appliedFilters, setAppliedFilters] = useState<ReviewFilterDraft>({
+    stars: [],
+    topics: [],
+    hasMedia: false,
+  });
+  const [draftFilters, setDraftFilters] = useState<ReviewFilterDraft>({
+    stars: [],
+    topics: [],
+    hasMedia: false,
+  });
+
+  const [loading, setLoading] = useState(false);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [user, setUser] = useState<AuthUser | null>(initialUser ?? null);
+  const [authLoaded, setAuthLoaded] = useState(initialUser !== undefined);
+  const [loginPrompt, setLoginPrompt] = useState(false);
+  const [helpfulBusyId, setHelpfulBusyId] = useState<string | null>(null);
+  const [helpfulError, setHelpfulError] = useState<string | null>(null);
+
+  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const prevFocusRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    if (initialUser !== undefined) return;
+    let active = true;
+    void fetchCurrentUser().then((u) => {
+      if (!active) return;
+      setUser(u);
+      setAuthLoaded(true);
+    });
+    return () => {
+      active = false;
+    };
+  }, [initialUser]);
+
+  const fetchReviews = useCallback(
+    async (opts: {
+      filters: ReviewFilterDraft;
+      sortValue: ReviewSort;
+      pageNum: number;
+    }) => {
+      setLoading(true);
+      setApiError(null);
+      const params = new URLSearchParams();
+      params.set('sort', opts.sortValue);
+      params.set('page', String(opts.pageNum));
+      params.set('pageSize', '10');
+      if (opts.filters.stars.length > 0) params.set('stars', opts.filters.stars.join(','));
+      if (opts.filters.topics.length > 0) params.set('topic', opts.filters.topics.join(','));
+      if (opts.filters.hasMedia) params.set('hasMedia', 'true');
+
+      const res = await apiRequest<ProductReviewsResponse>(
+        `/api/public/pharmacy/${productSlug}/reviews?${params.toString()}`,
+      );
+      setLoading(false);
+      if (!res.ok || !res.data) {
+        setApiError(res.message ?? 'Unable to load product reviews right now.');
+        return;
+      }
+      setSummary(res.data.summary);
+      setReviews(res.data.items);
+      setPagination(res.data.pagination);
+    },
+    [productSlug],
+  );
+
+  // Refresh viewer-specific fields (owner pending media + viewerHasVotedHelpful) once signed in
+  useEffect(() => {
+    if (!authLoaded || !user || initialUser !== undefined) return;
+    void fetchReviews({ filters: appliedFilters, sortValue: sort, pageNum: page });
+  }, [authLoaded, user?.id]);
+
+  useEffect(() => {
+    if (!lightbox) return;
+    prevFocusRef.current = document.activeElement as HTMLElement | null;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setLightbox(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      prevFocusRef.current?.focus();
+    };
+  }, [lightbox]);
+
+  const toggleDraftStar = (star: number) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      stars: prev.stars.includes(star)
+        ? prev.stars.filter((s) => s !== star)
+        : [...prev.stars, star],
+    }));
+  };
+
+  const toggleDraftTopic = (topic: ReviewTopic) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      topics: prev.topics.includes(topic)
+        ? prev.topics.filter((t) => t !== topic)
+        : [...prev.topics, topic],
+    }));
+  };
+
+  const handleApplyFilters = () => {
+    const next = { ...draftFilters };
+    setAppliedFilters(next);
+    setPage(1);
+    void fetchReviews({ filters: next, sortValue: sort, pageNum: 1 });
+  };
+
+  const handleClearFilters = () => {
+    const empty: ReviewFilterDraft = { stars: [], topics: [], hasMedia: false };
+    setDraftFilters(empty);
+    setAppliedFilters(empty);
+    setPage(1);
+    void fetchReviews({ filters: empty, sortValue: sort, pageNum: 1 });
+  };
+
+  const handleSortChange = (nextSort: ReviewSort) => {
+    setSort(nextSort);
+    setPage(1);
+    void fetchReviews({ filters: appliedFilters, sortValue: nextSort, pageNum: 1 });
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    setPage(nextPage);
+    void fetchReviews({ filters: appliedFilters, sortValue: sort, pageNum: nextPage });
+  };
+
+  const handleToggleHelpful = async (review: ProductReviewItem) => {
+    setHelpfulError(null);
+    if (!user) {
+      setLoginPrompt(true);
+      return;
+    }
+    if (review.isOwner) {
+      setHelpfulError('You cannot mark your own review as helpful.');
+      return;
+    }
+    setHelpfulBusyId(review.id);
+    const res = await apiRequest<{
+      reviewId: string;
+      helpfulCount: number;
+      viewerHasVotedHelpful: boolean;
+    }>(`/api/pharmacy/reviews/${review.id}/helpful`, { method: 'POST' });
+    setHelpfulBusyId(null);
+
+    if (!res.ok || !res.data) {
+      if (res.status === 401) {
+        setLoginPrompt(true);
+        return;
+      }
+      setHelpfulError(res.message ?? 'Could not update helpful vote.');
+      return;
+    }
+
+    setReviews((prev) =>
+      prev.map((item) =>
+        item.id === review.id
+          ? {
+              ...item,
+              helpfulCount: res.data!.helpfulCount,
+              viewerHasVotedHelpful: res.data!.viewerHasVotedHelpful,
+            }
+          : item,
+      ),
+    );
+  };
+
+  const activeChips = useMemo(() => {
+    const chips: Array<{ key: string; label: string; remove: () => void }> = [];
+    for (const star of appliedFilters.stars) {
+      chips.push({
+        key: `star-${star}`,
+        label: `${star} star${star === 1 ? '' : 's'}`,
+        remove: () => {
+          const next = {
+            ...appliedFilters,
+            stars: appliedFilters.stars.filter((s) => s !== star),
+          };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void fetchReviews({ filters: next, sortValue: sort, pageNum: 1 });
+        },
+      });
+    }
+    for (const topic of appliedFilters.topics) {
+      chips.push({
+        key: `topic-${topic}`,
+        label: REVIEW_TOPIC_LABELS[topic],
+        remove: () => {
+          const next = {
+            ...appliedFilters,
+            topics: appliedFilters.topics.filter((t) => t !== topic),
+          };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void fetchReviews({ filters: next, sortValue: sort, pageNum: 1 });
+        },
+      });
+    }
+    if (appliedFilters.hasMedia) {
+      chips.push({
+        key: 'has-media',
+        label: 'With photo/video',
+        remove: () => {
+          const next = { ...appliedFilters, hasMedia: false };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void fetchReviews({ filters: next, sortValue: sort, pageNum: 1 });
+        },
+      });
+    }
+    return chips;
+  }, [appliedFilters, fetchReviews, sort]);
+
+  return (
+    <section aria-labelledby="product-review-heading" className="mt-8">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2
+          id="product-review-heading"
+          className="font-display text-xl font-bold tracking-[-0.015em] text-cf-ink"
+        >
+          Product Review
+        </h2>
+        <span className="font-mono text-xs text-cf-muted tabular-nums">
+          {summary.totalReviews} verified {summary.totalReviews === 1 ? 'review' : 'reviews'}
+        </span>
+      </div>
+
+      {/* Summary header: avg rating, total, Customer Satisfaction %, 1..5 distribution bars */}
+      <div className="mt-4 rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card sm:p-6">
+        {summary.totalReviews > 0 ? (
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-12">
+            <div className="flex flex-col justify-center md:col-span-5">
+              <div className="flex items-baseline gap-2.5">
+                <span className="font-mono text-4xl font-bold tracking-tight text-cf-ink tabular-nums">
+                  {summary.averageRating.toFixed(1)}
+                </span>
+                <span className="inline-flex items-center gap-1 text-sm font-medium text-cf-muted">
+                  <Star className="h-4 w-4 fill-cf-apricot text-cf-umber" aria-hidden="true" />
+                  <span>out of 5</span>
+                </span>
+              </div>
+              {summary.satisfactionPercent !== null ? (
+                <p
+                  data-testid="review-satisfaction-summary"
+                  className="mt-2 inline-flex w-fit items-center gap-1.5 rounded-pill bg-[#DCFCE7] px-3 py-1 text-xs font-semibold text-[#14532D] tabular-nums"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>
+                    {summary.satisfactionPercent}% of verified customers satisfied (4-5 stars)
+                  </span>
+                </p>
+              ) : null}
+              <p className="mt-2 text-xs text-cf-muted">
+                Based on {summary.totalReviews} verified{' '}
+                {summary.totalReviews === 1 ? 'purchase' : 'purchases'}.
+              </p>
+            </div>
+
+            <div className="space-y-2 md:col-span-7" aria-label="Star rating distribution">
+              {STAR_OPTIONS.map((star) => {
+                const count = summary.distribution[star] ?? 0;
+                const pct =
+                  summary.totalReviews > 0 ? Math.round((count / summary.totalReviews) * 100) : 0;
+                return (
+                  <div key={star} className="flex items-center gap-3 text-xs">
+                    <span className="inline-flex w-11 shrink-0 items-center gap-1 font-mono font-semibold text-cf-ink tabular-nums">
+                      <span>{star}</span>
+                      <Star className="h-3 w-3 text-cf-umber" aria-hidden="true" />
+                    </span>
+                    <div className="h-2.5 flex-1 overflow-hidden rounded-pill bg-cf-cyan/70">
+                      <div
+                        className="h-full rounded-pill bg-cf-navy transition-all duration-base"
+                        style={{ width: `${pct}%` }}
+                      />
+                    </div>
+                    <span className="w-8 shrink-0 text-right font-mono text-cf-muted tabular-nums">
+                      {count}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="font-display text-sm font-bold text-cf-ink">No verified reviews yet</p>
+              <p className="mt-0.5 text-xs text-cf-muted">
+                Customer satisfaction metrics appear once verified buyers complete an order and leave a review.
+              </p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Compact multi-checkbox filter grid staged behind explicit Apply + immediate Sort */}
+      <div className="mt-4 rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cf-border pb-3">
+          <div className="flex items-center gap-2">
+            <span className="font-display text-sm font-bold text-cf-ink">Filter Reviews</span>
+            {activeChips.length > 0 ? (
+              <span
+                data-testid="review-active-filter-count"
+                className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-pill bg-cf-navy px-1.5 font-mono text-[10px] font-semibold text-white tabular-nums"
+              >
+                {activeChips.length}
+              </span>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label htmlFor={sortSelectId} className="text-xs font-medium text-cf-muted">
+              Sort by
+            </label>
+            <select
+              id={sortSelectId}
+              value={sort}
+              onChange={(e) => handleSortChange(e.target.value as ReviewSort)}
+              className="rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <fieldset className="space-y-1.5">
+            <legend className="text-[11px] font-semibold uppercase tracking-wide text-cf-muted">
+              Star Rating
+            </legend>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 sm:grid-cols-3 lg:grid-cols-2">
+              {STAR_OPTIONS.map((star) => (
+                <label
+                  key={star}
+                  className="flex cursor-pointer items-center gap-2 text-xs text-cf-ink"
+                >
+                  <input
+                    type="checkbox"
+                    checked={draftFilters.stars.includes(star)}
+                    onChange={() => toggleDraftStar(star)}
+                    className="h-3.5 w-3.5 rounded border-cf-border-strong text-cf-navy focus:ring-cf-sky"
+                  />
+                  <span>
+                    {star} star{star === 1 ? '' : 's'}
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="space-y-1.5">
+            <legend className="text-[11px] font-semibold uppercase tracking-wide text-cf-muted">
+              Product Topic
+            </legend>
+            <div className="grid grid-cols-2 gap-x-3 gap-y-1.5">
+              {REVIEW_TOPICS.map((topic) => (
+                <label
+                  key={topic}
+                  className="flex cursor-pointer items-center gap-2 text-xs text-cf-ink"
+                >
+                  <input
+                    type="checkbox"
+                    checked={draftFilters.topics.includes(topic)}
+                    onChange={() => toggleDraftTopic(topic)}
+                    className="h-3.5 w-3.5 rounded border-cf-border-strong text-cf-navy focus:ring-cf-sky"
+                  />
+                  <span>{REVIEW_TOPIC_LABELS[topic]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <div className="flex flex-col justify-between gap-3">
+            <div>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-cf-muted">
+                Media
+              </p>
+              <label className="mt-1.5 flex cursor-pointer items-center gap-2 text-xs text-cf-ink">
+                <input
+                  type="checkbox"
+                  checked={draftFilters.hasMedia}
+                  onChange={(e) =>
+                    setDraftFilters((prev) => ({ ...prev, hasMedia: e.target.checked }))
+                  }
+                  className="h-3.5 w-3.5 rounded border-cf-border-strong text-cf-navy focus:ring-cf-sky"
+                />
+                <span>With photo/video</span>
+              </label>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleApplyFilters}
+                className="rounded-pill bg-cf-sky px-5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Apply
+              </button>
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-muted hover:text-cf-navy"
+              >
+                Clear all
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {activeChips.length > 0 ? (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-cf-border pt-3">
+            {activeChips.map((chip) => (
+              <span
+                key={chip.key}
+                className="inline-flex items-center gap-1 rounded-pill border border-cf-border bg-cf-cyan/70 px-2.5 py-0.5 text-xs font-medium text-cf-navy"
+              >
+                <span>{chip.label}</span>
+                <button
+                  type="button"
+                  aria-label={`Remove ${chip.label}`}
+                  onClick={chip.remove}
+                  className="rounded-full p-0.5 hover:bg-cf-sky"
+                >
+                  <X className="h-3 w-3" aria-hidden="true" />
+                </button>
+              </span>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {loginPrompt ? (
+        <div
+          role="note"
+          className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-[#F5C690] bg-cf-apricot px-4 py-2.5 text-xs font-medium text-cf-umber"
+        >
+          <span>Please sign in to mark a review as helpful.</span>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/login"
+              className="rounded-pill bg-cf-navy px-3.5 py-1 text-xs font-semibold text-white"
+            >
+              Sign in
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLoginPrompt(false)}
+              className="rounded-md p-1 text-cf-umber hover:bg-cf-apricot-hover"
+              aria-label="Dismiss sign in notice"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {helpfulError ? (
+        <div
+          role="alert"
+          className="mt-3 rounded-md border border-[#FECACA] bg-[#FEE2E2] px-4 py-2 text-xs font-medium text-[#7F1D1D]"
+        >
+          {helpfulError}
+        </div>
+      ) : null}
+
+      {apiError ? (
+        <div className="mt-4">
+          <ApiErrorBanner
+            message={apiError}
+            onRetry={() =>
+              void fetchReviews({ filters: appliedFilters, sortValue: sort, pageNum: page })
+            }
+          />
+        </div>
+      ) : null}
+
+      {/* Review Cards */}
+      <div className="mt-4">
+        {loading ? (
+          <div className="flex items-center justify-center rounded-lg border border-cf-border bg-cf-surface p-8 text-sm text-cf-muted">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin text-cf-navy" aria-hidden="true" />
+            <span>Loading reviews...</span>
+          </div>
+        ) : reviews.length > 0 ? (
+          <ul className="space-y-3" aria-label="Customer reviews">
+            {reviews.map((rev) => {
+              const mediaItems =
+                rev.mediaItems && rev.mediaItems.length > 0
+                  ? rev.mediaItems
+                  : rev.photoUrls.map((url) => ({
+                      type: 'image' as const,
+                      url,
+                      mimeType: 'image/webp',
+                      sizeBytes: 0,
+                      moderationStatus: 'APPROVED' as ReviewMediaStatus,
+                    }));
+              const photos = mediaItems.filter((m) => m.type === 'image');
+              const videos = mediaItems.filter((m) => m.type === 'video');
+
+              return (
+                <li
+                  key={rev.id}
+                  className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-display text-sm font-bold text-cf-ink">
+                        {rev.reviewerName}
+                      </span>
+                      {rev.isVerifiedPurchase ? (
+                        <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[10px] font-semibold text-[#14532D]">
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          <span>Verified Purchase</span>
+                        </span>
+                      ) : null}
+                      {rev.isDoctorBadge ? (
+                        <span className="rounded-pill bg-cf-cyan px-2 py-0.5 text-[10px] font-semibold text-cf-navy">
+                          Doctor
+                        </span>
+                      ) : null}
+                      {rev.topic ? (
+                        <span className="rounded-pill border border-cf-border bg-white px-2 py-0.5 text-[10px] font-semibold text-cf-navy">
+                          {REVIEW_TOPIC_LABELS[rev.topic]}
+                        </span>
+                      ) : null}
+                      {rev.isOwner && rev.mediaModerationStatus ? (
+                        <OwnerModerationBadge status={rev.mediaModerationStatus} />
+                      ) : null}
+                    </div>
+                    <div className="flex items-center gap-2 text-xs text-cf-muted">
+                      <span
+                        aria-label={`${rev.rating} out of 5 stars`}
+                        className="inline-flex items-center gap-0.5 font-mono font-semibold text-cf-umber tabular-nums"
+                      >
+                        <Star className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{rev.rating}/5</span>
+                      </span>
+                      <span className="font-mono text-[11px] tabular-nums">{rev.createdAtWib}</span>
+                    </div>
+                  </div>
+
+                  <p className="mt-2 text-sm leading-relaxed text-cf-ink">{rev.comment}</p>
+
+                  {photos.length > 0 ? (
+                    <div className="mt-3 flex flex-wrap gap-2">
+                      {photos.map((photo, idx) => (
+                        <button
+                          key={photo.url}
+                          type="button"
+                          onClick={() =>
+                            setLightbox({
+                              url: photo.url,
+                              alt: `Review photo ${idx + 1} by ${rev.reviewerName}`,
+                            })
+                          }
+                          className="overflow-hidden rounded-md border border-cf-border bg-white focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                        >
+                          <img
+                            src={photo.url}
+                            alt={`Review photo ${idx + 1} by ${rev.reviewerName}`}
+                            width={96}
+                            height={96}
+                            className="h-24 w-24 object-cover"
+                          />
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+
+                  {videos.length > 0 ? (
+                    <div className="mt-3 space-y-2">
+                      {videos.map((video) => (
+                        <video
+                          key={video.url}
+                          src={video.url}
+                          controls
+                          preload="metadata"
+                          className="max-h-72 w-full max-w-md rounded-md border border-cf-border bg-slate-900"
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-3.5 flex items-center gap-3 border-t border-cf-border pt-3">
+                    <button
+                      type="button"
+                      disabled={helpfulBusyId === rev.id || Boolean(rev.isOwner)}
+                      aria-pressed={Boolean(rev.viewerHasVotedHelpful)}
+                      onClick={() => void handleToggleHelpful(rev)}
+                      className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                        rev.viewerHasVotedHelpful
+                          ? 'border-cf-navy bg-cf-sky text-cf-navy'
+                          : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
+                      }`}
+                    >
+                      <ThumbsUp className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Helpful</span>
+                      <span className="font-mono tabular-nums">({rev.helpfulCount ?? 0})</span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <EmptyState
+            icon={<Star className="h-5 w-5" aria-hidden="true" />}
+            title={
+              activeChips.length > 0
+                ? 'No reviews match your selected filters'
+                : 'No verified reviews yet'
+            }
+            description={
+              activeChips.length > 0
+                ? 'Clear one or more filters to view all verified product reviews.'
+                : 'Reviews can be submitted by patients once their completed order containing this medicine is confirmed received.'
+            }
+          />
+        )}
+      </div>
+
+      {/* Pagination */}
+      {pagination.totalPages > 1 ? (
+        <div className="mt-4 flex items-center justify-between text-xs text-cf-muted">
+          <span className="font-mono tabular-nums">
+            Page {pagination.page} of {pagination.totalPages}
+          </span>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={page <= 1 || loading}
+              onClick={() => handlePageChange(Math.max(1, page - 1))}
+              className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 font-semibold text-cf-navy disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= pagination.totalPages || loading}
+              onClick={() => handlePageChange(page + 1)}
+              className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 font-semibold text-cf-navy disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      ) : null}
+
+      {/* Accessible Photo Lightbox */}
+      {lightbox ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Review photo viewer"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F2942]/70 p-4 backdrop-blur-[2px]"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setLightbox(null);
+          }}
+        >
+          <div className="relative max-h-[90vh] max-w-3xl overflow-hidden rounded-lg border border-cf-border-strong bg-cf-surface p-3 shadow-modal">
+            <button
+              type="button"
+              aria-label="Close photo lightbox"
+              onClick={() => setLightbox(null)}
+              className="absolute right-3 top-3 rounded-full bg-cf-surface/95 p-1.5 text-cf-navy shadow-card hover:bg-cf-cyan"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <img
+              src={lightbox.url}
+              alt={lightbox.alt}
+              className="max-h-[82vh] w-auto max-w-full rounded object-contain"
+            />
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}

@@ -8,6 +8,7 @@ import { MinimalS3Client } from './s3-client.js';
 export interface MediaStorageAdapter {
   generateAvatarKey(): string;
   generateReviewPhotoKey(): string;
+  generatePrivateReviewMediaKey(ext: 'webp' | 'mp4' | 'webm' | 'mov'): string;
   generateSymptomImageKey(): string;
   generateDoctorSignatureKey(): string;
   generateTicketEvidenceKey(): string;
@@ -57,6 +58,10 @@ export class LocalDiskStorage implements MediaStorageAdapter {
 
   generateReviewPhotoKey(): string {
     return `reviews/${crypto.randomUUID()}.webp`;
+  }
+
+  generatePrivateReviewMediaKey(ext: 'webp' | 'mp4' | 'webm' | 'mov'): string {
+    return `review-private/${crypto.randomUUID()}.${ext}`;
   }
 
   generateSymptomImageKey(): string {
@@ -155,6 +160,10 @@ export class S3MediaStorage implements MediaStorageAdapter {
 
   generateReviewPhotoKey(): string {
     return `reviews/${crypto.randomUUID()}.webp`;
+  }
+
+  generatePrivateReviewMediaKey(ext: 'webp' | 'mp4' | 'webm' | 'mov'): string {
+    return `review-private/${crypto.randomUUID()}.${ext}`;
   }
 
   generateSymptomImageKey(): string {

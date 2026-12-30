@@ -1,14 +1,24 @@
 'use client';
 
-import { formatIdr } from '@clinic-fourteens/shared';
+import {
+  MAX_MEDIA_BYTES,
+  MAX_REVIEW_PHOTOS,
+  MAX_REVIEW_VIDEO_BYTES,
+  REVIEW_TOPICS,
+  REVIEW_TOPIC_LABELS,
+  formatIdr,
+  type ReviewTopic,
+} from '@clinic-fourteens/shared';
 import {
   CheckCircle2,
   ChevronLeft,
+  Clock,
   LifeBuoy,
   Package,
   ShieldCheck,
   Star,
   Upload,
+  Video,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
@@ -62,13 +72,20 @@ export default function OrderDetailPage() {
   // Review Modal state
   const [reviewTarget, setReviewTarget] = useState<OrderDetailItem | null>(null);
   const [reviewRating, setReviewRating] = useState(5);
+  const [reviewTopic, setReviewTopic] = useState<ReviewTopic | ''>('');
   const [reviewComment, setReviewComment] = useState('');
   const [reviewFiles, setReviewFiles] = useState<File[]>([]);
+  const [reviewPhotoPreviews, setReviewPhotoPreviews] = useState<string[]>([]);
+  const [reviewVideo, setReviewVideo] = useState<File | null>(null);
+  const [reviewVideoPreview, setReviewVideoPreview] = useState<string | null>(null);
+  const [reviewFileErrors, setReviewFileErrors] = useState<string[]>([]);
   const [reviewError, setReviewError] = useState<string | null>(null);
   const [reviewConfirmOpen, setReviewConfirmOpen] = useState(false);
   const [reviewSubmitting, setReviewSubmitting] = useState(false);
   const reviewCommentId = useId();
+  const reviewTopicId = useId();
   const reviewPhotoInputId = useId();
+  const reviewVideoInputId = useId();
 
   const loadOrder = useCallback(async () => {
     if (!orderId) return;
@@ -128,10 +145,73 @@ export default function OrderDetailPage() {
     await loadOrder();
   };
 
+  useEffect(() => {
+    const urls = reviewFiles.map((file) => URL.createObjectURL(file));
+    setReviewPhotoPreviews(urls);
+    return () => {
+      for (const u of urls) URL.revokeObjectURL(u);
+    };
+  }, [reviewFiles]);
+
+  useEffect(() => {
+    if (!reviewVideo) {
+      setReviewVideoPreview(null);
+      return;
+    }
+    const url = URL.createObjectURL(reviewVideo);
+    setReviewVideoPreview(url);
+    return () => URL.revokeObjectURL(url);
+  }, [reviewVideo]);
+
   const handleSelectReviewFiles = (event: ChangeEvent<HTMLInputElement>) => {
-    const selected = Array.from(event.target.files ?? []).slice(0, 3);
-    setReviewFiles(selected);
+    const incoming = Array.from(event.target.files ?? []);
+    const errors: string[] = [];
+    const valid: File[] = [];
+    const allowedExtRe = /\.(jpg|jpeg|png|webp)$/i;
+    const allowedMime = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+    if (incoming.length > MAX_REVIEW_PHOTOS) {
+      errors.push(`Only up to ${MAX_REVIEW_PHOTOS} photos can be attached.`);
+    }
+
+    for (const file of incoming.slice(0, MAX_REVIEW_PHOTOS)) {
+      if (!allowedExtRe.test(file.name) && !allowedMime.has(file.type)) {
+        errors.push(`${file.name}: Only .jpg, .jpeg, .png, or .webp photos are allowed.`);
+        continue;
+      }
+      if (file.size > MAX_MEDIA_BYTES) {
+        errors.push(`${file.name}: Photo exceeds the 5 MB limit.`);
+        continue;
+      }
+      valid.push(file);
+    }
+
+    setReviewFiles(valid);
+    setReviewFileErrors(errors);
     setReviewError(null);
+    event.target.value = '';
+  };
+
+  const handleSelectReviewVideo = (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0] ?? null;
+    if (!file) return;
+    const errors: string[] = [];
+    const allowedExtRe = /\.(mp4|webm|mov)$/i;
+    const allowedMime = new Set(['video/mp4', 'video/webm', 'video/quicktime']);
+
+    if (!allowedExtRe.test(file.name) && !allowedMime.has(file.type)) {
+      errors.push(`${file.name}: Only .mp4, .webm, or .mov videos are allowed.`);
+      setReviewVideo(null);
+    } else if (file.size > MAX_REVIEW_VIDEO_BYTES) {
+      errors.push(`${file.name}: Video exceeds the 15 MB limit.`);
+      setReviewVideo(null);
+    } else {
+      setReviewVideo(file);
+    }
+
+    setReviewFileErrors(errors);
+    setReviewError(null);
+    event.target.value = '';
   };
 
   const handlePrepareReviewConfirm = () => {
@@ -151,10 +231,17 @@ export default function OrderDetailPage() {
     const formData = new FormData();
     formData.append('rating', String(reviewRating));
     formData.append('comment', reviewComment.trim());
+    if (reviewTopic) {
+      formData.append('topic', reviewTopic);
+    }
     for (const file of reviewFiles) {
       formData.append('photos', file);
     }
+    if (reviewVideo) {
+      formData.append('video', reviewVideo);
+    }
 
+    const hadMedia = reviewFiles.length > 0 || Boolean(reviewVideo);
     const res = await apiRequest(`/api/account/orders/${order.id}/items/${reviewTarget.id}/review`, {
       method: 'POST',
       body: formData,
@@ -167,10 +254,17 @@ export default function OrderDetailPage() {
       return;
     }
 
-    setFeedback(`Thank you! Your verified review for ${reviewTarget.name} is published.`);
+    setFeedback(
+      hadMedia
+        ? `Thank you! Your review for ${reviewTarget.name} is published. Uploaded media is Pending moderation and visible only to you until approved.`
+        : `Thank you! Your verified review for ${reviewTarget.name} is published.`,
+    );
     setReviewTarget(null);
     setReviewComment('');
+    setReviewTopic('');
     setReviewFiles([]);
+    setReviewVideo(null);
+    setReviewFileErrors([]);
     setReviewRating(5);
     await loadOrder();
   };
@@ -378,8 +472,11 @@ export default function OrderDetailPage() {
                     onClick={() => {
                       setReviewTarget(item);
                       setReviewRating(5);
+                      setReviewTopic('');
                       setReviewComment('');
                       setReviewFiles([]);
+                      setReviewVideo(null);
+                      setReviewFileErrors([]);
                       setReviewError(null);
                     }}
                     className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
@@ -495,6 +592,25 @@ export default function OrderDetailPage() {
             </div>
 
             <div className="mt-4">
+              <label htmlFor={reviewTopicId} className="block text-xs font-semibold text-cf-ink">
+                Product Topic (optional)
+              </label>
+              <select
+                id={reviewTopicId}
+                value={reviewTopic}
+                onChange={(e) => setReviewTopic(e.target.value as ReviewTopic | '')}
+                className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+              >
+                <option value="">Select a topic...</option>
+                {REVIEW_TOPICS.map((topic) => (
+                  <option key={topic} value={topic}>
+                    {REVIEW_TOPIC_LABELS[topic]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="mt-4">
               <label htmlFor={reviewCommentId} className="block text-xs font-semibold text-cf-ink">
                 Review Comment (10-500 characters)
               </label>
@@ -509,26 +625,91 @@ export default function OrderDetailPage() {
               />
             </div>
 
-            <div className="mt-4">
-              <label
-                htmlFor={reviewPhotoInputId}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-3.5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
-              >
-                <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Attach Photos (up to 3, PNG/JPEG/WebP)</span>
-              </label>
-              <input
-                id={reviewPhotoInputId}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                multiple
-                onChange={handleSelectReviewFiles}
-                className="sr-only"
-              />
-              {reviewFiles.length > 0 ? (
-                <p className="mt-1.5 text-[11px] text-cf-muted">
-                  Selected: {reviewFiles.map((f) => f.name).join(', ')}
+            <div className="mt-4 space-y-3">
+              <div className="flex flex-wrap gap-2">
+                <label
+                  htmlFor={reviewPhotoInputId}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-3.5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Photos (up to 3, max 5 MB)</span>
+                </label>
+                <input
+                  id={reviewPhotoInputId}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+                  multiple
+                  onChange={handleSelectReviewFiles}
+                  className="sr-only"
+                />
+
+                <label
+                  htmlFor={reviewVideoInputId}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-3.5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/50"
+                >
+                  <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Video (max 1, 15 MB)</span>
+                </label>
+                <input
+                  id={reviewVideoInputId}
+                  type="file"
+                  accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov"
+                  onChange={handleSelectReviewVideo}
+                  className="sr-only"
+                />
+              </div>
+
+              {reviewPhotoPreviews.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {reviewPhotoPreviews.map((url, idx) => (
+                    <div key={url} className="relative h-16 w-16 overflow-hidden rounded-md border border-cf-border">
+                      <img src={url} alt={`Selected review photo ${idx + 1}`} className="h-full w-full object-cover" />
+                      <button
+                        type="button"
+                        aria-label={`Remove photo ${idx + 1}`}
+                        onClick={() => setReviewFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="absolute right-0.5 top-0.5 rounded-full bg-cf-navy/80 p-0.5 text-white"
+                      >
+                        <X className="h-3 w-3" aria-hidden="true" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              {reviewVideo && reviewVideoPreview ? (
+                <div className="relative rounded-md border border-cf-border bg-white p-2">
+                  <div className="mb-1 flex items-center justify-between gap-2 text-[11px] text-cf-muted">
+                    <span className="truncate">{reviewVideo.name}</span>
+                    <button
+                      type="button"
+                      onClick={() => setReviewVideo(null)}
+                      className="font-semibold text-cf-danger"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                  <video src={reviewVideoPreview} controls preload="metadata" className="max-h-36 w-full rounded bg-slate-900" />
+                </div>
+              ) : null}
+
+              {reviewFiles.length > 0 || reviewVideo ? (
+                <p className="flex items-start gap-1.5 rounded-md border border-[#F5C690] bg-cf-apricot/70 px-3 py-2 text-[11px] font-medium text-cf-umber">
+                  <Clock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Uploaded photos and videos enter Pending moderation before appearing publicly.
+                  </span>
                 </p>
+              ) : null}
+
+              {reviewFileErrors.length > 0 ? (
+                <ul className="space-y-1">
+                  {reviewFileErrors.map((msg) => (
+                    <li key={msg} className="text-[11px] font-medium text-cf-danger">
+                      {msg}
+                    </li>
+                  ))}
+                </ul>
               ) : null}
             </div>
 
