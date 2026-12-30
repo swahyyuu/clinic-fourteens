@@ -130,7 +130,7 @@ describe('Wave rc1-6 Doctor Lists & UI components', () => {
     expect(minFeeInput?.getAttribute('inputmode')).toBe('numeric');
   });
 
-  it('stages filter changes behind Apply and shows Online Now for authenticated users when visible', () => {
+  it('stages filter changes behind Apply and shows Online Now for authenticated users when visible', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
       json: async () => SAMPLE_DOCTORS,
@@ -183,8 +183,9 @@ describe('Wave rc1-6 Doctor Lists & UI components', () => {
     const applyBtn = Array.from(panel.querySelectorAll('button')).find(
       (b) => b.textContent?.trim() === 'Apply',
     );
-    act(() => {
+    await act(async () => {
       applyBtn?.click();
+      await Promise.resolve();
     });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(String(fetchSpy.mock.calls[0]?.[0])).toContain('hasDiscount=true');

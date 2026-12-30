@@ -12,6 +12,7 @@ import {
   Truck,
 } from 'lucide-react';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 
 const CONSUMPTION_STEPS = [
   {
@@ -40,10 +41,11 @@ export function ProductFlowsSection() {
   return (
     <div className="mt-8 space-y-6">
       {/* Animated Shipping Flow */}
-      <section
-        aria-labelledby="shipping-flow-heading"
-        className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card"
-      >
+      <ScrollReveal3D index={0}>
+        <section
+          aria-labelledby="shipping-flow-heading"
+          className="cf-card-interactive rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong"
+        >
         <h2
           id="shipping-flow-heading"
           className="font-display text-lg font-bold tracking-[-0.015em] text-cf-ink"
@@ -101,13 +103,15 @@ export function ProductFlowsSection() {
             </div>
           </div>
         </div>
-      </section>
+        </section>
+      </ScrollReveal3D>
 
       {/* Animated 4-Step Consumption Flow */}
-      <section
-        aria-labelledby="consumption-flow-heading"
-        className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card"
-      >
+      <ScrollReveal3D index={1}>
+        <section
+          aria-labelledby="consumption-flow-heading"
+          className="cf-card-interactive rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong"
+        >
         <h2
           id="consumption-flow-heading"
           className="font-display text-lg font-bold tracking-[-0.015em] text-cf-ink"
@@ -148,7 +152,8 @@ export function ProductFlowsSection() {
             timing, and treatment duration.
           </p>
         </div>
-      </section>
+        </section>
+      </ScrollReveal3D>
     </div>
   );
 }

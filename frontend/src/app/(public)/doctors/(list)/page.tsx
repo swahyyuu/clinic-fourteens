@@ -2,7 +2,7 @@ import { Stethoscope } from 'lucide-react';
 import type { Metadata } from 'next';
 import { fetchServerPublicJson, type DoctorsListResponse } from '@/lib/public-api';
 import { getServerCookieHeader } from '@/lib/server-auth';
-import { DoctorDirectoryClient } from './DoctorDirectoryClient';
+import { DoctorDirectoryClient } from '../DoctorDirectoryClient';
 
 export const dynamic = 'force-dynamic';
 

@@ -464,7 +464,7 @@ async function seed() {
       );
     }
 
-    // 10. FAQ / Usage Guide Entries
+    // 10. FAQ / User Guide Entries
     const faqs = [
       ['faq-bpom-nie', 'Pharmacy & BPOM', 'How does Clinic Fourteens verify medicines?', 'Every medicine lists a 15-character BPOM NIE, CPOB certificate reference, manufacturer origin, and FEFO batch expiry.', 1],
       ['faq-obat-keras', 'Obat Keras & E-Prescription', 'Why is Add-to-Cart disabled on Obat Keras products?', 'Obat Keras medicines require a doctor-signed Ed25519 E-Prescription plus fresh 16-digit KTP NIK re-entry and Face Confirmation before online or clinic pickup fulfillment.', 2],

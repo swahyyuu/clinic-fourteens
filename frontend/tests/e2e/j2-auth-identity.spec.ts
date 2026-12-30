@@ -99,7 +99,7 @@ test('J2: register -> Mailpit OTP -> login + PIN -> devices -> addresses -> OVO 
 
   const suffix = `${testInfo.project.name}-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
   const email = `j2-${suffix}@clinicfourteens.test`;
-  const password = 'PatientPassword2026';
+  const password = 'PatientPassword#2026';
   const pin = '482910';
 
   const registerPage = new RegisterPage(page);
@@ -143,7 +143,7 @@ test('J2: register -> Mailpit OTP -> login + PIN -> devices -> addresses -> OVO 
   const isMobile = testInfo.project.name === 'mobile-390x844';
   await signOutFromNavbar(page, isMobile);
 
-  await loginPage.loginWithPin(email, pin);
+  await loginPage.loginWithPinChallenge(email, password, pin);
   await page.waitForURL(/\/account\/profile/);
   await expect(page.getByRole('heading', { name: 'J2 Patient Demo' })).toBeVisible();
 

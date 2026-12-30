@@ -69,6 +69,8 @@ export function ProviderLogoSlot({
             alt={entry.label}
             width={width}
             height={height}
+            loading="lazy"
+            decoding="async"
             onError={() => setImageFailed(true)}
             className="h-full w-full object-contain p-0.5"
           />

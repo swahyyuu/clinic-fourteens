@@ -113,7 +113,7 @@ test('landing navbar scroll shadow, BackToTop visibility, and mobile drawer', as
 
   if (testInfo.project.name === 'mobile-390x844') {
     await page.getByRole('button', { name: 'Open menu' }).click();
-    await expect(page.getByRole('link', { name: 'Catalog' }).last()).toBeVisible();
+    await expect(page.getByRole('button', { name: /Pharmacy Drugs/i }).last()).toBeVisible();
     await assertNoOverflow(page);
     await page.getByRole('button', { name: 'Close menu' }).click();
     await expect(page.getByRole('button', { name: 'Open menu' })).toBeVisible();

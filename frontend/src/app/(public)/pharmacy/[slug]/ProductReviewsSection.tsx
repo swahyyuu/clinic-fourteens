@@ -11,7 +11,6 @@ import {
   CheckCircle2,
   Clock,
   EyeOff,
-  Loader2,
   ShieldAlert,
   ShieldCheck,
   Star,
@@ -20,7 +19,8 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { EmptyState, ApiErrorBanner } from '@/components/ui/UiStates';
+import { LazySection } from '@/components/ui/LazySection';
+import { ApiErrorBanner, EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import type {
   ProductReviewItem,
@@ -141,6 +141,7 @@ export function ProductReviewsSection({
 
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const [sectionNearViewport, setSectionNearViewport] = useState(initialUser !== undefined);
 
   useEffect(() => {
     if (initialUser !== undefined) return;
@@ -186,11 +187,11 @@ export function ProductReviewsSection({
     [productSlug],
   );
 
-  // Refresh viewer-specific fields (owner pending media + viewerHasVotedHelpful) once signed in
+  // Refresh viewer-specific fields (owner pending media + viewerHasVotedHelpful) once near viewport & signed in
   useEffect(() => {
-    if (!authLoaded || !user || initialUser !== undefined) return;
+    if (!authLoaded || !user || initialUser !== undefined || !sectionNearViewport) return;
     void fetchReviews({ filters: appliedFilters, sortValue: sort, pageNum: page });
-  }, [authLoaded, user?.id]);
+  }, [authLoaded, user?.id, sectionNearViewport]);
 
   useEffect(() => {
     if (!lightbox) return;
@@ -342,7 +343,7 @@ export function ProductReviewsSection({
   }, [appliedFilters, fetchReviews, sort]);
 
   return (
-    <section aria-labelledby="product-review-heading" className="mt-8">
+    <section id="product-review" aria-labelledby="product-review-heading" className="mt-8">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2
           id="product-review-heading"
@@ -354,6 +355,18 @@ export function ProductReviewsSection({
           {summary.totalReviews} verified {summary.totalReviews === 1 ? 'review' : 'reviews'}
         </span>
       </div>
+
+      <LazySection
+        anchorId="product-review-body"
+        onVisible={() => setSectionNearViewport(true)}
+        fallback={
+          <div className="mt-4 space-y-4">
+            <LoadingSkeleton heightClass="h-36" label="Loading product review summary" />
+            <LoadingSkeleton heightClass="h-28" label="Loading review filters" />
+            <LoadingSkeleton heightClass="h-32" label="Loading product reviews" />
+          </div>
+        }
+      >
 
       {/* Summary header: avg rating, total, Customer Satisfaction %, 1..5 distribution bars */}
       <div className="mt-4 rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card sm:p-6">
@@ -611,9 +624,10 @@ export function ProductReviewsSection({
       {/* Review Cards */}
       <div className="mt-4">
         {loading ? (
-          <div className="flex items-center justify-center rounded-lg border border-cf-border bg-cf-surface p-8 text-sm text-cf-muted">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin text-cf-navy" aria-hidden="true" />
-            <span>Loading reviews...</span>
+          <div className="space-y-3" role="status" aria-busy="true" aria-label="Loading reviews">
+            <span className="sr-only">Loading reviews</span>
+            <LoadingSkeleton heightClass="h-32" label="Loading review card" />
+            <LoadingSkeleton heightClass="h-32" label="Loading review card" />
           </div>
         ) : reviews.length > 0 ? (
           <ul className="space-y-3" aria-label="Customer reviews">
@@ -694,6 +708,8 @@ export function ProductReviewsSection({
                             alt={`Review photo ${idx + 1} by ${rev.reviewerName}`}
                             width={96}
                             height={96}
+                            loading="lazy"
+                            decoding="async"
                             className="h-24 w-24 object-cover"
                           />
                         </button>
@@ -779,6 +795,7 @@ export function ProductReviewsSection({
           </div>
         </div>
       ) : null}
+      </LazySection>
 
       {/* Accessible Photo Lightbox */}
       {lightbox ? (

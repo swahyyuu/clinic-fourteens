@@ -14,7 +14,10 @@ import { notFound } from 'next/navigation';
 import { DoctorAvatar3D } from '@/components/ui/DoctorAvatar3D';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
+import { LazySection } from '@/components/ui/LazySection';
 import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
+import { LoadingSkeleton } from '@/components/ui/UiStates';
 import { WibFeeTooltip } from '@/components/ui/WibFeeTooltip';
 import { fetchServerPublicJson, type PublicDoctorDetail } from '@/lib/public-api';
 import { getServerCookieHeader } from '@/lib/server-auth';
@@ -282,28 +285,35 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
           </h2>
         </div>
 
-        {experiences.length === 0 ? (
-          <p className="mt-3 text-sm text-cf-muted">
-            Work experience history has not been listed yet.
-          </p>
-        ) : (
-          <ol className="mt-5 space-y-4">
-            {experiences.map((exp) => (
-              <li
-                key={exp.id}
-                className="relative flex flex-col justify-between gap-1 rounded-md border border-cf-border bg-white p-4 sm:flex-row sm:items-center"
-              >
-                <div>
-                  <p className="font-display text-sm font-semibold text-cf-ink">{exp.roleTitle}</p>
-                  <p className="text-sm text-cf-navy">{exp.institution}</p>
-                </div>
-                <span className="inline-flex w-fit items-center rounded-pill bg-cf-cyan px-3 py-1 font-mono text-xs font-semibold text-cf-navy tabular-nums">
-                  {exp.startYear} – {exp.endYear === null ? 'Present' : exp.endYear}
-                </span>
-              </li>
-            ))}
-          </ol>
-        )}
+        <LazySection
+          anchorId="experience"
+          className="mt-5"
+          fallback={<LoadingSkeleton heightClass="h-32" label="Loading work experience" />}
+        >
+          {experiences.length === 0 ? (
+            <p className="text-sm text-cf-muted">
+              Work experience history has not been listed yet.
+            </p>
+          ) : (
+            <ol className="space-y-4">
+              {experiences.map((exp, idx) => (
+                <li key={exp.id}>
+                  <ScrollReveal3D index={idx}>
+                    <div className="cf-card-interactive relative flex flex-col justify-between gap-1 rounded-md border border-cf-border bg-white p-4 hover:border-cf-border-strong sm:flex-row sm:items-center">
+                      <div>
+                        <p className="font-display text-sm font-semibold text-cf-ink">{exp.roleTitle}</p>
+                        <p className="text-sm text-cf-navy">{exp.institution}</p>
+                      </div>
+                      <span className="inline-flex w-fit items-center rounded-pill bg-cf-cyan px-3 py-1 font-mono text-xs font-semibold text-cf-navy tabular-nums">
+                        {exp.startYear} – {exp.endYear === null ? 'Present' : exp.endYear}
+                      </span>
+                    </div>
+                  </ScrollReveal3D>
+                </li>
+              ))}
+            </ol>
+          )}
+        </LazySection>
       </section>
     </div>
   );

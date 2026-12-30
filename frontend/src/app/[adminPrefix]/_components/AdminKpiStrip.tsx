@@ -55,9 +55,9 @@ export function AdminKpiStrip({ items }: { items: readonly AdminKpiItem[] }) {
         return (
           <div
             key={item.id}
-            className={`relative rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card ${
+            className={`cf-card-interactive relative h-full rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card ${
               item.onFilter
-                ? 'cursor-pointer transition-colors duration-micro hover:border-cf-border-strong'
+                ? 'cursor-pointer hover:border-cf-border-strong'
                 : ''
             }`}
             onClick={item.onFilter}

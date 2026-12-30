@@ -539,4 +539,61 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
       viewerHasVotedHelpful: false,
     });
   });
+
+  it('accepts a valid ISO BMFF ftyp MP4 larger than global 5 MB default (6.5 MB <= 15 MB per-route limit) and cleans up storage object', async () => {
+    const oi = await createCompletedOrderItem(budi);
+    const largeMp4 = makeMp4Bytes(Math.floor(6.5 * 1024 * 1024));
+    expect(largeMp4.byteLength).toBeGreaterThan(5 * 1024 * 1024);
+    expect(largeMp4.byteLength).toBeLessThanOrEqual(15 * 1024 * 1024);
+
+    const form = buildMultipartForm(
+      {
+        rating: '5',
+        topic: 'PACKAGING',
+        comment: 'Integration test verifying 6.5 MB MP4 multipart override succeeds.',
+      },
+      [
+        {
+          name: 'video',
+          filename: 'large-unbox.mp4',
+          contentType: 'video/mp4',
+          data: largeMp4,
+        },
+      ],
+    );
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/api/account/orders/${oi.orderId}/items/${oi.orderItemId}/review`,
+      headers: {
+        cookie: cookieHeader(budi.cookies),
+        'x-csrf-token': budi.csrf,
+        'content-type': form.contentType,
+      },
+      payload: form.payload,
+    });
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as {
+      id: string;
+      mediaModerationStatus: string;
+      mediaItems: Array<{ type: string; sizeBytes: number; url: string }>;
+    };
+    createdReviewIds.push(body.id);
+    expect(body.mediaModerationStatus).toBe('PENDING');
+    expect(body.mediaItems).toHaveLength(1);
+    expect(body.mediaItems[0]!.type).toBe('video');
+    expect(body.mediaItems[0]!.sizeBytes).toBe(largeMp4.byteLength);
+
+    const dbRow = await adminDb.query<{ media_items: Array<{ objectKey: string }> }>(
+      `SELECT media_items FROM product_reviews WHERE id = $1`,
+      [body.id],
+    );
+    const objectKey = dbRow.rows[0]!.media_items[0]!.objectKey;
+    expect(objectKey).toMatch(/^review-private\/[0-9a-f-]+\.mp4$/);
+
+    // Clean up uploaded object from private media storage
+    const { createMediaStorageAdapter } = await import('../../src/adapters/media-storage.adapter.js');
+    const storage = createMediaStorageAdapter();
+    await storage.deleteObject(objectKey);
+  });
 });

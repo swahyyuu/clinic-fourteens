@@ -180,7 +180,7 @@ describe('Wave rc1-3 Storefront Navbar, Footer, Landing, Guides, FAQ & Health Ar
 
   it('updates Landing page: Pharmacy Drugs heading, no Inspect button, clickable drug titles, no hover:underline, landing-page/*.webp', () => {
     const landingSrc = fs.readFileSync(
-      path.resolve(FRONTEND_ROOT, 'src/app/(public)/page.tsx'),
+      path.resolve(FRONTEND_ROOT, 'src/app/(public)/(home)/page.tsx'),
       'utf8',
     );
     expect(landingSrc).not.toContain('Top-Rated OTC Pharmacy');

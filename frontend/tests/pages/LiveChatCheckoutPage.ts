@@ -12,7 +12,7 @@ export class LiveChatCheckoutPage {
     const url = qs.toString() ? `/consultations/new?${qs.toString()}` : '/consultations/new';
     await this.page.goto(url);
     await expect(
-      this.page.getByRole('heading', { name: /Start 15-Minute Specialist Live Chat/i }),
+      this.page.getByRole('heading', { name: /Start 15-Minute Specialist Live Consultation/i }),
     ).toBeVisible();
   }
 
@@ -21,7 +21,7 @@ export class LiveChatCheckoutPage {
   }
 
   async proceedAndConfirmPaidFinality(): Promise<void> {
-    await this.page.getByRole('button', { name: /Proceed to Live Chat Payment/i }).click();
+    await this.page.getByRole('button', { name: /Proceed to Live Consultation Payment/i }).click();
     const dialog = this.page.getByRole('dialog');
     await expect(dialog).toBeVisible();
     await expect(dialog).toContainText(/cannot be cancelled or refunded/i);

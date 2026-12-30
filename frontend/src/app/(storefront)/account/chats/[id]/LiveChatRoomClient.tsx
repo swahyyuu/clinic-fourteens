@@ -711,7 +711,7 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
                                   data-receipt-state="read"
                                   aria-label={`Read at ${msg.readAt}`}
                                   title={`Read (${msg.readAt})`}
-                                  className="inline-flex items-center gap-0.5 font-semibold text-[#15803D]"
+                                  className="inline-flex items-center gap-0.5 font-semibold text-[#14532D]"
                                 >
                                   <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
                                   <span>Read</span>

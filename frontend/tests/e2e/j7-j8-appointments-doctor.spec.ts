@@ -215,7 +215,7 @@ test.describe.serial('Journeys J7 & J8: Busy Cap + Doctor Online Alert & 30-Min 
 
     await custPage.goto('/doctors');
     await custPage.getByTestId(`notify-online-btn-${drAndiId}`).waitFor({ state: 'visible' });
-    await expect(custPage.getByRole('button', { name: /Chat Busy \(5\/5\)/i })).toBeDisabled();
+    await expect(custPage.getByRole('button', { name: /Busy \(5\/5\)/i })).toBeDisabled();
     await custPage.getByTestId(`notify-online-btn-${drAndiId}`).click();
     await expect(custPage.getByTestId(`notify-online-btn-${drAndiId}`)).toHaveAttribute(
       'aria-pressed',

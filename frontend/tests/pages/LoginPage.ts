@@ -10,18 +10,17 @@ export class LoginPage {
   }
 
   async loginWithPassword(email: string, password: string): Promise<void> {
-    await this.page.getByRole('tab', { name: /Email & Password/i }).click();
     await this.page.getByLabel('Email address').fill(email);
     await this.page.getByLabel('Password', { exact: true }).fill(password);
     await waitForE2eLoginSlot();
     await this.page.getByRole('button', { name: /^Sign In$/i }).click();
   }
 
-  async loginWithPin(email: string, pin: string): Promise<void> {
-    await this.page.getByRole('tab', { name: /6-Digit PIN/i }).click();
-    await this.page.getByLabel('Email address').fill(email);
-    await this.page.getByLabel('6-digit login PIN').fill(pin);
-    await waitForE2eLoginSlot();
-    await this.page.getByRole('button', { name: /Sign In with PIN/i }).click();
+  async loginWithPinChallenge(email: string, password: string, pin: string): Promise<void> {
+    await this.loginWithPassword(email, password);
+    const pinInput = this.page.getByLabel(/6-digit/i);
+    await expect(pinInput).toBeVisible();
+    await pinInput.fill(pin);
+    await this.page.getByRole('button', { name: /Verify PIN|Confirm|Sign In/i }).click();
   }
 }

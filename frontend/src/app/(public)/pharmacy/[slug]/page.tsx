@@ -101,6 +101,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
                 <img
                   src={product.imageUrls[0]}
                   alt={`${product.name} package photo`}
+                  decoding="async"
                   className="h-full w-full object-contain p-4"
                 />
               </div>
@@ -111,6 +112,8 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
                       key={url}
                       src={url}
                       alt={`${product.name} gallery photo ${idx + 2}`}
+                      loading="lazy"
+                      decoding="async"
                       className="h-14 w-14 rounded-md border border-cf-border bg-cf-surface object-cover"
                     />
                   ))}

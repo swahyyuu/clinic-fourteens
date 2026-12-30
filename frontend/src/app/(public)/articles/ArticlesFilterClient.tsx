@@ -10,10 +10,11 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 import {
   ApiErrorBanner,
   EmptyState,
-  LoadingSkeleton,
+  SkeletonCardGrid,
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
 import { formatWibDate, type ArticlesListResponse } from '@/lib/public-api';
@@ -544,11 +545,12 @@ export function ArticlesFilterClient({
           onRetry={() => void loadArticles(category, query, appliedFacets, page)}
         />
       ) : loading ? (
-        <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3">
-          <LoadingSkeleton heightClass="h-52" label="Loading health article" />
-          <LoadingSkeleton heightClass="h-52" label="Loading health article" />
-          <LoadingSkeleton heightClass="h-52" label="Loading health article" />
-        </div>
+        <SkeletonCardGrid
+          count={4}
+          colsClass="grid-cols-1 gap-5 md:grid-cols-2"
+          cardHeightClass="h-52"
+          label="Loading health articles"
+        />
       ) : !data || data.items.length === 0 ? (
         <EmptyState
           title="No published articles match your filter"
@@ -576,10 +578,10 @@ export function ArticlesFilterClient({
       ) : (
         <>
           <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-            {data.items.map((article) => (
+            {data.items.map((article, idx) => (
+              <ScrollReveal3D key={article.id} index={idx}>
               <article
-                key={article.id}
-                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav"
+                className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-cf-muted">
                   <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 font-semibold text-cf-navy">
@@ -618,6 +620,7 @@ export function ArticlesFilterClient({
                   <span>{formatWibDate(article.publishedAt)}</span>
                 </div>
               </article>
+              </ScrollReveal3D>
             ))}
           </div>
 

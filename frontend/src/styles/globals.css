@@ -201,3 +201,45 @@ body {
   }
 }
 
+/* Wave rc1-7: GPU-composited 3D scroll-reveal & smooth interactive transitions */
+.cf-reveal-3d {
+  opacity: 0;
+  transform: perspective(1000px) translate3d(0, 18px, 0) rotateX(4deg) scale(0.985);
+  transform-origin: center top;
+  transition:
+    opacity var(--dur-panel) var(--ease-clinical),
+    transform var(--dur-panel) var(--ease-clinical);
+  will-change: opacity, transform;
+}
+
+.cf-reveal-3d--visible {
+  opacity: 1;
+  transform: none;
+  will-change: auto;
+}
+
+.cf-card-interactive {
+  transition:
+    transform var(--dur-micro) var(--ease-clinical),
+    box-shadow var(--dur-micro) var(--ease-clinical),
+    border-color var(--dur-micro) var(--ease-clinical),
+    opacity var(--dur-micro) var(--ease-clinical);
+}
+
+.cf-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+@media (prefers-reduced-motion: reduce), print {
+  .cf-reveal-3d {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    transition-delay: 0ms !important;
+    will-change: auto !important;
+  }
+  .cf-card-interactive:hover {
+    transform: none !important;
+  }
+}
+
