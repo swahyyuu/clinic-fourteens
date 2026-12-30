@@ -1,0 +1,192 @@
+'use client';
+
+import { formatIdr } from '@clinic-fourteens/shared';
+import { ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
+import Link from 'next/link';
+import { useState } from 'react';
+import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { ApiErrorBanner, LoadingSkeleton } from '@/components/ui/UiStates';
+import { apiRequest } from '@/lib/auth-api';
+import type {
+  RecommendedSpecialist,
+  RecommendedSpecialistPagination,
+} from '@/lib/pharmacy-api';
+
+interface ConsultSpecialistSectionProps {
+  productId: string;
+  productSlug: string;
+  productName: string;
+  isObatKeras: boolean;
+  initialDoctors: RecommendedSpecialist[];
+  initialPagination: RecommendedSpecialistPagination;
+}
+
+export function ConsultSpecialistSection({
+  productId,
+  productSlug,
+  productName,
+  isObatKeras,
+  initialDoctors,
+  initialPagination,
+}: ConsultSpecialistSectionProps) {
+  const [doctors, setDoctors] = useState<RecommendedSpecialist[]>(initialDoctors);
+  const [pagination, setPagination] = useState<RecommendedSpecialistPagination>(initialPagination);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  if (initialPagination.totalItems === 0 && doctors.length === 0) {
+    return null;
+  }
+
+  const loadPage = async (nextPage: number) => {
+    setLoading(true);
+    setError(null);
+    const res = await apiRequest<{
+      items: RecommendedSpecialist[];
+      pagination: RecommendedSpecialistPagination;
+    }>(
+      `/api/public/pharmacy/${encodeURIComponent(productSlug)}/doctors?page=${nextPage}&pageSize=${pagination.pageSize}`,
+    );
+    setLoading(false);
+    if (!res.ok || !res.data) {
+      setError(res.message ?? 'Unable to load specialists right now.');
+      return;
+    }
+    setDoctors(res.data.items);
+    setPagination(res.data.pagination);
+  };
+
+  return (
+    <section
+      id="consult-specialist"
+      aria-labelledby="consult-specialist-heading"
+      className="mt-8 rounded-lg border border-cf-border bg-white p-6 shadow-card"
+    >
+      <div>
+        <h2
+          id="consult-specialist-heading"
+          className="font-display text-lg font-bold text-cf-danger"
+        >
+          Consult Specialist
+        </h2>
+        <p className="mt-1 text-xs text-cf-muted">
+          Speak with a licensed specialist about {productName}
+          {isObatKeras ? ' to receive a doctor-signed E-Prescription if clinically appropriate.' : '.'}
+        </p>
+      </div>
+
+      {error ? (
+        <div className="mt-4">
+          <ApiErrorBanner message={error} onRetry={() => void loadPage(pagination.page)} />
+        </div>
+      ) : loading ? (
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <LoadingSkeleton heightClass="h-32" label="Loading recommended specialist" />
+          <LoadingSkeleton heightClass="h-32" label="Loading recommended specialist" />
+        </div>
+      ) : (
+        <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          {doctors.map((doc) => {
+            const consultType = isObatKeras ? 'OBAT_KERAS_PRODUCT' : 'GENERAL';
+            return (
+              <div
+                key={doc.doctorId}
+                className="flex flex-col justify-between gap-3 rounded-lg border border-cf-border bg-cf-surface p-4"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <Link
+                      href={`/doctors/${doc.doctorId}`}
+                      className="font-display text-base font-semibold text-cf-ink hover:text-cf-navy"
+                    >
+                      {doc.fullName}
+                    </Link>
+                    <p className="text-xs text-cf-muted">{doc.specialty.name}</p>
+                  </div>
+                  <DoctorStatusBadge
+                    status={doc.availabilityStatus}
+                    activeChatCount={doc.activeChatCount}
+                    maxActiveChats={doc.maxActiveChats}
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-cf-border pt-3">
+                  <div>
+                    <p className="text-[11px] font-medium text-cf-muted">
+                      {isObatKeras ? 'Obat Keras Consult Rate' : 'Live Consultation Rate'}
+                    </p>
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-mono text-sm font-bold text-cf-ink tabular-nums">
+                        {formatIdr(isObatKeras ? doc.obatKerasChatFeeIdr : doc.generalChatFeeIdr)}
+                      </span>
+                      {isObatKeras && BigInt(doc.obatKerasChatFeeIdr) < BigInt(doc.generalChatFeeIdr) ? (
+                        <span className="font-mono text-xs text-cf-muted line-through tabular-nums">
+                          {formatIdr(doc.generalChatFeeIdr)}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Link
+                      href={`/doctors/${doc.doctorId}`}
+                      className="rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60"
+                    >
+                      View Profile
+                    </Link>
+                    {doc.availabilityStatus === 'BUSY' || doc.availabilityStatus === 'OFFLINE' ? (
+                      <button
+                        type="button"
+                        disabled
+                        className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-semibold text-cf-muted"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{doc.availabilityStatus === 'BUSY' ? 'Busy (5/5)' : 'Offline'}</span>
+                      </button>
+                    ) : (
+                      <Link
+                        href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&type=${consultType}&productId=${encodeURIComponent(productId)}`}
+                        className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                      >
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Consult</span>
+                      </Link>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {pagination.totalPages > 1 ? (
+        <nav
+          aria-label="Recommended specialists pagination"
+          className="mt-5 flex items-center justify-center gap-2"
+        >
+          <button
+            type="button"
+            disabled={loading || pagination.page <= 1}
+            onClick={() => void loadPage(pagination.page - 1)}
+            className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Previous</span>
+          </button>
+          <span className="px-2 font-mono text-xs text-cf-muted tabular-nums">
+            Page {pagination.page} of {pagination.totalPages}
+          </span>
+          <button
+            type="button"
+            disabled={loading || pagination.page >= pagination.totalPages}
+            onClick={() => void loadPage(pagination.page + 1)}
+            className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            <span>Next</span>
+            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </nav>
+      ) : null}
+    </section>
+  );
+}

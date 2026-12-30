@@ -1,6 +1,8 @@
 import {
   DRUG_CLASSIFICATIONS,
   isValidPublicMediaKey,
+  productDoctorsQuerySchema,
+  publicPharmacyQuerySchema,
   resolvePublicMediaUrl,
   type DrugClassification,
 } from '@clinic-fourteens/shared';
@@ -35,28 +37,6 @@ const slugSchema = z
   .min(1)
   .max(160)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/);
-
-const nonNegIntStringSchema = z
-  .union([z.string(), z.number()])
-  .transform((val) => String(val).trim())
-  .refine((val) => /^[0-9]+$/.test(val), 'Price filter must be a non-negative integer')
-  .transform((val) => BigInt(val));
-
-const pharmacyQuerySchema = z.object({
-  q: z.string().trim().max(100).optional(),
-  category: z.string().trim().max(80).optional(),
-  classification: z.union([z.string(), z.array(z.string())]).optional(),
-  dosageForm: z.union([z.string(), z.array(z.string())]).optional(),
-  inStock: z
-    .enum(['true', 'false', '1', '0'])
-    .optional()
-    .transform((v) => v === 'true' || v === '1'),
-  minPriceIdr: nonNegIntStringSchema.optional(),
-  maxPriceIdr: nonNegIntStringSchema.optional(),
-  sort: z.enum(['relevance', 'price_asc', 'price_desc', 'top_rated']).default('relevance'),
-  page: z.coerce.number().int().min(1).max(1000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(24).default(12),
-});
 
 const wishlistAddBodySchema = z
   .object({
@@ -379,228 +359,95 @@ async function buildCartPayload(userId: string) {
 
 export async function pharmacyOrdersRoutes(app: FastifyInstance) {
   // -------------------------------------------------------------------------
-  // 1. Public Pharmacy Catalog (FR-15)
+  // 1. Public Pharmacy Catalog (FR-15 / Wave rc1-4)
   // -------------------------------------------------------------------------
-  app.get(
-    '/api/public/pharmacy',
-    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
-    async (req, reply) => {
-      const parsed = pharmacyQuerySchema.safeParse(req.query);
-      if (!parsed.success) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: parsed.error.issues[0]?.message ?? 'Invalid catalog query parameters',
-        });
-      }
-
-      const { q, category, inStock, minPriceIdr, maxPriceIdr, sort, page, pageSize } = parsed.data;
-      const requestedClasses = parseCsvParam(parsed.data.classification)
-        .map((c) => c.toUpperCase())
-        .filter((c) => VALID_CLASS_SET.has(c));
-      const requestedForms = parseCsvParam(parsed.data.dosageForm).map((f) => f.toLowerCase());
-
-      if (minPriceIdr !== undefined && maxPriceIdr !== undefined && minPriceIdr > maxPriceIdr) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: 'Minimum price cannot exceed maximum price.',
-        });
-      }
-
-      const todayWib = getWibClock().dateIso;
-      const conditions: string[] = [`p.status = 'PUBLISHED'`];
-      const values: unknown[] = [todayWib];
-
-      if (q) {
-        values.push(`%${q}%`);
-        const idx = values.length;
-        conditions.push(
-          `(p.name ILIKE $${idx} OR p.active_ingredients ILIKE $${idx} OR p.target_symptoms ILIKE $${idx} OR TRIM(p.bpom_nie) ILIKE $${idx} OR m.company_name ILIKE $${idx})`,
-        );
-      }
-      if (category && category.toLowerCase() !== 'all') {
-        values.push(category.toLowerCase());
-        conditions.push(`LOWER(c.slug) = $${values.length}`);
-      }
-      if (requestedClasses.length > 0) {
-        values.push(requestedClasses);
-        conditions.push(`dc.code::text = ANY($${values.length}::text[])`);
-      }
-      if (requestedForms.length > 0) {
-        values.push(requestedForms);
-        conditions.push(
-          `(LOWER(TRIM(df.bpom_code)) = ANY($${values.length}::text[]) OR LOWER(df.name) = ANY($${values.length}::text[]))`,
-        );
-      }
-      if (minPriceIdr !== undefined) {
-        values.push(minPriceIdr.toString());
-        conditions.push(`p.price_idr >= $${values.length}::bigint`);
-      }
-      if (maxPriceIdr !== undefined) {
-        values.push(maxPriceIdr.toString());
-        conditions.push(`p.price_idr <= $${values.length}::bigint`);
-      }
-      if (inStock) {
-        conditions.push(`COALESCE(fefo.available_stock, 0) > 0`);
-      }
-
-      let orderBy = `CASE dc.code WHEN 'OBAT_BEBAS' THEN 0 WHEN 'OBAT_BEBAS_TERBATAS' THEN 1 ELSE 2 END ASC, p.avg_rating DESC, p.name ASC`;
-      if (sort === 'price_asc') orderBy = `p.price_idr ASC, p.name ASC`;
-      else if (sort === 'price_desc') orderBy = `p.price_idr DESC, p.name ASC`;
-      else if (sort === 'top_rated') orderBy = `p.avg_rating DESC, p.review_count DESC, p.name ASC`;
-
-      const fromJoin = `
-        FROM products p
-        JOIN medicine_categories c ON c.id = p.category_id
-        JOIN drug_classifications dc ON dc.id = p.classification_id
-        JOIN dosage_forms df ON df.id = p.dosage_form_id
-        JOIN manufacturers m ON m.id = p.manufacturer_id
-        LEFT JOIN LATERAL (
-          SELECT
-            SUM(b.quantity - b.reserved_quantity) AS available_stock,
-            (ARRAY_AGG(b.batch_lot_code ORDER BY b.expiry_date ASC, b.id ASC))[1] AS earliest_lot,
-            MIN(b.expiry_date) AS earliest_expiry
-          FROM product_batches b
-          WHERE b.product_id = p.id
-            AND b.expiry_date > $1::date
-            AND (b.quantity - b.reserved_quantity) > 0
-        ) fefo ON true
-        WHERE ${conditions.join(' AND ')}`;
-
-      const countRes = await pool.query<{ total: string }>(`SELECT COUNT(*)::text AS total ${fromJoin}`, values);
-      const total = Number(countRes.rows[0]?.total ?? 0);
-      const totalPages = Math.max(1, Math.ceil(total / pageSize));
-      const offset = (page - 1) * pageSize;
-
-      const listValues = [...values, pageSize, offset];
-      const [itemsRes, catFacetsRes, classFacetsRes, formFacetsRes] = await Promise.all([
-        pool.query<{
-          id: string;
-          slug: string;
-          name: string;
-          price_idr: string;
-          bpom_nie: string;
-          cpob_cert_ref: string;
-          image_media_keys: string[];
-          avg_rating: string;
-          review_count: number;
-          category_slug: string;
-          category_name: string;
-          class_code: DrugClassification;
-          class_label: string;
-          dosage_form_code: string;
-          dosage_form_name: string;
-          manufacturer_name: string;
-          manufacturer_city: string;
-          manufacturer_country: string;
-          available_stock: string;
-          earliest_lot: string | null;
-          earliest_expiry: string | Date | null;
-        }>(
-          `SELECT
-             p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref, p.image_media_keys,
-             p.avg_rating::text, p.review_count,
-             c.slug AS category_slug, c.name AS category_name,
-             dc.code AS class_code, dc.display_name AS class_label,
-             df.bpom_code AS dosage_form_code, df.name AS dosage_form_name,
-             m.company_name AS manufacturer_name, m.city AS manufacturer_city, m.country AS manufacturer_country,
-             COALESCE(fefo.available_stock, 0)::text AS available_stock,
-             fefo.earliest_lot,
-             fefo.earliest_expiry
-           ${fromJoin}
-           ORDER BY ${orderBy}
-           LIMIT $${listValues.length - 1} OFFSET $${listValues.length}`,
-          listValues,
-        ),
-        pool.query<{ slug: string; name: string }>(
-          `SELECT slug, name FROM medicine_categories WHERE is_active = true ORDER BY name ASC`,
-        ),
-        pool.query<{ code: DrugClassification; display_name: string }>(
-          `SELECT code, display_name FROM drug_classifications ORDER BY CASE code WHEN 'OBAT_BEBAS' THEN 0 WHEN 'OBAT_BEBAS_TERBATAS' THEN 1 ELSE 2 END ASC`,
-        ),
-        pool.query<{ bpom_code: string; name: string }>(
-          `SELECT bpom_code, name FROM dosage_forms WHERE is_active = true ORDER BY name ASC`,
-        ),
-      ]);
-
-      return reply.code(200).send({
-        items: itemsRes.rows.map((p) => {
-          const availableStock = Number(p.available_stock ?? 0);
-          return {
-            id: p.id,
-            slug: p.slug,
-            name: p.name,
-            priceIdr: String(p.price_idr),
-            bpomNie: p.bpom_nie.trim(),
-            bpomVerified: true,
-            cpobCertRef: p.cpob_cert_ref,
-            imageUrls: toProductImageUrls(p.image_media_keys),
-            avgRating: Number(p.avg_rating),
-            reviewCount: p.review_count,
-            category: { slug: p.category_slug, name: p.category_name },
-            classification: { code: p.class_code, label: p.class_label },
-            dosageForm: { bpomCode: p.dosage_form_code.trim(), name: p.dosage_form_name },
-            manufacturer: {
-              companyName: p.manufacturer_name,
-              city: p.manufacturer_city,
-              country: p.manufacturer_country,
-            },
-            isObatKeras: p.class_code === 'OBAT_KERAS',
-            isObatTerbatas: p.class_code === 'OBAT_BEBAS_TERBATAS',
-            availableStock,
-            inStock: availableStock > 0,
-            earliestLotCode: p.earliest_lot,
-            earliestExpiryDate: p.earliest_expiry ? formatDateOnly(p.earliest_expiry) : null,
-          };
-        }),
-        facets: {
-          categories: catFacetsRes.rows,
-          classifications: classFacetsRes.rows.map((c) => ({
-            code: c.code,
-            label: c.display_name,
-          })),
-          dosageForms: formFacetsRes.rows.map((f) => ({
-            bpomCode: f.bpom_code.trim(),
-            name: f.name,
-          })),
-        },
-        pagination: { page, pageSize, total, totalPages },
+  const handlePublicCatalogList = async (req: FastifyRequest, reply: FastifyReply) => {
+    const parsed = publicPharmacyQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid catalog query parameters',
       });
-    },
-  );
+    }
 
-  // -------------------------------------------------------------------------
-  // 2. Public Pharmacy Product Detail (FR-16, FR-17)
-  // -------------------------------------------------------------------------
-  app.get(
-    '/api/public/pharmacy/:slug',
-    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
-    async (req, reply) => {
-      const params = req.params as { slug?: string };
-      const parsedSlug = slugSchema.safeParse(params.slug);
-      if (!parsedSlug.success) {
-        return sendUniformNotFound(reply);
-      }
+    const { q, category, inStock, minPriceIdr, maxPriceIdr, sort, page, pageSize } = parsed.data;
+    const requestedClasses = parseCsvParam(parsed.data.classification)
+      .map((c) => c.toUpperCase())
+      .filter((c) => VALID_CLASS_SET.has(c));
+    const requestedForms = parseCsvParam(parsed.data.dosageForm).map((f) => f.toLowerCase());
 
-      const now = new Date();
-      const todayWib = getWibClock(now).dateIso;
+    const todayWib = getWibClock().dateIso;
+    const conditions: string[] = [`p.status = 'PUBLISHED'`];
+    const values: unknown[] = [todayWib];
 
-      const prodRes = await pool.query<{
+    if (q) {
+      values.push(`%${q}%`);
+      const idx = values.length;
+      conditions.push(
+        `(p.name ILIKE $${idx} OR p.active_ingredients ILIKE $${idx} OR p.target_symptoms ILIKE $${idx} OR TRIM(p.bpom_nie) ILIKE $${idx} OR m.company_name ILIKE $${idx})`,
+      );
+    }
+    if (category && category.toLowerCase() !== 'all') {
+      values.push(category.toLowerCase());
+      conditions.push(`LOWER(c.slug) = $${values.length}`);
+    }
+    if (requestedClasses.length > 0) {
+      values.push(requestedClasses);
+      conditions.push(`dc.code::text = ANY($${values.length}::text[])`);
+    }
+    if (requestedForms.length > 0) {
+      values.push(requestedForms);
+      conditions.push(
+        `(LOWER(TRIM(df.bpom_code)) = ANY($${values.length}::text[]) OR LOWER(df.name) = ANY($${values.length}::text[]))`,
+      );
+    }
+    if (minPriceIdr !== undefined) {
+      values.push(minPriceIdr.toString());
+      conditions.push(`p.price_idr >= $${values.length}::bigint`);
+    }
+    if (maxPriceIdr !== undefined) {
+      values.push(maxPriceIdr.toString());
+      conditions.push(`p.price_idr <= $${values.length}::bigint`);
+    }
+    if (inStock) {
+      conditions.push(`COALESCE(fefo.available_stock, 0) > 0`);
+    }
+
+    let orderBy = `CASE dc.code WHEN 'OBAT_BEBAS' THEN 0 WHEN 'OBAT_BEBAS_TERBATAS' THEN 1 ELSE 2 END ASC, p.avg_rating DESC, p.name ASC`;
+    if (sort === 'price_asc') orderBy = `p.price_idr ASC, p.name ASC`;
+    else if (sort === 'price_desc') orderBy = `p.price_idr DESC, p.name ASC`;
+    else if (sort === 'top_rated') orderBy = `p.avg_rating DESC, p.review_count DESC, p.name ASC`;
+
+    const fromJoin = `
+      FROM products p
+      JOIN medicine_categories c ON c.id = p.category_id
+      JOIN drug_classifications dc ON dc.id = p.classification_id
+      JOIN dosage_forms df ON df.id = p.dosage_form_id
+      JOIN manufacturers m ON m.id = p.manufacturer_id
+      LEFT JOIN LATERAL (
+        SELECT
+          SUM(b.quantity - b.reserved_quantity) AS available_stock
+        FROM product_batches b
+        WHERE b.product_id = p.id
+          AND b.expiry_date > $1::date
+          AND (b.quantity - b.reserved_quantity) > 0
+      ) fefo ON true
+      WHERE ${conditions.join(' AND ')}`;
+
+    const countRes = await pool.query<{ total: string }>(`SELECT COUNT(*)::text AS total ${fromJoin}`, values);
+    const total = Number(countRes.rows[0]?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const offset = (page - 1) * pageSize;
+
+    const listValues = [...values, pageSize, offset];
+    const [itemsRes, catFacetsRes, classFacetsRes, formFacetsRes, priceBoundsRes] = await Promise.all([
+      pool.query<{
         id: string;
         slug: string;
         name: string;
         price_idr: string;
-        recommended_spec_id: string | null;
         bpom_nie: string;
-        bpom_issue_date: string | Date;
-        bpom_valid_until: string | Date;
         cpob_cert_ref: string;
-        active_ingredients: string;
-        indications: string;
-        target_symptoms: string;
-        dosage_administration: string;
-        contraindications: string;
-        side_effects: string;
-        storage_conditions: string;
         image_media_keys: string[];
         avg_rating: string;
         review_count: number;
@@ -613,35 +460,294 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         manufacturer_name: string;
         manufacturer_city: string;
         manufacturer_country: string;
-        manufacturer_notes: string | null;
+        available_stock: string;
       }>(
         `SELECT
-           p.id, p.slug, p.name, p.price_idr::text, p.recommended_spec_id,
-           p.bpom_nie, p.bpom_issue_date, p.bpom_valid_until, p.cpob_cert_ref,
-           p.active_ingredients, p.indications, p.target_symptoms,
-           p.dosage_administration, p.contraindications, p.side_effects, p.storage_conditions, p.image_media_keys,
+           p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref, p.image_media_keys,
            p.avg_rating::text, p.review_count,
            c.slug AS category_slug, c.name AS category_name,
            dc.code AS class_code, dc.display_name AS class_label,
            df.bpom_code AS dosage_form_code, df.name AS dosage_form_name,
-           m.company_name AS manufacturer_name, m.city AS manufacturer_city,
-           m.country AS manufacturer_country, m.default_cpob_notes AS manufacturer_notes
-         FROM products p
-         JOIN medicine_categories c ON c.id = p.category_id
-         JOIN drug_classifications dc ON dc.id = p.classification_id
-         JOIN dosage_forms df ON df.id = p.dosage_form_id
-         JOIN manufacturers m ON m.id = p.manufacturer_id
-         WHERE p.slug = $1 AND p.status = 'PUBLISHED'
-         LIMIT 1`,
-        [parsedSlug.data],
-      );
+           m.company_name AS manufacturer_name, m.city AS manufacturer_city, m.country AS manufacturer_country,
+           COALESCE(fefo.available_stock, 0)::text AS available_stock
+         ${fromJoin}
+         ORDER BY ${orderBy}
+         LIMIT $${listValues.length - 1} OFFSET $${listValues.length}`,
+        listValues,
+      ),
+      pool.query<{ slug: string; name: string }>(
+        `SELECT slug, name FROM medicine_categories WHERE is_active = true ORDER BY name ASC`,
+      ),
+      pool.query<{ code: DrugClassification; display_name: string }>(
+        `SELECT code, display_name FROM drug_classifications ORDER BY CASE code WHEN 'OBAT_BEBAS' THEN 0 WHEN 'OBAT_BEBAS_TERBATAS' THEN 1 ELSE 2 END ASC`,
+      ),
+      pool.query<{ bpom_code: string; name: string }>(
+        `SELECT bpom_code, name FROM dosage_forms WHERE is_active = true ORDER BY name ASC`,
+      ),
+      pool.query<{ min_idr: string; max_idr: string }>(
+        `SELECT COALESCE(MIN(price_idr), 0)::text AS min_idr, COALESCE(MAX(price_idr), 100000)::text AS max_idr
+         FROM products WHERE status = 'PUBLISHED'`,
+      ),
+    ]);
 
-      const p = prodRes.rows[0];
-      if (!p) {
-        return sendUniformNotFound(reply);
-      }
+    const boundsRow = priceBoundsRes.rows[0];
+    return reply.code(200).send({
+      items: itemsRes.rows.map((p) => {
+        const stockAvailable = Number(p.available_stock ?? 0) > 0;
+        return {
+          id: p.id,
+          slug: p.slug,
+          name: p.name,
+          priceIdr: String(p.price_idr),
+          bpomNie: p.bpom_nie.trim(),
+          bpomVerified: true,
+          cpobCertRef: p.cpob_cert_ref,
+          imageUrls: toProductImageUrls(p.image_media_keys),
+          avgRating: Number(p.avg_rating),
+          reviewCount: p.review_count,
+          category: { slug: p.category_slug, name: p.category_name },
+          classification: { code: p.class_code, label: p.class_label },
+          dosageForm: { bpomCode: p.dosage_form_code.trim(), name: p.dosage_form_name },
+          manufacturer: {
+            companyName: p.manufacturer_name,
+            city: p.manufacturer_city,
+            country: p.manufacturer_country,
+          },
+          isObatKeras: p.class_code === 'OBAT_KERAS',
+          isObatTerbatas: p.class_code === 'OBAT_BEBAS_TERBATAS',
+          stockAvailable,
+          inStock: stockAvailable,
+        };
+      }),
+      facets: {
+        categories: catFacetsRes.rows,
+        classifications: classFacetsRes.rows.map((c) => ({
+          code: c.code,
+          label: c.display_name,
+        })),
+        dosageForms: formFacetsRes.rows.map((f) => ({
+          bpomCode: f.bpom_code.trim(),
+          name: f.name,
+        })),
+        priceBounds: {
+          minIdr: boundsRow?.min_idr ?? '0',
+          maxIdr: boundsRow?.max_idr ?? '100000',
+        },
+      },
+      pagination: { page, pageSize, total, totalItems: total, totalPages },
+    });
+  };
 
-      const [stockRes, earliestBatchRes, reviewsRes] = await Promise.all([
+  app.get(
+    '/api/public/pharmacy',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicCatalogList,
+  );
+  app.get(
+    '/api/public/pharmacy/products',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicCatalogList,
+  );
+
+  async function fetchRecommendedDoctorsForProduct(
+    productId: string,
+    page: number,
+    pageSize: number,
+    now: Date,
+  ) {
+    const offset = (page - 1) * pageSize;
+    const [countRes, docsRes] = await Promise.all([
+      pool.query<{ total: string }>(
+        `SELECT COUNT(DISTINCT dp.user_id)::text AS total
+         FROM product_specialties ps
+         JOIN doctor_profiles dp ON dp.specialization_id = ps.specialty_id
+         JOIN users u ON u.id = dp.user_id
+         WHERE ps.product_id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'`,
+        [productId],
+      ),
+      pool.query<{
+        id: string;
+        full_name: string;
+        specialization_slug: string;
+        specialization_name: string;
+        general_chat_fee_idr: string;
+        obat_keras_chat_fee_idr: string;
+        availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
+        break_blocked: boolean;
+        active_chat_count: number;
+      }>(
+        `SELECT
+           u.id, u.full_name,
+           ds.slug AS specialization_slug, ds.name AS specialization_name,
+           dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
+           dp.availability_status, dp.break_blocked,
+           COUNT(cs.id) FILTER (
+             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+           )::int AS active_chat_count
+         FROM product_specialties ps
+         JOIN doctor_profiles dp ON dp.specialization_id = ps.specialty_id
+         JOIN users u ON u.id = dp.user_id
+         JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+         LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
+         WHERE ps.product_id = $1 AND u.status = 'ACTIVE' AND u.role = 'DOCTOR'
+         GROUP BY u.id, u.full_name, ds.slug, ds.name,
+                  dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
+                  dp.availability_status, dp.break_blocked, dp.str_number
+         ORDER BY dp.str_number ASC
+         LIMIT $2 OFFSET $3`,
+        [productId, pageSize, offset],
+      ),
+    ]);
+
+    const totalItems = Number(countRes.rows[0]?.total ?? 0);
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const items = docsRes.rows.map((d) => {
+      const activeChatCount = Number(d.active_chat_count ?? 0);
+      const avail = computeDoctorAvailability({
+        storedStatus: d.availability_status,
+        activeChatCount,
+        breakBlocked: d.break_blocked,
+        now,
+      });
+      return {
+        doctorId: d.id,
+        fullName: d.full_name,
+        specialty: { slug: d.specialization_slug, name: d.specialization_name },
+        generalChatFeeIdr: String(d.general_chat_fee_idr),
+        obatKerasChatFeeIdr: String(d.obat_keras_chat_fee_idr),
+        availabilityStatus: avail.status,
+        activeChatCount,
+        maxActiveChats: MAX_ACTIVE_DOCTOR_CHATS,
+      };
+    });
+
+    return {
+      items,
+      pagination: { page, pageSize, total: totalItems, totalItems, totalPages },
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // 2a. Paginated Recommended Doctors for Specific Product (Wave rc1-4)
+  // -------------------------------------------------------------------------
+  const handleProductDoctors = async (req: FastifyRequest, reply: FastifyReply) => {
+    const params = req.params as { slug?: string };
+    const parsedSlug = slugSchema.safeParse(params.slug);
+    if (!parsedSlug.success) return sendUniformNotFound(reply);
+
+    const parsedQuery = productDoctorsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: 'Invalid pagination parameters.',
+      });
+    }
+
+    const page = parsedQuery.data.page ?? parsedQuery.data.doctorPage ?? 1;
+    const pageSize = parsedQuery.data.pageSize ?? parsedQuery.data.doctorPageSize ?? 4;
+
+    const prodRes = await pool.query<{ id: string }>(
+      `SELECT id FROM products WHERE slug = $1 AND status = 'PUBLISHED' LIMIT 1`,
+      [parsedSlug.data],
+    );
+    const prod = prodRes.rows[0];
+    if (!prod) return sendUniformNotFound(reply);
+
+    const result = await fetchRecommendedDoctorsForProduct(prod.id, page, pageSize, new Date());
+    return reply.code(200).send(result);
+  };
+
+  app.get(
+    '/api/public/pharmacy/:slug/doctors',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handleProductDoctors,
+  );
+  app.get(
+    '/api/public/pharmacy/products/:slug/doctors',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handleProductDoctors,
+  );
+
+  // -------------------------------------------------------------------------
+  // 2b. Public Pharmacy Product Detail (FR-16, FR-17 / Wave rc1-4)
+  // -------------------------------------------------------------------------
+  const handlePublicProductDetail = async (req: FastifyRequest, reply: FastifyReply) => {
+    const params = req.params as { slug?: string };
+    const parsedSlug = slugSchema.safeParse(params.slug);
+    if (!parsedSlug.success) {
+      return sendUniformNotFound(reply);
+    }
+
+    const parsedDocQuery = productDoctorsQuerySchema.safeParse(req.query);
+    const doctorPage = parsedDocQuery.success
+      ? (parsedDocQuery.data.doctorPage ?? parsedDocQuery.data.page ?? 1)
+      : 1;
+    const doctorPageSize = parsedDocQuery.success
+      ? (parsedDocQuery.data.doctorPageSize ?? parsedDocQuery.data.pageSize ?? 4)
+      : 4;
+
+    const now = new Date();
+    const todayWib = getWibClock(now).dateIso;
+
+    const prodRes = await pool.query<{
+      id: string;
+      slug: string;
+      name: string;
+      price_idr: string;
+      category_id: string;
+      bpom_nie: string;
+      bpom_issue_date: string | Date;
+      bpom_valid_until: string | Date;
+      cpob_cert_ref: string;
+      active_ingredients: string;
+      indications: string;
+      target_symptoms: string;
+      dosage_administration: string;
+      contraindications: string;
+      side_effects: string;
+      storage_conditions: string;
+      image_media_keys: string[];
+      avg_rating: string;
+      review_count: number;
+      category_slug: string;
+      category_name: string;
+      class_code: DrugClassification;
+      class_label: string;
+      dosage_form_code: string;
+      dosage_form_name: string;
+      manufacturer_name: string;
+      manufacturer_city: string;
+      manufacturer_country: string;
+      manufacturer_notes: string | null;
+    }>(
+      `SELECT
+         p.id, p.slug, p.name, p.price_idr::text, p.category_id,
+         p.bpom_nie, p.bpom_issue_date, p.bpom_valid_until, p.cpob_cert_ref,
+         p.active_ingredients, p.indications, p.target_symptoms,
+         p.dosage_administration, p.contraindications, p.side_effects, p.storage_conditions, p.image_media_keys,
+         p.avg_rating::text, p.review_count,
+         c.slug AS category_slug, c.name AS category_name,
+         dc.code AS class_code, dc.display_name AS class_label,
+         df.bpom_code AS dosage_form_code, df.name AS dosage_form_name,
+         m.company_name AS manufacturer_name, m.city AS manufacturer_city,
+         m.country AS manufacturer_country, m.default_cpob_notes AS manufacturer_notes
+       FROM products p
+       JOIN medicine_categories c ON c.id = p.category_id
+       JOIN drug_classifications dc ON dc.id = p.classification_id
+       JOIN dosage_forms df ON df.id = p.dosage_form_id
+       JOIN manufacturers m ON m.id = p.manufacturer_id
+       WHERE p.slug = $1 AND p.status = 'PUBLISHED'
+       LIMIT 1`,
+      [parsedSlug.data],
+    );
+
+    const p = prodRes.rows[0];
+    if (!p) {
+      return sendUniformNotFound(reply);
+    }
+
+    const [stockRes, earliestBatchRes, reviewsRes, relatedArticlesRes, doctorsResult] =
+      await Promise.all([
         pool.query<{ available: string }>(
           `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
            FROM product_batches
@@ -682,139 +788,122 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            LIMIT 50`,
           [p.id],
         ),
-      ]);
-
-      const availableStock = Number(stockRes.rows[0]?.available ?? 0);
-      const isObatKeras = p.class_code === 'OBAT_KERAS';
-      const isObatTerbatas = p.class_code === 'OBAT_BEBAS_TERBATAS';
-      const earliest = earliestBatchRes.rows[0] ?? null;
-
-      let recommendedSpecialists: Array<{
-        doctorId: string;
-        fullName: string;
-        specialty: { slug: string; name: string };
-        generalChatFeeIdr: string;
-        obatKerasChatFeeIdr: string;
-        availabilityStatus: 'ONLINE' | 'LEMBUR' | 'BUSY' | 'OFFLINE';
-        activeChatCount: number;
-        maxActiveChats: number;
-      }> = [];
-
-      if (isObatKeras) {
-        const specFilter = p.recommended_spec_id;
-        const docsRes = await pool.query<{
-          id: string;
-          full_name: string;
-          specialization_slug: string;
-          specialization_name: string;
-          general_chat_fee_idr: string;
-          obat_keras_chat_fee_idr: string;
-          availability_status: 'ONLINE' | 'LEMBUR' | 'OFFLINE';
-          break_blocked: boolean;
-          active_chat_count: number;
+        pool.query<{
+          slug: string;
+          title: string;
+          category: string;
+          article_tag: string;
+          author_name: string;
+          published_at: string | Date | null;
         }>(
           `SELECT
-             u.id, u.full_name,
-             ds.slug AS specialization_slug, ds.name AS specialization_name,
-             dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
-             dp.availability_status, dp.break_blocked,
-             COUNT(cs.id) FILTER (
-               WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
-             )::int AS active_chat_count
-           FROM doctor_profiles dp
-           JOIN users u ON u.id = dp.user_id
-           JOIN doctor_specializations ds ON ds.id = dp.specialization_id
-           LEFT JOIN consultation_sessions cs ON cs.doctor_id = dp.user_id
-           WHERE u.status = 'ACTIVE' AND u.role = 'DOCTOR'
-             AND ($1::uuid IS NULL OR dp.specialization_id = $1::uuid)
-           GROUP BY u.id, u.full_name, ds.slug, ds.name,
-                    dp.general_chat_fee_idr, dp.obat_keras_chat_fee_idr,
-                    dp.availability_status, dp.break_blocked, dp.str_number
-           ORDER BY dp.str_number ASC`,
-          [specFilter],
-        );
+             a.slug, a.title, a.category, adc.article_tag,
+             u.full_name AS author_name, a.published_at
+           FROM article_drug_categories adc
+           JOIN seo_articles a ON a.id = adc.article_id
+           JOIN users u ON u.id = a.author_id
+           WHERE adc.category_id = $1 AND a.status = 'PUBLISHED'
+           ORDER BY
+             CASE adc.article_tag
+               WHEN 'FACT_CHECK' THEN 0
+               WHEN 'DISEASE_TOPIC' THEN 1
+               WHEN 'MEDICATION_GUIDE' THEN 2
+               ELSE 3
+             END ASC,
+             a.published_at DESC NULLS LAST,
+             a.title ASC
+           LIMIT 6`,
+          [p.category_id],
+        ),
+        fetchRecommendedDoctorsForProduct(p.id, doctorPage, doctorPageSize, now),
+      ]);
 
-        recommendedSpecialists = docsRes.rows.map((d) => {
-          const activeChatCount = Number(d.active_chat_count ?? 0);
-          const avail = computeDoctorAvailability({
-            storedStatus: d.availability_status,
-            activeChatCount,
-            breakBlocked: d.break_blocked,
-            now,
-          });
-          return {
-            doctorId: d.id,
-            fullName: d.full_name,
-            specialty: { slug: d.specialization_slug, name: d.specialization_name },
-            generalChatFeeIdr: String(d.general_chat_fee_idr),
-            obatKerasChatFeeIdr: String(d.obat_keras_chat_fee_idr),
-            availabilityStatus: avail.status,
-            activeChatCount,
-            maxActiveChats: MAX_ACTIVE_DOCTOR_CHATS,
-          };
-        });
-      }
+    const availableStock = Number(stockRes.rows[0]?.available ?? 0);
+    const isObatKeras = p.class_code === 'OBAT_KERAS';
+    const isObatTerbatas = p.class_code === 'OBAT_BEBAS_TERBATAS';
+    const earliest = earliestBatchRes.rows[0] ?? null;
 
-      return reply.code(200).send({
-        id: p.id,
-        slug: p.slug,
-        name: p.name,
-        priceIdr: String(p.price_idr),
-        category: { slug: p.category_slug, name: p.category_name },
-        classification: { code: p.class_code, label: p.class_label },
-        dosageForm: { bpomCode: p.dosage_form_code.trim(), name: p.dosage_form_name },
-        manufacturer: {
-          companyName: p.manufacturer_name,
-          city: p.manufacturer_city,
-          country: p.manufacturer_country,
-          defaultCpobNotes: p.manufacturer_notes ?? '',
-        },
-        bpomNie: p.bpom_nie.trim(),
-        bpomVerified: true,
-        bpomIssueDate: formatDateOnly(p.bpom_issue_date),
-        bpomValidUntil: formatDateOnly(p.bpom_valid_until),
-        cpobCertRef: p.cpob_cert_ref,
-        earliestBatch: earliest
-          ? {
-              batchLotCode: earliest.batch_lot_code,
-              manufactureDate: formatDateOnly(earliest.manufacture_date),
-              expiryDate: formatDateOnly(earliest.expiry_date),
-              availableQuantity: earliest.available_quantity,
-            }
-          : null,
-        activeIngredients: p.active_ingredients,
-        indications: p.indications,
-        targetSymptoms: p.target_symptoms,
-        dosageAdministration: p.dosage_administration,
-        contraindications: p.contraindications,
-        sideEffects: p.side_effects,
-        storageConditions: p.storage_conditions,
-        imageUrls: toProductImageUrls(p.image_media_keys),
-        avgRating: Number(p.avg_rating),
-        reviewCount: p.review_count,
-        availableStock,
-        inStock: availableStock > 0,
-        isObatTerbatas,
-        isObatKeras,
-        recommendedSpecialists,
-        reviews: reviewsRes.rows.map((r) => ({
-          id: r.id,
-          reviewerName: r.reviewer_name,
-          isVerifiedPurchase: true,
-          isDoctorBadge: r.reviewer_role === 'DOCTOR',
-          rating: r.rating,
-          comment: r.comment,
-          photoUrls: Array.isArray(r.photo_media_keys)
-            ? r.photo_media_keys
-                .map((k) => k.split('/').pop())
-                .filter((name): name is string => Boolean(name && /^[0-9a-f-]+\.webp$/.test(name)))
-                .map((name) => `/api/public/reviews/media/${name}`)
-            : [],
-          createdAt: new Date(r.created_at).toISOString(),
-          createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
-        })),
-      });
-    },
+    return reply.code(200).send({
+      id: p.id,
+      slug: p.slug,
+      name: p.name,
+      priceIdr: String(p.price_idr),
+      category: { slug: p.category_slug, name: p.category_name },
+      classification: { code: p.class_code, label: p.class_label },
+      dosageForm: { bpomCode: p.dosage_form_code.trim(), name: p.dosage_form_name },
+      manufacturer: {
+        companyName: p.manufacturer_name,
+        city: p.manufacturer_city,
+        country: p.manufacturer_country,
+        defaultCpobNotes: p.manufacturer_notes ?? '',
+      },
+      bpomNie: p.bpom_nie.trim(),
+      bpomVerified: true,
+      bpomIssueDate: formatDateOnly(p.bpom_issue_date),
+      bpomValidUntil: formatDateOnly(p.bpom_valid_until),
+      cpobCertRef: p.cpob_cert_ref,
+      earliestBatch: earliest
+        ? {
+            batchLotCode: earliest.batch_lot_code,
+            manufactureDate: formatDateOnly(earliest.manufacture_date),
+            expiryDate: formatDateOnly(earliest.expiry_date),
+            availableQuantity: earliest.available_quantity,
+          }
+        : null,
+      activeIngredients: p.active_ingredients,
+      indications: p.indications,
+      targetSymptoms: p.target_symptoms,
+      dosageAdministration: p.dosage_administration,
+      contraindications: p.contraindications,
+      sideEffects: p.side_effects,
+      storageConditions: p.storage_conditions,
+      imageUrls: toProductImageUrls(p.image_media_keys),
+      avgRating: Number(p.avg_rating),
+      reviewCount: p.review_count,
+      availableStock,
+      inStock: availableStock > 0,
+      stockAvailable: availableStock > 0,
+      isObatTerbatas,
+      isObatKeras,
+      recommendedSpecialists: doctorsResult.items,
+      recommendedSpecialistsPagination: doctorsResult.pagination,
+      relatedArticles: relatedArticlesRes.rows.map((a) => ({
+        slug: a.slug,
+        title: a.title,
+        category: a.category,
+        articleTag: a.article_tag,
+        authorName: a.author_name,
+        publishedAt: a.published_at ? new Date(a.published_at).toISOString() : null,
+        publishedAtWib: a.published_at ? getWibClock(new Date(a.published_at)).dateIso : null,
+      })),
+      reviews: reviewsRes.rows.map((r) => ({
+        id: r.id,
+        reviewerName: r.reviewer_name,
+        isVerifiedPurchase: true,
+        isDoctorBadge: r.reviewer_role === 'DOCTOR',
+        rating: r.rating,
+        comment: r.comment,
+        photoUrls: Array.isArray(r.photo_media_keys)
+          ? r.photo_media_keys
+              .map((k) => k.split('/').pop())
+              .filter((name): name is string => Boolean(name && /^[0-9a-f-]+\.webp$/.test(name)))
+              .map((name) => `/api/public/reviews/media/${name}`)
+          : [],
+        createdAt: new Date(r.created_at).toISOString(),
+        createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
+      })),
+    });
+  };
+
+  app.get(
+    '/api/public/pharmacy/:slug',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicProductDetail,
+  );
+  app.get(
+    '/api/public/pharmacy/products/:slug',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicProductDetail,
   );
 
   // -------------------------------------------------------------------------

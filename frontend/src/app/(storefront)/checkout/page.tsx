@@ -377,7 +377,7 @@ export default function CheckoutPage() {
                             />
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <ProviderLogoSlot provider={rate.providerSlot} width={44} height={22} />
+                                <ProviderLogoSlot provider={rate.logoObjectKey ?? rate.providerSlot} width={52} height={24} />
                                 <span className="text-sm font-semibold text-cf-ink">
                                   {rate.label}
                                 </span>

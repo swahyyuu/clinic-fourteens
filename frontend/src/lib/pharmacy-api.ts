@@ -1,15 +1,18 @@
-import type { DrugClassification, FulfillmentMode, PaymentMethod } from '@clinic-fourteens/shared';
+import type { DrugClassification, PaymentMethod } from '@clinic-fourteens/shared';
 import type { ComputedDoctorStatus } from './public-api';
 
 export type FulfillmentOptionCode =
   | 'REGULAR_COURIER'
   | 'INSTANT_SAMEDAY'
+  | 'GOSEND'
+  | 'GRAB_EXPRESS'
   | 'CLINIC_SELF_PICKUP';
 
 export interface ShippingRateOption {
   code: FulfillmentOptionCode;
-  providerSlot: FulfillmentMode;
+  providerSlot: string;
   courierCode: string;
+  logoObjectKey?: string | null;
   label: string;
   description: string;
   etaLabel: string;
@@ -181,10 +184,8 @@ export interface PharmacyCatalogItem {
   manufacturer: { companyName: string; city: string; country: string };
   isObatKeras: boolean;
   isObatTerbatas: boolean;
-  availableStock: number;
+  stockAvailable: boolean;
   inStock: boolean;
-  earliestLotCode: string | null;
-  earliestExpiryDate: string | null;
   imageUrls?: string[];
 }
 
@@ -192,6 +193,7 @@ export interface PharmacyFacets {
   categories: Array<{ slug: string; name: string }>;
   classifications: Array<{ code: DrugClassification; label: string }>;
   dosageForms: Array<{ bpomCode: string; name: string }>;
+  priceBounds?: { minIdr: string; maxIdr: string };
 }
 
 export interface PharmacyCatalogResponse {
@@ -201,8 +203,27 @@ export interface PharmacyCatalogResponse {
     page: number;
     pageSize: number;
     total: number;
+    totalItems: number;
     totalPages: number;
   };
+}
+
+export interface RecommendedSpecialistPagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalItems: number;
+  totalPages: number;
+}
+
+export interface RelatedHealthArticle {
+  slug: string;
+  title: string;
+  category: string;
+  articleTag: string;
+  authorName: string;
+  publishedAt: string | null;
+  publishedAtWib: string | null;
 }
 
 export interface RecommendedSpecialist {
@@ -253,9 +274,12 @@ export interface PharmacyProductDetail {
   reviewCount: number;
   availableStock: number;
   inStock: boolean;
+  stockAvailable?: boolean;
   isObatTerbatas: boolean;
   isObatKeras: boolean;
   recommendedSpecialists: RecommendedSpecialist[];
+  recommendedSpecialistsPagination?: RecommendedSpecialistPagination;
+  relatedArticles?: RelatedHealthArticle[];
   reviews?: ProductReviewItem[];
 }
 

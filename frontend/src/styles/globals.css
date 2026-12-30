@@ -118,3 +118,86 @@ body {
   }
 }
 
+/* Wave rc1-4: Lightweight CSS-only transform/opacity flow animations */
+@keyframes cf-flow-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(4px);
+  }
+}
+
+@keyframes cf-step-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.cf-flow-arrow {
+  animation: cf-flow-pulse 2.2s var(--ease-clinical) infinite;
+}
+
+.cf-step-badge {
+  animation: cf-step-float 3s var(--ease-clinical) infinite;
+}
+
+/* Dual-range slider thumb hit targets */
+.cf-dual-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.cf-dual-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--cf-navy);
+  background: var(--cf-surface);
+  box-shadow: 0 2px 6px rgba(15, 41, 66, 0.16);
+  cursor: grab;
+}
+
+.cf-dual-range::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  background: var(--cf-sky);
+}
+
+.cf-dual-range::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--cf-navy);
+  background: var(--cf-surface);
+  box-shadow: 0 2px 6px rgba(15, 41, 66, 0.16);
+  cursor: grab;
+}
+
+.cf-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-flow-arrow,
+  .cf-step-badge {
+    animation: none !important;
+  }
+}
+
