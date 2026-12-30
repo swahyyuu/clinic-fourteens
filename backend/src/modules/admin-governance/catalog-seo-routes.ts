@@ -1,9 +1,12 @@
 import {
+  ARTICLE_DRUG_TAGS,
+  ARTICLE_DRUG_TAG_LABELS,
   BATCH_ALERT_STATUSES,
   BPOM_NIE_REGEX,
   BATCH_LOT_REGEX,
   MAX_MEDIA_BYTES,
   PRODUCT_STATUSES,
+  articleDrugTagSchema,
   isValidPublicMediaKey,
   resolvePublicMediaUrl,
 } from '@clinic-fourteens/shared';
@@ -196,6 +199,39 @@ function slugify(value: string): string {
 // ---------------------------------------------------------------------------
 // Zod DTOs — Strict BOPLA Allowlists
 // ---------------------------------------------------------------------------
+const drugCategoryIdsFieldSchema = z
+  .unknown()
+  .optional()
+  .transform((raw): string[] | undefined => {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (Array.isArray(raw)) {
+      return Array.from(new Set(raw.map((v) => String(v).trim()).filter(Boolean)));
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+      if (trimmed.startsWith('[')) {
+        try {
+          const parsed = JSON.parse(trimmed) as unknown;
+          if (!Array.isArray(parsed)) return ['__INVALID__'];
+          return Array.from(new Set(parsed.map((v) => String(v).trim()).filter(Boolean)));
+        } catch {
+          return ['__INVALID__'];
+        }
+      }
+      return Array.from(
+        new Set(
+          trimmed
+            .split(',')
+            .map((v) => v.trim())
+            .filter(Boolean),
+        ),
+      );
+    }
+    return ['__INVALID__'];
+  })
+  .pipe(z.array(uuidSchema).max(20).optional());
+
 const articleCreateSchema = z
   .object({
     title: z.string().trim().min(10, 'Title must be 10-140 characters').max(140),
@@ -205,6 +241,8 @@ const articleCreateSchema = z
     metaDescription: z.string().trim().max(320).optional(),
     bodyHtml: z.string().trim().min(20, 'Article body must be at least 20 characters').max(100_000),
     status: z.string().trim().optional(),
+    drugCategoryIds: drugCategoryIdsFieldSchema,
+    articleTag: articleDrugTagSchema.optional(),
   })
   .strict();
 
@@ -217,6 +255,8 @@ const articlePatchSchema = z
     metaDescription: z.string().trim().max(320).optional(),
     bodyHtml: z.string().trim().min(20).max(100_000).optional(),
     status: z.string().trim().optional(),
+    drugCategoryIds: drugCategoryIdsFieldSchema,
+    articleTag: articleDrugTagSchema.optional(),
   })
   .strict();
 
@@ -422,7 +462,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
     const whereClause = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
     const listValues = [...values, pageSize, offset];
 
-    const [kpiRes, countRes, listRes, catRes] = await Promise.all([
+    const [kpiRes, countRes, listRes, catRes, availDrugCatsRes] = await Promise.all([
       pool.query<{
         published: string;
         pending_review: string;
@@ -473,7 +513,42 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       pool.query<{ category: string }>(
         `SELECT DISTINCT category FROM seo_articles ORDER BY category ASC`,
       ),
+      pool.query<{ id: string; slug: string; name: string }>(
+        `SELECT id, slug, name FROM medicine_categories WHERE is_active = true ORDER BY name ASC`,
+      ),
     ]);
+
+    const articleIds = listRes.rows.map((r) => r.id);
+    const linksByArticle = new Map<
+      string,
+      Array<{ categoryId: string; slug: string; name: string; articleTag: string }>
+    >();
+    if (articleIds.length > 0) {
+      const linksRes = await pool.query<{
+        article_id: string;
+        category_id: string;
+        slug: string;
+        name: string;
+        article_tag: string;
+      }>(
+        `SELECT adc.article_id, adc.category_id, mc.slug, mc.name, adc.article_tag
+         FROM article_drug_categories adc
+         JOIN medicine_categories mc ON mc.id = adc.category_id
+         WHERE adc.article_id = ANY($1::uuid[])
+         ORDER BY mc.name ASC`,
+        [articleIds],
+      );
+      for (const link of linksRes.rows) {
+        const arr = linksByArticle.get(link.article_id) ?? [];
+        arr.push({
+          categoryId: link.category_id,
+          slug: link.slug,
+          name: link.name,
+          articleTag: link.article_tag,
+        });
+        linksByArticle.set(link.article_id, arr);
+      }
+    }
 
     const kpi = kpiRes.rows[0];
     return reply.code(200).send({
@@ -484,23 +559,33 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         archived: Number(kpi?.archived ?? 0),
       },
       categories: catRes.rows.map((r) => r.category),
-      pagination: { page, pageSize, total: Number(countRes.rows[0]?.total ?? 0) },
-      items: listRes.rows.map((a) => ({
-        id: a.id,
-        slug: a.slug,
-        title: a.title,
-        category: a.category,
-        metaTitle: a.meta_title ?? '',
-        metaDescription: a.meta_description ?? '',
-        coverImageUrl: toArticleCoverUrl(a.cover_webp_key),
-        status: a.status,
-        reviewerNote: a.reviewer_note,
-        authorName: a.author_name,
-        reviewerName: a.reviewer_name,
-        publishedAt: toIsoOrNull(a.published_at),
-        updatedAt: new Date(a.updated_at).toISOString(),
-        updatedAtWib: getWibClock(new Date(a.updated_at)).timestampLabel,
+      availableDrugCategories: availDrugCatsRes.rows,
+      availableArticleTags: ARTICLE_DRUG_TAGS.map((code) => ({
+        code,
+        label: ARTICLE_DRUG_TAG_LABELS[code],
       })),
+      pagination: { page, pageSize, total: Number(countRes.rows[0]?.total ?? 0) },
+      items: listRes.rows.map((a) => {
+        const links = linksByArticle.get(a.id) ?? [];
+        return {
+          id: a.id,
+          slug: a.slug,
+          title: a.title,
+          category: a.category,
+          metaTitle: a.meta_title ?? '',
+          metaDescription: a.meta_description ?? '',
+          coverImageUrl: toArticleCoverUrl(a.cover_webp_key),
+          status: a.status,
+          reviewerNote: a.reviewer_note,
+          authorName: a.author_name,
+          reviewerName: a.reviewer_name,
+          articleTag: links[0]?.articleTag ?? 'DISEASE_TOPIC',
+          drugCategories: links,
+          publishedAt: toIsoOrNull(a.published_at),
+          updatedAt: new Date(a.updated_at).toISOString(),
+          updatedAtWib: getWibClock(new Date(a.updated_at)).timestampLabel,
+        };
+      }),
     });
   });
 
@@ -551,6 +636,26 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       return reply.code(404).send({ error: 'NOT_FOUND', message: 'Article not found.' });
     }
 
+    const linksRes = await pool.query<{
+      category_id: string;
+      slug: string;
+      name: string;
+      article_tag: string;
+    }>(
+      `SELECT adc.category_id, mc.slug, mc.name, adc.article_tag
+       FROM article_drug_categories adc
+       JOIN medicine_categories mc ON mc.id = adc.category_id
+       WHERE adc.article_id = $1
+       ORDER BY mc.name ASC`,
+      [a.id],
+    );
+    const drugCategories = linksRes.rows.map((l) => ({
+      categoryId: l.category_id,
+      slug: l.slug,
+      name: l.name,
+      articleTag: l.article_tag,
+    }));
+
     return reply.code(200).send({
       article: {
         id: a.id,
@@ -567,6 +672,8 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         reviewerId: a.reviewer_id,
         reviewerName: a.reviewer_name,
         reviewerNote: a.reviewer_note,
+        articleTag: drugCategories[0]?.articleTag ?? 'DISEASE_TOPIC',
+        drugCategories,
         publishedAt: toIsoOrNull(a.published_at),
         createdAt: new Date(a.created_at).toISOString(),
         updatedAt: new Date(a.updated_at).toISOString(),
@@ -639,9 +746,27 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       }
     }
 
+    const drugCategoryIds = parsed.data.drugCategoryIds ?? [];
+    const articleTag = parsed.data.articleTag ?? 'DISEASE_TOPIC';
+
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
+      if (drugCategoryIds.length > 0) {
+        const catCheck = await client.query<{ id: string }>(
+          `SELECT id FROM medicine_categories WHERE id = ANY($1::uuid[])`,
+          [drugCategoryIds],
+        );
+        if (catCheck.rows.length !== drugCategoryIds.length) {
+          await client.query('ROLLBACK');
+          if (coverKey) await storage.deleteObject(coverKey);
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'One or more selected drug categories do not exist.',
+          });
+        }
+      }
+
       const insRes = await client.query<{ id: string; created_at: string | Date }>(
         `INSERT INTO seo_articles (
            slug, title, category, meta_title, meta_description,
@@ -660,6 +785,33 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         ],
       );
       const row = insRes.rows[0]!;
+
+      for (const catId of drugCategoryIds) {
+        await client.query(
+          `INSERT INTO article_drug_categories (article_id, category_id, article_tag)
+           VALUES ($1, $2::uuid, $3)
+           ON CONFLICT (article_id, category_id) DO UPDATE SET article_tag = EXCLUDED.article_tag`,
+          [row.id, catId, articleTag],
+        );
+      }
+
+      const linkedCatsRes =
+        drugCategoryIds.length > 0
+          ? await client.query<{
+              category_id: string;
+              slug: string;
+              name: string;
+              article_tag: string;
+            }>(
+              `SELECT adc.category_id, mc.slug, mc.name, adc.article_tag
+               FROM article_drug_categories adc
+               JOIN medicine_categories mc ON mc.id = adc.category_id
+               WHERE adc.article_id = $1
+               ORDER BY mc.name ASC`,
+              [row.id],
+            )
+          : { rows: [] };
+
       await client.query(
         `INSERT INTO seo_articles_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
          VALUES ($1,$2,$3,'ARTICLE_CREATED','SUCCESS',NULL,$4::jsonb,$5::jsonb)`,
@@ -667,8 +819,15 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           ctx.userId,
           ctx.role,
           row.id,
-          JSON.stringify({ slug, title: parsed.data.title, category: parsed.data.category, status: 'DRAFT' }),
-          JSON.stringify({ hasCoverImage: Boolean(coverKey) }),
+          JSON.stringify({
+            slug,
+            title: parsed.data.title,
+            category: parsed.data.category,
+            status: 'DRAFT',
+            articleTag,
+            drugCategoryIds,
+          }),
+          JSON.stringify({ hasCoverImage: Boolean(coverKey), drugCategoryCount: drugCategoryIds.length }),
         ],
       );
       await client.query('COMMIT');
@@ -684,6 +843,13 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           bodyHtml: sanitizedHtml,
           coverImageUrl: toArticleCoverUrl(coverKey),
           status: 'DRAFT',
+          articleTag,
+          drugCategories: linkedCatsRes.rows.map((l) => ({
+            categoryId: l.category_id,
+            slug: l.slug,
+            name: l.name,
+            articleTag: l.article_tag,
+          })),
           createdAt: new Date(row.created_at).toISOString(),
         },
       });
@@ -798,6 +964,21 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       const nextBodyHtml = sanitizeArticleHtml(
         parsed.data.bodyHtml ?? current.body_sanitized_html,
       );
+      if (parsed.data.drugCategoryIds !== undefined && parsed.data.drugCategoryIds.length > 0) {
+        const catCheck = await client.query<{ id: string }>(
+          `SELECT id FROM medicine_categories WHERE id = ANY($1::uuid[])`,
+          [parsed.data.drugCategoryIds],
+        );
+        if (catCheck.rows.length !== parsed.data.drugCategoryIds.length) {
+          await client.query('ROLLBACK');
+          if (newCoverKey) await storage.deleteObject(newCoverKey);
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'One or more selected drug categories do not exist.',
+          });
+        }
+      }
+
       oldCoverKey = newCoverKey ? current.cover_webp_key : null;
       const finalCoverKey = newCoverKey ?? current.cover_webp_key;
 
@@ -819,6 +1000,49 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         ],
       );
 
+      if (parsed.data.drugCategoryIds !== undefined) {
+        const prevTagRes = await client.query<{ article_tag: string }>(
+          `SELECT article_tag FROM article_drug_categories WHERE article_id = $1 LIMIT 1`,
+          [current.id],
+        );
+        const nextTag = parsed.data.articleTag ?? prevTagRes.rows[0]?.article_tag ?? 'DISEASE_TOPIC';
+        await client.query(`DELETE FROM article_drug_categories WHERE article_id = $1`, [current.id]);
+        for (const catId of parsed.data.drugCategoryIds) {
+          await client.query(
+            `INSERT INTO article_drug_categories (article_id, category_id, article_tag)
+             VALUES ($1, $2::uuid, $3)`,
+            [current.id, catId, nextTag],
+          );
+        }
+      } else if (parsed.data.articleTag !== undefined) {
+        await client.query(
+          `UPDATE article_drug_categories SET article_tag = $2 WHERE article_id = $1`,
+          [current.id, parsed.data.articleTag],
+        );
+      }
+
+      const linkedCatsRes = await client.query<{
+        category_id: string;
+        slug: string;
+        name: string;
+        article_tag: string;
+      }>(
+        `SELECT adc.category_id, mc.slug, mc.name, adc.article_tag
+         FROM article_drug_categories adc
+         JOIN medicine_categories mc ON mc.id = adc.category_id
+         WHERE adc.article_id = $1
+         ORDER BY mc.name ASC`,
+        [current.id],
+      );
+      const finalDrugCategories = linkedCatsRes.rows.map((l) => ({
+        categoryId: l.category_id,
+        slug: l.slug,
+        name: l.name,
+        articleTag: l.article_tag,
+      }));
+      const finalArticleTag =
+        parsed.data.articleTag ?? finalDrugCategories[0]?.articleTag ?? 'DISEASE_TOPIC';
+
       await client.query(
         `INSERT INTO seo_articles_audit (actor_id, actor_role, entity_id, action, status, before_state, after_state, metadata)
          VALUES ($1,$2,$3,'ARTICLE_UPDATED','SUCCESS',$4::jsonb,$5::jsonb,$6::jsonb)`,
@@ -837,8 +1061,13 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
             title: nextTitle,
             category: nextCategory,
             status: current.status,
+            articleTag: finalArticleTag,
+            drugCategoryIds: finalDrugCategories.map((d) => d.categoryId),
           }),
-          JSON.stringify({ coverReplaced: Boolean(newCoverKey) }),
+          JSON.stringify({
+            coverReplaced: Boolean(newCoverKey),
+            drugCategoryCount: finalDrugCategories.length,
+          }),
         ],
       );
 
@@ -856,6 +1085,8 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           bodyHtml: nextBodyHtml,
           coverImageUrl: toArticleCoverUrl(finalCoverKey),
           status: current.status,
+          articleTag: finalArticleTag,
+          drugCategories: finalDrugCategories,
         },
       });
     } catch (err) {

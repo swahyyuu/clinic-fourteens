@@ -1,5 +1,5 @@
 import {
-  PUBLIC_HERO_BANNER_KEY,
+  PUBLIC_LANDING_BANNER_KEYS,
   formatIdr,
   resolvePublicMediaUrl,
 } from '@clinic-fourteens/shared';
@@ -60,22 +60,24 @@ const PILLARS = [
 
 const PAYMENT_SLOTS = ['OVO', 'GOPAY', 'DANA', 'QRIS', 'BCA_VA', 'MANDIRI_VA', 'BNI_VA', 'BRI_VA', 'CARD'] as const;
 const COURIER_SLOTS = ['GOSEND', 'GRAB_EXPRESS', 'JNE', 'JNT', 'SICEPAT', 'ANTERAJA', 'CLINIC_SELF_PICKUP'] as const;
-const HERO_BANNER_URL = resolvePublicMediaUrl(PUBLIC_HERO_BANNER_KEY);
+
+const HERO_BANNER_URL = resolvePublicMediaUrl(PUBLIC_LANDING_BANNER_KEYS[0]);
+const CARE_BANNER_URL = resolvePublicMediaUrl(PUBLIC_LANDING_BANNER_KEYS[1]);
+const TELEMED_BANNER_URL = resolvePublicMediaUrl(PUBLIC_LANDING_BANNER_KEYS[2]);
+
+const SECTION_CTA_CLASS =
+  'inline-flex shrink-0 items-center gap-1.5 rounded-pill border border-cf-border-strong bg-cf-surface px-4 py-2 text-xs font-semibold text-cf-navy shadow-card transition-all duration-micro hover:border-cf-navy hover:bg-cf-sky/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2';
 
 export default async function LandingPage() {
   const result = await fetchServerPublicJson<LandingResponse>('/api/public/landing');
   const landing = result.ok ? result.data : null;
 
   return (
-    <div className="mx-auto max-w-[1200px] px-4 pb-8 pt-10 sm:px-6 lg:pt-14">
-      <section className="overflow-hidden rounded-lg border border-cf-border bg-cf-surface/90 px-6 py-12 shadow-card sm:px-10 lg:px-14 lg:py-16">
+    <div className="mx-auto max-w-[1200px] px-4 pb-8 pt-8 sm:px-6 lg:pt-12">
+      <section className="overflow-hidden rounded-lg border border-cf-border bg-cf-surface/95 px-6 py-10 shadow-card sm:px-10 lg:px-14 lg:py-14">
         <div className="grid grid-cols-1 items-center gap-8 lg:grid-cols-12">
           <div className="max-w-2xl lg:col-span-7">
-            <span className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border bg-cf-cyan px-3.5 py-1 text-xs font-semibold text-cf-navy">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Indonesian Regulated Pharmacy &amp; Telemedicine</span>
-            </span>
-            <h1 className="mt-5 font-display text-[clamp(2rem,3.5vw,3rem)] font-bold leading-[1.15] tracking-[-0.025em] text-cf-ink">
+            <h1 className="font-display text-[clamp(2rem,3.5vw,3rem)] font-bold leading-[1.15] tracking-[-0.025em] text-cf-ink">
               Verified Pharmacy &amp; Specialist Care, Built for Clinical Trust.
             </h1>
             <p className="mt-4 max-w-xl text-[15px] leading-[1.6] text-cf-muted">
@@ -86,21 +88,21 @@ export default async function LandingPage() {
             <div className="mt-8 flex flex-wrap items-center gap-3">
               <Link
                 href="/pharmacy"
-                className="inline-flex items-center gap-2 rounded-pill bg-cf-sky px-6 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                className="inline-flex items-center gap-2 rounded-pill bg-cf-sky px-6 py-3 text-sm font-semibold text-cf-navy shadow-card transition-all duration-micro hover:bg-cf-sky-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
               >
                 <span>Explore Pharmacy</span>
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Link>
               <Link
                 href="/doctors"
-                className="inline-flex items-center gap-2 rounded-pill bg-cf-apricot px-6 py-3 text-sm font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover"
+                className="inline-flex items-center gap-2 rounded-pill bg-cf-apricot px-6 py-3 text-sm font-semibold text-cf-umber shadow-card transition-all duration-micro hover:bg-cf-apricot-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-umber focus-visible:ring-offset-2"
               >
                 <Stethoscope className="h-4 w-4" aria-hidden="true" />
                 <span>Consult a Specialist</span>
               </Link>
               <Link
                 href="/login?next=%2Fcheckout"
-                className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-5 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/50"
+                className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-5 py-3 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
               >
                 <span>Patient Sign In</span>
               </Link>
@@ -130,7 +132,7 @@ export default async function LandingPage() {
             <div>
               <p className="text-sm font-semibold">Live clinic data is temporarily unavailable</p>
               <p className="text-xs opacity-90">
-                You can still browse the usage guide and FAQ while we reconnect.
+                You can still browse the user guide and FAQ while we reconnect.
               </p>
             </div>
           </div>
@@ -139,7 +141,7 @@ export default async function LandingPage() {
       ) : null}
 
       <section aria-labelledby="pillars-heading" className="mt-12">
-        <div className="mb-6 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
+        <div className="mb-6 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
           <div>
             <h2
               id="pillars-heading"
@@ -151,12 +153,12 @@ export default async function LandingPage() {
               One unified platform for everyday medicines, remote consultations, and in-clinic visits.
             </p>
           </div>
-          <div className="flex items-center gap-4 text-sm font-semibold text-cf-navy">
-            <Link href="/guide" className="hover:underline">
-              Usage Guide
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Link href="/guide" className={SECTION_CTA_CLASS}>
+              <span>User Guide</span>
             </Link>
-            <Link href="/faq" className="hover:underline">
-              FAQ Center
+            <Link href="/faq" className={SECTION_CTA_CLASS}>
+              <span>FAQ Center</span>
             </Link>
           </div>
         </div>
@@ -180,10 +182,10 @@ export default async function LandingPage() {
                   </p>
                   <Link
                     href={pillar.href}
-                    className="mt-5 inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy hover:underline"
+                    className="mt-5 inline-flex w-fit items-center gap-1.5 rounded-pill bg-cf-sky/70 px-4 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
                   >
                     <span>{pillar.cta}</span>
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
                   </Link>
                 </article>
               </ScrollReveal>
@@ -192,16 +194,75 @@ export default async function LandingPage() {
         </div>
       </section>
 
+      {CARE_BANNER_URL || TELEMED_BANNER_URL ? (
+        <section aria-label="Clinical care highlights" className="mt-10 grid grid-cols-1 gap-5 md:grid-cols-2">
+          {CARE_BANNER_URL ? (
+            <Link
+              href="/pharmacy"
+              className="group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+            >
+              <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-cyan/40">
+                <img
+                  src={CARE_BANNER_URL}
+                  alt="BPOM-verified medicines delivered fast from Clinic Fourteens"
+                  loading="lazy"
+                  className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 p-4">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
+                    Pharmacy Delivery &amp; Self-Pickup
+                  </h3>
+                  <p className="mt-0.5 text-xs text-cf-muted">
+                    Unexpired FEFO batches dispatched with instant and nationwide couriers.
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+              </div>
+            </Link>
+          ) : null}
+
+          {TELEMED_BANNER_URL ? (
+            <Link
+              href="/doctors"
+              className="group overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+            >
+              <div className="relative aspect-[16/9] w-full overflow-hidden bg-cf-sky/30">
+                <img
+                  src={TELEMED_BANNER_URL}
+                  alt="Licensed specialists available for focused telemedicine and clinic visits"
+                  loading="lazy"
+                  className="h-full w-full object-cover transition-transform duration-base ease-clinical group-hover:scale-[1.02]"
+                />
+              </div>
+              <div className="flex items-center justify-between gap-3 p-4">
+                <div>
+                  <h3 className="font-display text-base font-semibold text-cf-ink transition-colors group-hover:text-cf-navy">
+                    Licensed Specialist Guidance
+                  </h3>
+                  <p className="mt-0.5 text-xs text-cf-muted">
+                    STR and SIP verified Indonesian doctors across 5 core specialties.
+                  </p>
+                </div>
+                <ArrowRight className="h-4 w-4 shrink-0 text-cf-navy transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+              </div>
+            </Link>
+          ) : null}
+        </section>
+      ) : null}
+
       <section aria-labelledby="categories-heading" className="mt-12">
-        <div className="mb-5 flex items-end justify-between gap-4">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <h2
             id="categories-heading"
             className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
           >
             Featured Medicine Categories
           </h2>
-          <Link href="/pharmacy" className="text-sm font-semibold text-cf-navy hover:underline">
-            All categories
+          <Link href="/pharmacy" className={SECTION_CTA_CLASS}>
+            <span>All categories</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -211,10 +272,13 @@ export default async function LandingPage() {
               <Link
                 key={cat.id}
                 href={`/pharmacy?category=${encodeURIComponent(cat.slug)}`}
-                className="flex min-h-[84px] flex-col justify-between rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card transition-colors duration-micro hover:border-cf-border-strong hover:bg-cf-cyan/30"
+                className="flex min-h-[84px] flex-col justify-between rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:bg-cf-cyan/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
               >
                 <span className="font-display text-sm font-semibold text-cf-ink">{cat.name}</span>
-                <span className="mt-2 text-xs text-cf-muted">Browse</span>
+                <span className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-cf-navy">
+                  <span>Browse</span>
+                  <ArrowRight className="h-3 w-3" aria-hidden="true" />
+                </span>
               </Link>
             ))}
           </div>
@@ -227,20 +291,21 @@ export default async function LandingPage() {
       </section>
 
       <section aria-labelledby="otc-heading" className="mt-12">
-        <div className="mb-5 flex items-end justify-between gap-4">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2
               id="otc-heading"
               className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
             >
-              Top-Rated OTC Pharmacy
+              Pharmacy Drugs
             </h2>
             <p className="mt-1 text-sm text-cf-muted">
               Verified BPOM NIE with unexpired FEFO batch availability.
             </p>
           </div>
-          <Link href="/pharmacy" className="text-sm font-semibold text-cf-navy hover:underline">
-            View catalog
+          <Link href="/pharmacy" className={SECTION_CTA_CLASS}>
+            <span>View catalog</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -248,7 +313,7 @@ export default async function LandingPage() {
           <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
             {landing.otcProducts.map((product, index) => (
               <ScrollReveal key={product.id} index={index}>
-                <article className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong">
+                <article className="group flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav">
                   <div className="flex items-center justify-between gap-2">
                     <GolonganObatBadge classification={product.classification.code} compact />
                     <span className="font-mono text-[11px] font-medium text-cf-muted tabular-nums">
@@ -256,16 +321,25 @@ export default async function LandingPage() {
                     </span>
                   </div>
                   {product.imageUrls?.[0] ? (
-                    <div className="mt-3 flex h-32 items-center justify-center overflow-hidden rounded-md border border-cf-border bg-white p-2">
+                    <Link
+                      href={`/pharmacy/${product.slug}`}
+                      className="mt-3 flex h-36 items-center justify-center overflow-hidden rounded-md border border-cf-border bg-white p-2 transition-opacity duration-micro hover:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                    >
                       <img
                         src={product.imageUrls[0]}
                         alt={`${product.name} product photo`}
-                        className="h-full w-full object-contain"
+                        loading="lazy"
+                        className="h-full w-full object-contain transition-transform duration-base ease-clinical group-hover:scale-[1.03]"
                       />
-                    </div>
+                    </Link>
                   ) : null}
                   <h3 className="mt-3 font-display text-base font-semibold text-cf-ink">
-                    {product.name}
+                    <Link
+                      href={`/pharmacy/${product.slug}`}
+                      className="transition-colors duration-micro hover:text-cf-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2 rounded-sm"
+                    >
+                      {product.name}
+                    </Link>
                   </h3>
                   <p className="mt-1 text-xs text-cf-muted">
                     {product.manufacturerName} · {product.dosageForm}
@@ -277,12 +351,10 @@ export default async function LandingPage() {
                     <span className="font-mono text-base font-semibold text-cf-ink tabular-nums">
                       {formatIdr(product.priceIdr)}
                     </span>
-                    <Link
-                      href={`/pharmacy?q=${encodeURIComponent(product.name)}`}
-                      className="rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
-                    >
-                      Inspect
-                    </Link>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-cf-muted">
+                      <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                      <span>BPOM</span>
+                    </span>
                   </div>
                 </article>
               </ScrollReveal>
@@ -297,7 +369,7 @@ export default async function LandingPage() {
       </section>
 
       <section aria-labelledby="doctors-heading" className="mt-12">
-        <div className="mb-5 flex items-end justify-between gap-4">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2
               id="doctors-heading"
@@ -309,8 +381,9 @@ export default async function LandingPage() {
               STR &amp; Clinic Fourteens SIP verified clinicians evaluated live in WIB.
             </p>
           </div>
-          <Link href="/doctors" className="text-sm font-semibold text-cf-navy hover:underline">
-            View all doctors
+          <Link href="/doctors" className={SECTION_CTA_CLASS}>
+            <span>View all doctors</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -350,7 +423,7 @@ export default async function LandingPage() {
                 </div>
                 <Link
                   href={`/doctors/${doctor.id}`}
-                  className="mt-4 inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
+                  className="mt-4 inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
                 >
                   View Profile &amp; STR/SIP
                 </Link>
@@ -366,20 +439,21 @@ export default async function LandingPage() {
       </section>
 
       <section aria-labelledby="articles-heading" className="mt-12">
-        <div className="mb-5 flex items-end justify-between gap-4">
+        <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
           <div>
             <h2
               id="articles-heading"
               className="font-display text-2xl font-bold tracking-[-0.02em] text-cf-ink"
             >
-              Latest Health Guide Articles
+              Latest Health Articles
             </h2>
             <p className="mt-1 text-sm text-cf-muted">
               Medically reviewed articles published exclusively after editorial approval.
             </p>
           </div>
-          <Link href="/articles" className="text-sm font-semibold text-cf-navy hover:underline">
-            All articles
+          <Link href="/articles" className={SECTION_CTA_CLASS}>
+            <span>All articles</span>
+            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
           </Link>
         </div>
 
@@ -388,7 +462,7 @@ export default async function LandingPage() {
             {landing.articles.map((article) => (
               <article
                 key={article.id}
-                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+                className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card transition-all duration-micro hover:border-cf-border-strong hover:shadow-nav"
               >
                 <div className="flex items-center justify-between gap-2 text-xs text-cf-muted">
                   <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 font-semibold text-cf-navy">
@@ -400,7 +474,10 @@ export default async function LandingPage() {
                   </span>
                 </div>
                 <h3 className="mt-3 font-display text-lg font-semibold leading-snug text-cf-ink">
-                  <Link href={`/articles/${article.slug}`} className="hover:text-cf-navy hover:underline">
+                  <Link
+                    href={`/articles/${article.slug}`}
+                    className="rounded-sm transition-colors duration-micro hover:text-cf-navy focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+                  >
                     {article.title}
                   </Link>
                 </h3>
@@ -415,7 +492,7 @@ export default async function LandingPage() {
         ) : (
           <EmptyState
             title="No published articles yet"
-            description="Published health guide articles will appear here once approved by our editorial team."
+            description="Published health articles will appear here once approved by our editorial team."
           />
         )}
       </section>

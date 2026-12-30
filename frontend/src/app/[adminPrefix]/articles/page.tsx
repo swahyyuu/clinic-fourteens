@@ -93,6 +93,8 @@ export default function AdminArticlesPage() {
   const [title, setTitle] = useState('');
   const [slug, setSlug] = useState('');
   const [category, setCategory] = useState('Pharmacy & BPOM');
+  const [articleTag, setArticleTag] = useState('DISEASE_TOPIC');
+  const [selectedDrugCategoryIds, setSelectedDrugCategoryIds] = useState<string[]>([]);
   const [metaTitle, setMetaTitle] = useState('');
   const [metaDescription, setMetaDescription] = useState('');
   const [bodyHtml, setBodyHtml] = useState('<p></p>');
@@ -141,6 +143,8 @@ export default function AdminArticlesPage() {
     setTitle('');
     setSlug('');
     setCategory('Pharmacy & BPOM');
+    setArticleTag('DISEASE_TOPIC');
+    setSelectedDrugCategoryIds([]);
     setMetaTitle('');
     setMetaDescription('');
     setBodyHtml('<p>Write clear clinical guidance here.</p>');
@@ -164,6 +168,8 @@ export default function AdminArticlesPage() {
       setTitle(a.title);
       setSlug(a.slug);
       setCategory(a.category);
+      setArticleTag(a.articleTag ?? 'DISEASE_TOPIC');
+      setSelectedDrugCategoryIds((a.drugCategories ?? []).map((dc) => dc.categoryId));
       setMetaTitle(a.metaTitle);
       setMetaDescription(a.metaDescription);
       setBodyHtml(a.bodyHtml);
@@ -196,6 +202,8 @@ export default function AdminArticlesPage() {
     formData.set('title', title.trim());
     if (slug.trim()) formData.set('slug', slug.trim());
     formData.set('category', category.trim());
+    formData.set('articleTag', articleTag);
+    formData.set('drugCategoryIds', JSON.stringify(selectedDrugCategoryIds));
     if (metaTitle.trim()) formData.set('metaTitle', metaTitle.trim());
     if (metaDescription.trim()) formData.set('metaDescription', metaDescription.trim());
     formData.set('bodyHtml', bodyHtml);
@@ -571,6 +579,69 @@ export default function AdminArticlesPage() {
                     onChange={(e) => setCategory(e.target.value)}
                     className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink disabled:opacity-60"
                   />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="art-tag" className="block text-xs font-semibold text-cf-ink">
+                    Article Tag / Topic
+                  </label>
+                  <select
+                    id="art-tag"
+                    disabled={!canEditCurrent}
+                    value={articleTag}
+                    onChange={(e) => setArticleTag(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-xs text-cf-ink disabled:opacity-60"
+                  >
+                    {(
+                      data?.availableArticleTags ?? [
+                        { code: 'DISEASE_TOPIC', label: 'Disease Topic' },
+                        { code: 'FACT_CHECK', label: 'Fact & Check' },
+                        { code: 'MEDICATION_GUIDE', label: 'Medication Guide' },
+                        { code: 'PREVENTION', label: 'Prevention' },
+                      ]
+                    ).map((tag) => (
+                      <option key={tag.code} value={tag.code}>
+                        {tag.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="mb-1.5 text-xs font-semibold text-cf-ink">
+                    Related Drug Categories
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                    {(data?.availableDrugCategories ?? []).map((dc) => {
+                      const checked = selectedDrugCategoryIds.includes(dc.id);
+                      return (
+                        <label
+                          key={dc.id}
+                          className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors ${
+                            checked
+                              ? 'border-cf-navy bg-cf-sky/50 font-semibold text-cf-navy'
+                              : 'border-cf-border bg-white text-cf-ink hover:bg-cf-cyan/30'
+                          } ${!canEditCurrent ? 'cursor-not-allowed opacity-60' : ''}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!canEditCurrent}
+                            checked={checked}
+                            onChange={() =>
+                              setSelectedDrugCategoryIds((prev) =>
+                                prev.includes(dc.id)
+                                  ? prev.filter((id) => id !== dc.id)
+                                  : [...prev, dc.id],
+                              )
+                            }
+                            className="h-3.5 w-3.5 rounded border-cf-border-strong accent-cf-navy"
+                          />
+                          <span className="truncate">{dc.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

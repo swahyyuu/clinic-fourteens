@@ -38,11 +38,14 @@ export default async function FaqPage() {
             Frequently Asked Questions
           </h1>
           <p className="mt-1.5 text-sm text-cf-muted">
-            Filter by topic or search for specific Clinic Fourteens rules and policies.
+            Search for specific Clinic Fourteens rules and policies.
           </p>
         </div>
-        <Link href="/guide" className="text-sm font-semibold text-cf-navy hover:underline">
-          Read full Usage Guide
+        <Link
+          href="/guide"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-pill border border-cf-border-strong bg-cf-surface px-4 py-2 text-xs font-semibold text-cf-navy shadow-card transition-colors duration-micro hover:border-cf-navy hover:bg-cf-sky/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy focus-visible:ring-offset-2"
+        >
+          Read user guide
         </Link>
       </header>
 

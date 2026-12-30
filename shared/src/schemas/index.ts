@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  ARTICLE_DRUG_TAGS,
   AUDIT_STATUSES,
   DRUG_CLASSIFICATIONS,
   INDONESIA_BOUNDS,
@@ -158,3 +159,50 @@ export function isSafeRelativeRedirect(raw: string | null | undefined): raw is s
 export const POLICY_VERSION_UUPDP = '2026-01-v1';
 export const WALLET_PROVIDERS = ['OVO', 'GOPAY', 'DANA'] as const;
 export type WalletProvider = (typeof WALLET_PROVIDERS)[number];
+
+const slugSegmentSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(80)
+  .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, 'Invalid category slug format');
+
+function normalizeMultiParam(raw: unknown): string[] | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const list = Array.isArray(raw) ? raw : [raw];
+  const out: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') return [String(item)];
+    for (const part of item.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) out.push(trimmed);
+    }
+  }
+  return out.length > 0 ? Array.from(new Set(out)) : undefined;
+}
+
+export const articleDrugTagSchema = z.enum(ARTICLE_DRUG_TAGS);
+
+export const publicArticlesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(24).default(12),
+  category: z.string().trim().max(80).optional(),
+  q: z.string().trim().max(100).optional(),
+  writerQ: z.string().trim().max(80).optional(),
+  drugCategory: z
+    .unknown()
+    .transform(normalizeMultiParam)
+    .pipe(z.array(slugSegmentSchema).max(20).optional()),
+  tag: z
+    .unknown()
+    .transform((raw) => normalizeMultiParam(raw)?.map((v) => v.toUpperCase()))
+    .pipe(z.array(articleDrugTagSchema).max(10).optional()),
+  writer: z
+    .unknown()
+    .transform(normalizeMultiParam)
+    .pipe(z.array(z.string().uuid()).max(20).optional()),
+});
+
+export const publicArticleWritersQuerySchema = z.object({
+  q: z.string().trim().max(80).optional(),
+});

@@ -18,18 +18,16 @@ interface FaqAccordionClientProps {
 
 export function FaqAccordionClient({
   initialItems,
-  topics,
   initialError = false,
 }: FaqAccordionClientProps) {
   const [items, setItems] = useState<FaqItem[]>(initialItems);
-  const [selectedTopic, setSelectedTopic] = useState<string>('All');
   const [query, setQuery] = useState<string>('');
   const [expandedSlug, setExpandedSlug] = useState<string | null>(initialItems[0]?.slug ?? null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<boolean>(initialError);
   const [validationError, setValidationError] = useState<string | null>(null);
 
-  const fetchFaqs = useCallback(async (topic: string, q: string) => {
+  const fetchFaqs = useCallback(async (q: string) => {
     const trimmed = q.trim();
     if (trimmed.length > 100) {
       setValidationError('Search keyword must be at most 100 characters.');
@@ -41,7 +39,6 @@ export function FaqAccordionClient({
 
     try {
       const params = new URLSearchParams();
-      if (topic !== 'All') params.set('topic', topic);
       if (trimmed) params.set('q', trimmed);
       const url = params.toString() ? `/api/public/faq?${params.toString()}` : '/api/public/faq';
       const res = await fetch(url, { cache: 'no-store' });
@@ -57,14 +54,12 @@ export function FaqAccordionClient({
   }, []);
 
   useEffect(() => {
-    if (selectedTopic === 'All' && query === '' && !initialError) return;
+    if (query === '' && !initialError) return;
     const handle = setTimeout(() => {
-      void fetchFaqs(selectedTopic, query);
+      void fetchFaqs(query);
     }, 180);
     return () => clearTimeout(handle);
-  }, [selectedTopic, query, fetchFaqs, initialError]);
-
-  const allTopics = ['All', ...topics];
+  }, [query, fetchFaqs, initialError]);
 
   return (
     <div className="space-y-6">
@@ -91,34 +86,13 @@ export function FaqAccordionClient({
         {validationError ? (
           <ValidationErrorBanner id="faq-search-error" message={validationError} className="mt-3" />
         ) : null}
-
-        <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Filter FAQ by topic">
-          {allTopics.map((topic) => {
-            const active = selectedTopic === topic;
-            return (
-              <button
-                key={topic}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setSelectedTopic(topic)}
-                className={`rounded-pill border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-                  active
-                    ? 'border-cf-navy bg-cf-sky text-cf-navy'
-                    : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/60 hover:text-cf-navy'
-                }`}
-              >
-                {topic}
-              </button>
-            );
-          })}
-        </div>
       </div>
 
       {error ? (
         <ApiErrorBanner
           title="Could not load FAQ entries"
           message="Please retry to load the latest Clinic Fourteens guidance."
-          onRetry={() => void fetchFaqs(selectedTopic, query)}
+          onRetry={() => void fetchFaqs(query)}
         />
       ) : loading ? (
         <div className="space-y-3">
@@ -129,18 +103,17 @@ export function FaqAccordionClient({
       ) : items.length === 0 ? (
         <EmptyState
           title="No matching FAQ items"
-          description="Try a shorter search term or switch back to All topics."
+          description="Try a shorter search term or reset your search."
           action={
             <button
               type="button"
               onClick={() => {
-                setSelectedTopic('All');
                 setQuery('');
-                void fetchFaqs('All', '');
+                void fetchFaqs('');
               }}
               className="rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
             >
-              Reset filters
+              Reset search
             </button>
           }
         />
@@ -162,7 +135,7 @@ export function FaqAccordionClient({
                     aria-expanded={open}
                     aria-controls={panelId}
                     onClick={() => setExpandedSlug(open ? null : item.slug)}
-                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-micro hover:bg-cf-cyan/30"
+                    className="flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition-colors duration-micro hover:bg-cf-cyan/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-cf-navy"
                   >
                     <div>
                       <span className="inline-block rounded-pill bg-cf-cyan px-2.5 py-0.5 text-[11px] font-semibold text-cf-navy">
@@ -180,16 +153,21 @@ export function FaqAccordionClient({
                     />
                   </button>
                 </h2>
-                {open ? (
-                  <div
-                    id={panelId}
-                    role="region"
-                    aria-labelledby={buttonId}
-                    className="border-t border-cf-border px-5 py-4 text-sm leading-relaxed text-cf-muted"
-                  >
-                    {item.answer}
+                <div
+                  id={panelId}
+                  role="region"
+                  aria-labelledby={buttonId}
+                  aria-hidden={!open}
+                  className={`grid transition-[grid-template-rows,opacity] duration-panel ease-clinical ${
+                    open ? 'grid-rows-[1fr] opacity-100' : 'grid-rows-[0fr] opacity-0'
+                  }`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="border-t border-cf-border px-5 py-4 text-sm leading-relaxed text-cf-muted">
+                      {item.answer}
+                    </div>
                   </div>
-                ) : null}
+                </div>
               </div>
             );
           })}

@@ -61,6 +61,12 @@ export interface PublicDoctorDetail extends PublicDoctorSummary {
   };
 }
 
+export interface ArticleDrugCategoryTag {
+  slug: string;
+  name: string;
+  tag: string;
+}
+
 export interface PublicArticleSummary {
   id: string;
   slug: string;
@@ -71,8 +77,10 @@ export interface PublicArticleSummary {
   publishedAt: string | null;
   updatedAt?: string;
   readingTimeMinutes: number;
+  authorId?: string;
   authorName: string;
   reviewerName?: string | null;
+  drugCategories?: ArticleDrugCategoryTag[];
 }
 
 export interface PublicArticleDetail {
@@ -115,6 +123,9 @@ export interface FaqResponse {
 export interface ArticlesListResponse {
   items: PublicArticleSummary[];
   categories: string[];
+  drugCategories?: Array<{ id: string; slug: string; name: string }>;
+  tags?: Array<{ code: string; label: string }>;
+  writers?: Array<{ id: string; fullName: string }>;
   pagination: {
     page: number;
     pageSize: number;

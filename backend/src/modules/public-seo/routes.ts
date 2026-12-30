@@ -1,7 +1,14 @@
 import fs from 'node:fs/promises';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
-import { isValidPublicMediaKey, resolvePublicMediaUrl } from '@clinic-fourteens/shared';
+import {
+  ARTICLE_DRUG_TAGS,
+  ARTICLE_DRUG_TAG_LABELS,
+  isValidPublicMediaKey,
+  publicArticlesQuerySchema,
+  publicArticleWritersQuerySchema,
+  resolvePublicMediaUrl,
+} from '@clinic-fourteens/shared';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import {
@@ -33,13 +40,6 @@ const uuidSchema = z.string().uuid();
 const faqQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   topic: z.string().trim().max(80).optional(),
-});
-
-const articlesQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).max(1000).default(1),
-  pageSize: z.coerce.number().int().min(1).max(24).default(12),
-  category: z.string().trim().max(80).optional(),
-  q: z.string().trim().max(100).optional(),
 });
 
 const doctorsQuerySchema = z.object({
@@ -327,16 +327,71 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     });
   });
 
-  // 3. GET /api/public/articles
+  // 3. GET /api/public/nav-taxonomy (live DB dropdown links for storefront navbar)
+  app.get('/api/public/nav-taxonomy', async (_req, reply) => {
+    const [drugCatsRes, specsRes, articleCatsRes] = await Promise.all([
+      pool.query<{ slug: string; name: string }>(
+        `SELECT slug, name FROM medicine_categories WHERE is_active = true ORDER BY name ASC LIMIT 24`,
+      ),
+      pool.query<{ slug: string; name: string }>(
+        `SELECT slug, name FROM doctor_specializations WHERE is_active = true ORDER BY name ASC LIMIT 24`,
+      ),
+      pool.query<{ category: string }>(
+        `SELECT DISTINCT category FROM seo_articles WHERE status = 'PUBLISHED' ORDER BY category ASC LIMIT 24`,
+      ),
+    ]);
+
+    return reply.code(200).send({
+      drugCategories: drugCatsRes.rows,
+      doctorSpecialties: specsRes.rows,
+      articleCategories: articleCatsRes.rows.map((r) => r.category),
+      articleTags: ARTICLE_DRUG_TAGS.map((code) => ({
+        code,
+        label: ARTICLE_DRUG_TAG_LABELS[code],
+      })),
+    });
+  });
+
+  // 3b. GET /api/public/articles/writers (live writer search facet for Health Articles filter)
+  app.get('/api/public/articles/writers', async (req, reply) => {
+    const parsed = publicArticleWritersQuerySchema.safeParse(req.query);
+    if (!parsed.success) {
+      return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid writer search parameter' });
+    }
+    const q = parsed.data.q?.trim() ?? '';
+    const values: unknown[] = [];
+    let searchSql = '';
+    if (q) {
+      values.push(`%${q}%`);
+      searchSql = `AND u.full_name ILIKE $${values.length}`;
+    }
+
+    const res = await pool.query<{ id: string; full_name: string }>(
+      `SELECT DISTINCT u.id, u.full_name
+       FROM seo_articles a
+       JOIN users u ON u.id = a.author_id
+       WHERE a.status = 'PUBLISHED' ${searchSql}
+       ORDER BY u.full_name ASC
+       LIMIT 30`,
+      values,
+    );
+
+    return reply.code(200).send({
+      items: res.rows.map((r) => ({ id: r.id, fullName: r.full_name })),
+    });
+  });
+
+  // 4. GET /api/public/articles
   app.get('/api/public/articles', async (req, reply) => {
-    const parsed = articlesQuerySchema.safeParse(req.query);
+    const parsed = publicArticlesQuerySchema.safeParse(req.query);
     if (!parsed.success) {
       return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid articles query parameters' });
     }
 
-    const { page, pageSize } = parsed.data;
+    const { page, pageSize, drugCategory, tag, writer } = parsed.data;
     const category = parsed.data.category?.trim() ?? '';
     const q = parsed.data.q?.trim() ?? '';
+    const writerQ = parsed.data.writerQ?.trim() ?? '';
     const conditions: string[] = [`a.status = 'PUBLISHED'`];
     const values: unknown[] = [];
 
@@ -346,7 +401,32 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     }
     if (q) {
       values.push(`%${q}%`);
-      conditions.push(`(a.title ILIKE $${values.length} OR COALESCE(a.meta_description, '') ILIKE $${values.length} OR a.category ILIKE $${values.length})`);
+      conditions.push(
+        `(a.title ILIKE $${values.length} OR COALESCE(a.meta_description, '') ILIKE $${values.length} OR a.category ILIKE $${values.length})`,
+      );
+    }
+    if (writer && writer.length > 0) {
+      values.push(writer);
+      conditions.push(`a.author_id = ANY($${values.length}::uuid[])`);
+    }
+    if ((drugCategory && drugCategory.length > 0) || (tag && tag.length > 0)) {
+      const existsConds: string[] = ['adc.article_id = a.id'];
+      if (drugCategory && drugCategory.length > 0) {
+        values.push(drugCategory);
+        existsConds.push(`mc.slug = ANY($${values.length}::text[])`);
+      }
+      if (tag && tag.length > 0) {
+        values.push(tag);
+        existsConds.push(`adc.article_tag = ANY($${values.length}::text[])`);
+      }
+      conditions.push(
+        `EXISTS (
+           SELECT 1
+           FROM article_drug_categories adc
+           JOIN medicine_categories mc ON mc.id = adc.category_id
+           WHERE ${existsConds.join(' AND ')}
+         )`,
+      );
     }
 
     const whereClause = conditions.join(' AND ');
@@ -359,7 +439,15 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     const offset = (page - 1) * pageSize;
 
     const listValues = [...values, pageSize, offset];
-    const [itemsRes, categoriesRes] = await Promise.all([
+    const writerParams: unknown[] = [];
+    const writerSearchSql = writerQ
+      ? (() => {
+          writerParams.push(`%${writerQ}%`);
+          return `AND u.full_name ILIKE $1`;
+        })()
+      : '';
+
+    const [itemsRes, categoriesRes, drugCatsFacetRes, writersFacetRes] = await Promise.all([
       pool.query<{
         id: string;
         slug: string;
@@ -370,12 +458,14 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         cover_webp_key: string | null;
         published_at: string | Date | null;
         updated_at: string | Date;
+        author_id: string;
         author_name: string;
         reviewer_name: string | null;
       }>(
         `SELECT
            a.id, a.slug, a.title, a.category, a.meta_description,
            a.body_sanitized_html, a.cover_webp_key, a.published_at, a.updated_at,
+           a.author_id,
            author.full_name AS author_name,
            reviewer.full_name AS reviewer_name
          FROM seo_articles a
@@ -389,7 +479,42 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       pool.query<{ category: string }>(
         `SELECT DISTINCT category FROM seo_articles WHERE status = 'PUBLISHED' ORDER BY category ASC`,
       ),
+      pool.query<{ id: string; slug: string; name: string }>(
+        `SELECT id, slug, name FROM medicine_categories WHERE is_active = true ORDER BY name ASC`,
+      ),
+      pool.query<{ id: string; full_name: string }>(
+        `SELECT DISTINCT u.id, u.full_name
+         FROM seo_articles a
+         JOIN users u ON u.id = a.author_id
+         WHERE a.status = 'PUBLISHED' ${writerSearchSql}
+         ORDER BY u.full_name ASC
+         LIMIT 30`,
+        writerParams,
+      ),
     ]);
+
+    const articleIds = itemsRes.rows.map((a) => a.id);
+    const linksByArticle = new Map<string, Array<{ slug: string; name: string; tag: string }>>();
+    if (articleIds.length > 0) {
+      const linksRes = await pool.query<{
+        article_id: string;
+        slug: string;
+        name: string;
+        article_tag: string;
+      }>(
+        `SELECT adc.article_id, mc.slug, mc.name, adc.article_tag
+         FROM article_drug_categories adc
+         JOIN medicine_categories mc ON mc.id = adc.category_id
+         WHERE adc.article_id = ANY($1::uuid[])
+         ORDER BY mc.name ASC`,
+        [articleIds],
+      );
+      for (const link of linksRes.rows) {
+        const arr = linksByArticle.get(link.article_id) ?? [];
+        arr.push({ slug: link.slug, name: link.name, tag: link.article_tag });
+        linksByArticle.set(link.article_id, arr);
+      }
+    }
 
     return reply.code(200).send({
       items: itemsRes.rows.map((a) => ({
@@ -402,10 +527,18 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         publishedAt: a.published_at ? new Date(a.published_at).toISOString() : null,
         updatedAt: new Date(a.updated_at).toISOString(),
         readingTimeMinutes: estimateReadingTimeMinutes(a.body_sanitized_html),
+        authorId: a.author_id,
         authorName: a.author_name,
         reviewerName: a.reviewer_name,
+        drugCategories: linksByArticle.get(a.id) ?? [],
       })),
       categories: categoriesRes.rows.map((c) => c.category),
+      drugCategories: drugCatsFacetRes.rows,
+      tags: ARTICLE_DRUG_TAGS.map((code) => ({
+        code,
+        label: ARTICLE_DRUG_TAG_LABELS[code],
+      })),
+      writers: writersFacetRes.rows.map((w) => ({ id: w.id, fullName: w.full_name })),
       pagination: { page, pageSize, total, totalPages },
     });
   });
