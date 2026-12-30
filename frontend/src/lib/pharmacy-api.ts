@@ -185,6 +185,7 @@ export interface PharmacyCatalogItem {
   inStock: boolean;
   earliestLotCode: string | null;
   earliestExpiryDate: string | null;
+  imageUrls?: string[];
 }
 
 export interface PharmacyFacets {

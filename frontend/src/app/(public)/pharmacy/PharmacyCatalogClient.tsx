@@ -680,9 +680,19 @@ export function PharmacyCatalogClient({
                             className="flex items-center justify-center py-2 focus:outline-none"
                             aria-label={`View clinical specifications for ${item.name}`}
                           >
-                            <span className="inline-flex h-16 w-16 items-center justify-center rounded-lg border border-cf-border bg-cf-surface text-cf-navy shadow-card">
-                              <Pill className="h-7 w-7" aria-hidden="true" />
-                            </span>
+                            {item.imageUrls?.[0] ? (
+                              <span className="inline-flex h-24 w-24 items-center justify-center overflow-hidden rounded-lg border border-cf-border bg-white p-1 shadow-card">
+                                <img
+                                  src={item.imageUrls[0]}
+                                  alt={`${item.name} product photo`}
+                                  className="h-full w-full object-contain"
+                                />
+                              </span>
+                            ) : (
+                              <span className="inline-flex h-16 w-16 items-center justify-center rounded-lg border border-cf-border bg-cf-surface text-cf-navy shadow-card">
+                                <Pill className="h-7 w-7" aria-hidden="true" />
+                              </span>
+                            )}
                           </Link>
 
                           <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-cf-muted">

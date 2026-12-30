@@ -11,6 +11,7 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx src/db/migrate.ts",
     "db:seed": "tsx src/db/seed.ts",
+    "storage:seed": "tsx src/db/storage-seed.ts",
     "test:unit": "vitest run tests/unit/",
     "test:integration": "vitest run tests/integration/ --no-file-parallelism",
     "test:prod": "vitest run tests/unit/ && vitest run tests/integration/ --no-file-parallelism"

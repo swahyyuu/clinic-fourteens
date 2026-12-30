@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { z } from 'zod';
+import { isValidPublicMediaKey, resolvePublicMediaUrl } from '@clinic-fourteens/shared';
 import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import {
@@ -152,10 +153,11 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         available_stock: string;
         earliest_lot: string | null;
         earliest_expiry: string | Date | null;
+        image_media_keys: string[];
       }>(
         `SELECT
            p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref,
-           p.avg_rating::text, p.review_count,
+           p.avg_rating::text, p.review_count, p.image_media_keys,
            c.slug AS category_slug, c.name AS category_name,
            dc.code AS class_code, dc.display_name AS class_label,
            df.name AS dosage_form,
@@ -254,6 +256,12 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         availableStock: Number(p.available_stock),
         earliestLotCode: p.earliest_lot,
         earliestExpiryDate: p.earliest_expiry ? formatDateOnly(p.earliest_expiry) : null,
+        imageUrls: Array.isArray(p.image_media_keys)
+          ? p.image_media_keys
+              .filter((k): k is string => typeof k === 'string' && isValidPublicMediaKey(k))
+              .map((k) => resolvePublicMediaUrl(k))
+              .filter((u): u is string => Boolean(u))
+          : [],
       })),
       doctors: doctorsRes.rows.map((d) => serializeDoctorSummary(d, now)),
       articles: articlesRes.rows.map((a) => ({

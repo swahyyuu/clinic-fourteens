@@ -1,7 +1,10 @@
+import { PUBLIC_AUTH_VISUAL_KEY, resolvePublicMediaUrl } from '@clinic-fourteens/shared';
 import { LockKeyhole, ShieldCheck, Stethoscope } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+
+const AUTH_VISUAL_URL = resolvePublicMediaUrl(PUBLIC_AUTH_VISUAL_KEY);
 
 const TRUST_POINTS = [
   {
@@ -47,6 +50,15 @@ export function AuthSplitShell({
             Manage BPOM-verified medicines, 15-minute specialist live consultations, signed
             E-Prescriptions, and 30-minute clinic visits from one secure account.
           </p>
+          {AUTH_VISUAL_URL ? (
+            <div className="mt-6 overflow-hidden rounded-lg border border-cf-border bg-cf-surface/70 shadow-card">
+              <img
+                src={AUTH_VISUAL_URL}
+                alt="Clinic Fourteens pharmacy and specialist care"
+                className="h-44 w-full object-cover"
+              />
+            </div>
+          ) : null}
         </div>
 
         <ul className="mt-10 space-y-4">
