@@ -1,4 +1,10 @@
-import type { DrugClassification, PaymentMethod } from '@clinic-fourteens/shared';
+import type {
+  DrugClassification,
+  PaymentMethod,
+  ReviewMediaStatus,
+  ReviewSort,
+  ReviewTopic,
+} from '@clinic-fourteens/shared';
 import type { ComputedDoctorStatus } from './public-api';
 
 export type FulfillmentOptionCode =
@@ -33,16 +39,57 @@ export interface PaymentInstruction {
   instructions: string;
 }
 
+export interface ReviewMediaItem {
+  type: 'image' | 'video';
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+  moderationStatus: ReviewMediaStatus;
+}
+
 export interface ProductReviewItem {
   id: string;
   reviewerName: string;
   isVerifiedPurchase: boolean;
   isDoctorBadge: boolean;
+  isOwner?: boolean;
   rating: number;
+  topic?: ReviewTopic | null;
   comment: string;
+  mediaModerationStatus?: ReviewMediaStatus;
+  mediaItems?: ReviewMediaItem[];
   photoUrls: string[];
+  helpfulCount: number;
+  viewerHasVotedHelpful: boolean;
   createdAt: string;
   createdAtWib: string;
+}
+
+export interface ProductReviewSummary {
+  totalReviews: number;
+  averageRating: number;
+  satisfactionPercent: number | null;
+  distribution: {
+    1: number;
+    2: number;
+    3: number;
+    4: number;
+    5: number;
+  };
+  withMediaCount: number;
+}
+
+export interface ProductReviewsResponse {
+  summary: ProductReviewSummary;
+  items: ProductReviewItem[];
+  pagination: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalItems: number;
+    totalPages: number;
+  };
+  sort?: ReviewSort;
 }
 
 export interface OrderSummaryItem {
@@ -280,7 +327,15 @@ export interface PharmacyProductDetail {
   recommendedSpecialists: RecommendedSpecialist[];
   recommendedSpecialistsPagination?: RecommendedSpecialistPagination;
   relatedArticles?: RelatedHealthArticle[];
+  reviewSummary?: ProductReviewSummary;
   reviews?: ProductReviewItem[];
+  reviewsPagination?: {
+    page: number;
+    pageSize: number;
+    total: number;
+    totalItems: number;
+    totalPages: number;
+  };
 }
 
 export interface WishlistItem {

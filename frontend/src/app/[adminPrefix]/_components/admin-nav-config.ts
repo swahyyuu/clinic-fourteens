@@ -61,6 +61,14 @@ export const ADMIN_NAV_GROUPS: readonly AdminNavGroup[] = [
         alertDot: 'warning',
       },
       { id: 'coupons', label: 'Coupons (OTC Only)', slug: 'coupons', roles: ALL_STAFF, live: true },
+      {
+        id: 'reviews',
+        label: 'Review Moderation',
+        slug: 'reviews',
+        roles: ALL_STAFF,
+        live: true,
+        alertDot: 'warning',
+      },
     ],
   },
   {

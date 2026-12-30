@@ -941,11 +941,20 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(revBody.photoUrls).toHaveLength(1);
     expect(revBody.photoUrls[0]).toMatch(/^\/api\/public\/reviews\/media\/[0-9a-f-]+\.webp$/);
 
-    // Serve review .webp image with nosniff
-    const imgRes = await app.inject({ method: 'GET', url: revBody.photoUrls[0]! });
-    expect(imgRes.statusCode).toBe(200);
-    expect(imgRes.headers['content-type']).toBe('image/webp');
-    expect(imgRes.headers['x-content-type-options']).toBe('nosniff');
+    // Pending moderation media returns 404 to public visitors and 200 (no-store + nosniff) to owner
+    const publicPendingRes = await app.inject({ method: 'GET', url: revBody.photoUrls[0]! });
+    expect(publicPendingRes.statusCode).toBe(404);
+
+    const ownerPendingRes = await app.inject({
+      method: 'GET',
+      url: revBody.photoUrls[0]!,
+      headers: { cookie: cookieHeader(drAndi.cookies) },
+    });
+    expect(ownerPendingRes.statusCode).toBe(200);
+    expect(ownerPendingRes.headers['content-type']).toBe('image/webp');
+    expect(ownerPendingRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(ownerPendingRes.headers['content-security-policy']).toBe("default-src 'none'");
+    expect(ownerPendingRes.headers['cache-control']).toBe('no-store, private');
 
     // Duplicate review on same order_item_id -> 409
     const dupRev = await app.inject({

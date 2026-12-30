@@ -103,7 +103,8 @@ describe('Wave 1.6 Unit: KYC Liveness Adapter, NIK HMAC & Pickup Slip QR', () =>
     expect(payload).not.toContain('3201234567890123');
     expect(payload).not.toContain('Budi');
     expect(verifyPickupQrPayload(payload, rxId, refId, PEPPER)).toBe(true);
-    expect(verifyPickupQrPayload(`${payload.slice(0, -1)}0`, rxId, refId, PEPPER)).toBe(false);
+    const tamperedChar = payload.endsWith('0') ? '1' : '0';
+    expect(verifyPickupQrPayload(`${payload.slice(0, -1)}${tamperedChar}`, rxId, refId, PEPPER)).toBe(false);
     expect(verifyPickupQrPayload(payload, rxId, 'RX-OTHER0000000', PEPPER)).toBe(false);
   });
 });

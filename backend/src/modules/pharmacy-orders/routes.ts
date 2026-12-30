@@ -3,6 +3,7 @@ import {
   isValidPublicMediaKey,
   productDoctorsQuerySchema,
   publicPharmacyQuerySchema,
+  publicProductReviewsQuerySchema,
   resolvePublicMediaUrl,
   type DrugClassification,
 } from '@clinic-fourteens/shared';
@@ -30,6 +31,7 @@ import {
   parseCsvParam,
   type CouponEvaluationInput,
 } from './helpers.js';
+import { fetchProductReviewsPayload } from './reviews-helper.js';
 
 const uuidSchema = z.string().uuid();
 const slugSchema = z
@@ -746,7 +748,8 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       return sendUniformNotFound(reply);
     }
 
-    const [stockRes, earliestBatchRes, reviewsRes, relatedArticlesRes, doctorsResult] =
+    const viewerCtx = await loadSessionContext(req);
+    const [stockRes, earliestBatchRes, reviewsPayload, relatedArticlesRes, doctorsResult] =
       await Promise.all([
         pool.query<{ available: string }>(
           `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
@@ -769,25 +772,13 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            LIMIT 1`,
           [p.id, todayWib],
         ),
-        pool.query<{
-          id: string;
-          rating: number;
-          comment: string;
-          photo_media_keys: string[];
-          created_at: string | Date;
-          reviewer_name: string;
-          reviewer_role: string;
-        }>(
-          `SELECT
-             pr.id, pr.rating, pr.comment, pr.photo_media_keys, pr.created_at,
-             u.full_name AS reviewer_name, u.role AS reviewer_role
-           FROM product_reviews pr
-           JOIN users u ON u.id = pr.user_id
-           WHERE pr.product_id = $1
-           ORDER BY pr.created_at DESC
-           LIMIT 50`,
-          [p.id],
-        ),
+        fetchProductReviewsPayload({
+          productId: p.id,
+          viewerUserId: viewerCtx?.userId ?? null,
+          page: 1,
+          pageSize: 10,
+          sort: 'newest',
+        }),
         pool.query<{
           slug: string;
           title: string;
@@ -876,22 +867,9 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         publishedAt: a.published_at ? new Date(a.published_at).toISOString() : null,
         publishedAtWib: a.published_at ? getWibClock(new Date(a.published_at)).dateIso : null,
       })),
-      reviews: reviewsRes.rows.map((r) => ({
-        id: r.id,
-        reviewerName: r.reviewer_name,
-        isVerifiedPurchase: true,
-        isDoctorBadge: r.reviewer_role === 'DOCTOR',
-        rating: r.rating,
-        comment: r.comment,
-        photoUrls: Array.isArray(r.photo_media_keys)
-          ? r.photo_media_keys
-              .map((k) => k.split('/').pop())
-              .filter((name): name is string => Boolean(name && /^[0-9a-f-]+\.webp$/.test(name)))
-              .map((name) => `/api/public/reviews/media/${name}`)
-          : [],
-        createdAt: new Date(r.created_at).toISOString(),
-        createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
-      })),
+      reviewSummary: reviewsPayload.summary,
+      reviews: reviewsPayload.items,
+      reviewsPagination: reviewsPayload.pagination,
     });
   };
 
@@ -904,6 +882,136 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     '/api/public/pharmacy/products/:slug',
     { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
     handlePublicProductDetail,
+  );
+
+  // -------------------------------------------------------------------------
+  // 2c. Public Product Reviews (summary, satisfaction %, filters, sort)
+  // -------------------------------------------------------------------------
+  const handlePublicProductReviews = async (req: FastifyRequest, reply: FastifyReply) => {
+    const params = req.params as { slug?: string };
+    const parsedSlug = slugSchema.safeParse(params.slug);
+    if (!parsedSlug.success) {
+      return sendUniformNotFound(reply);
+    }
+
+    const parsedQuery = publicProductReviewsQuerySchema.safeParse(req.query);
+    if (!parsedQuery.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsedQuery.error.issues[0]?.message ?? 'Invalid review filter parameters.',
+      });
+    }
+
+    const prodRes = await pool.query<{ id: string }>(
+      `SELECT id FROM products WHERE slug = $1 AND status = 'PUBLISHED' LIMIT 1`,
+      [parsedSlug.data],
+    );
+    const prod = prodRes.rows[0];
+    if (!prod) {
+      return sendUniformNotFound(reply);
+    }
+
+    const viewerCtx = await loadSessionContext(req);
+    if (viewerCtx) {
+      setNoStoreHeaders(reply);
+    }
+    const payload = await fetchProductReviewsPayload({
+      productId: prod.id,
+      viewerUserId: viewerCtx?.userId ?? null,
+      stars: parsedQuery.data.stars,
+      topic: parsedQuery.data.topic,
+      hasMedia: parsedQuery.data.hasMedia,
+      sort: parsedQuery.data.sort,
+      page: parsedQuery.data.page,
+      pageSize: parsedQuery.data.pageSize,
+    });
+    return reply.code(200).send(payload);
+  };
+
+  app.get(
+    '/api/public/pharmacy/:slug/reviews',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicProductReviews,
+  );
+  app.get(
+    '/api/public/pharmacy/products/:slug/reviews',
+    { config: { rateLimit: { max: 120, timeWindow: '1 minute' } } },
+    handlePublicProductReviews,
+  );
+
+  // -------------------------------------------------------------------------
+  // 2d. Authenticated Review Helpful Thumb-Up Toggle (atomic FOR UPDATE)
+  // -------------------------------------------------------------------------
+  app.post(
+    '/api/pharmacy/reviews/:reviewId/helpful',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireAuth(req, reply);
+      if (!ctx) return;
+
+      const params = req.params as { reviewId?: string };
+      const parsedId = uuidSchema.safeParse(params.reviewId);
+      if (!parsedId.success) {
+        return sendUniformNotFound(reply);
+      }
+
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const revRes = await client.query<{ id: string; user_id: string }>(
+          `SELECT id, user_id FROM product_reviews WHERE id = $1 FOR UPDATE`,
+          [parsedId.data],
+        );
+        const review = revRes.rows[0];
+        if (!review) {
+          await client.query('ROLLBACK');
+          return sendUniformNotFound(reply);
+        }
+        if (review.user_id === ctx.userId) {
+          await client.query('ROLLBACK');
+          return reply.code(403).send({
+            error: 'FORBIDDEN',
+            message: 'You cannot vote your own review as helpful.',
+          });
+        }
+
+        const deleted = await client.query<{ review_id: string }>(
+          `DELETE FROM review_helpful_votes WHERE review_id = $1 AND user_id = $2 RETURNING review_id`,
+          [review.id, ctx.userId],
+        );
+
+        let viewerHasVotedHelpful = false;
+        if (deleted.rows.length === 0) {
+          await client.query(
+            `INSERT INTO review_helpful_votes (review_id, user_id) VALUES ($1, $2) ON CONFLICT (review_id, user_id) DO NOTHING`,
+            [review.id, ctx.userId],
+          );
+          viewerHasVotedHelpful = true;
+        }
+
+        const countRes = await client.query<{ helpful_count: number }>(
+          `UPDATE product_reviews
+           SET helpful_count = (SELECT COUNT(*)::int FROM review_helpful_votes WHERE review_id = $1)
+           WHERE id = $1
+           RETURNING helpful_count`,
+          [review.id],
+        );
+
+        await client.query('COMMIT');
+        return reply.code(200).send({
+          reviewId: review.id,
+          helpfulCount: Number(countRes.rows[0]?.helpful_count ?? 0),
+          viewerHasVotedHelpful,
+        });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
   );
 
   // -------------------------------------------------------------------------

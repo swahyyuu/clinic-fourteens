@@ -2,10 +2,17 @@ import crypto from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { PoolClient } from 'pg';
 import {
+  MAX_MEDIA_BYTES,
+  MAX_REVIEW_PHOTOS,
+  MAX_REVIEW_VIDEOS,
+  MAX_REVIEW_VIDEO_BYTES,
   PAYMENT_METHODS,
+  reviewTopicSchema,
   type DrugClassification,
   type FulfillmentMode,
   type PaymentMethod,
+  type ReviewMediaStatus,
+  type ReviewTopic,
 } from '@clinic-fourteens/shared';
 import { z } from 'zod';
 import {
@@ -29,8 +36,14 @@ import {
   requireIdempotencyKey,
   storeIdempotencyResponse,
 } from '../../security/idempotency.js';
-import { sanitizeAndConvertToWebp } from '../../security/media.js';
 import {
+  inferReviewMediaContentType,
+  parseHttpRangeHeader,
+  sanitizeAndConvertToWebp,
+  validateReviewVideo,
+} from '../../security/media.js';
+import {
+  isStaffRole,
   loadSessionContext,
   sendUniformNotFound,
   setNoStoreHeaders,
@@ -94,7 +107,7 @@ const ordersListQuerySchema = z.object({
 });
 
 const ORDER_HOLD_MS = 24 * 60 * 60 * 1000;
-const REVIEW_IMAGE_KEY_RE = /^[0-9a-f-]+\.webp$/;
+const REVIEW_MEDIA_KEY_RE = /^[0-9a-f-]+\.(webp|mp4|webm|mov)$/;
 
 function checkCsrf(req: FastifyRequest, reply: FastifyReply): boolean {
   if (!verifyRequestOriginAndCsrf(req)) {
@@ -1777,7 +1790,7 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
   );
 
   // -------------------------------------------------------------------------
-  // 6. Verified Product Reviews + .webp Photo Pipeline (FR-27)
+  // 6. Verified Product Reviews + Private Photo/Video Moderation Pipeline
   // -------------------------------------------------------------------------
   app.post(
     '/api/account/orders/:id/items/:itemId/review',
@@ -1795,35 +1808,78 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
 
       let ratingRaw: unknown;
       let commentRaw: unknown;
-      const uploadedBuffers: Buffer[] = [];
+      let topicRaw: unknown;
+      const uploadedPhotos: Array<{ buffer: Buffer; filename: string; mimeType: string }> = [];
+      const uploadedVideos: Array<{ buffer: Buffer; filename: string; mimeType: string }> = [];
 
       if (req.isMultipart()) {
         try {
-          for await (const part of req.parts({ limits: { files: 3, fileSize: 5 * 1024 * 1024 } })) {
+          for await (const part of req.parts({
+            limits: { files: MAX_REVIEW_PHOTOS + MAX_REVIEW_VIDEOS, fileSize: MAX_REVIEW_VIDEO_BYTES },
+          })) {
             if (part.type === 'file') {
-              if (uploadedBuffers.length >= 3) {
+              const lowerName = (part.filename ?? '').toLowerCase();
+              const lowerMime = (part.mimetype ?? '').toLowerCase();
+              const isVideoPart =
+                part.fieldname === 'video' ||
+                part.fieldname === 'videos' ||
+                lowerMime.startsWith('video/') ||
+                /\.(mp4|webm|mov)$/.test(lowerName);
+
+              const buf = await part.toBuffer();
+              if (part.file.truncated) {
                 return reply.code(422).send({
-                  error: 'VALIDATION_ERROR',
-                  message: 'At most 3 photos may be attached to a review.',
+                  error: 'INVALID_MEDIA',
+                  message: isVideoPart
+                    ? 'Video exceeds the 15 MB maximum file size.'
+                    : 'Image exceeds the 5 MB maximum file size.',
                 });
               }
-              uploadedBuffers.push(await part.toBuffer());
+
+              if (isVideoPart) {
+                if (uploadedVideos.length >= MAX_REVIEW_VIDEOS) {
+                  return reply.code(422).send({
+                    error: 'VALIDATION_ERROR',
+                    message: 'At most 1 video may be attached to a review.',
+                  });
+                }
+                uploadedVideos.push({
+                  buffer: buf,
+                  filename: part.filename ?? 'video.mp4',
+                  mimeType: lowerMime,
+                });
+              } else {
+                if (uploadedPhotos.length >= MAX_REVIEW_PHOTOS) {
+                  return reply.code(422).send({
+                    error: 'VALIDATION_ERROR',
+                    message: 'At most 3 photos may be attached to a review.',
+                  });
+                }
+                uploadedPhotos.push({
+                  buffer: buf,
+                  filename: part.filename ?? 'photo.jpg',
+                  mimeType: lowerMime,
+                });
+              }
             } else if (part.fieldname === 'rating') {
               ratingRaw = part.value;
             } else if (part.fieldname === 'comment') {
               commentRaw = part.value;
+            } else if (part.fieldname === 'topic') {
+              topicRaw = part.value;
             }
           }
         } catch {
           return reply.code(422).send({
             error: 'INVALID_MEDIA',
-            message: 'Upload at most 3 images (maximum 5 MB each).',
+            message: 'Upload at most 3 photos (5 MB each) and 1 video (15 MB max).',
           });
         }
       } else {
         const body = (req.body ?? {}) as Record<string, unknown>;
         ratingRaw = body.rating;
         commentRaw = body.comment;
+        topicRaw = body.topic;
       }
 
       const rating = Number(ratingRaw);
@@ -1841,20 +1897,108 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         });
       }
 
-      // Convert any uploaded images through magic-byte check, EXIF strip, and .webp pipeline
-      const photoMediaKeys: string[] = [];
-      for (const buf of uploadedBuffers) {
-        let webp: Buffer;
-        try {
-          webp = await sanitizeAndConvertToWebp(buf);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : 'Invalid image file';
-          return reply.code(422).send({ error: 'INVALID_MEDIA', message: msg });
+      let topic: ReviewTopic | null = null;
+      if (typeof topicRaw === 'string' && topicRaw.trim().length > 0) {
+        const parsedTopic = reviewTopicSchema.safeParse(topicRaw.trim().toUpperCase());
+        if (!parsedTopic.success) {
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Invalid review topic.',
+          });
         }
-        const key = storage.generateReviewPhotoKey();
-        await storage.putObject(key, webp);
-        photoMediaKeys.push(key);
+        topic = parsedTopic.data;
       }
+
+      // Check ownership, COMPLETED status, and duplicate/locked review BEFORE storing objects
+      const preCheck = await pool.query<{
+        order_status: string;
+        user_id: string;
+        existing_review_id: string | null;
+        existing_mod_status: ReviewMediaStatus | null;
+      }>(
+        `SELECT
+           o.status AS order_status,
+           o.user_id,
+           pr.id AS existing_review_id,
+           pr.media_moderation_status AS existing_mod_status
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         LEFT JOIN product_reviews pr ON pr.order_item_id = oi.id
+         WHERE o.id = $1 AND oi.id = $2
+         LIMIT 1`,
+        [parsedOrderId.data, parsedItemId.data],
+      );
+      const pre = preCheck.rows[0];
+      if (!pre || pre.user_id !== ctx.userId) {
+        return sendUniformNotFound(reply);
+      }
+      if (pre.order_status !== 'COMPLETED') {
+        return reply.code(409).send({
+          error: 'CONFLICT',
+          message: 'Reviews can only be submitted after the order is marked COMPLETED.',
+        });
+      }
+      if (pre.existing_review_id) {
+        const msg =
+          pre.existing_mod_status === 'REJECTED'
+            ? 'This review was rejected during moderation and is locked. Contact support if needed.'
+            : 'A review has already been submitted for this order item.';
+        return reply.code(409).send({ error: 'CONFLICT', message: msg });
+      }
+
+      // Validate and process uploaded media before starting DB transaction
+      const photoMediaKeys: string[] = [];
+      const storedObjectKeys: string[] = [];
+      const mediaItems: Array<{
+        type: 'image' | 'video';
+        objectKey: string;
+        mimeType: string;
+        sizeBytes: number;
+        moderationStatus: ReviewMediaStatus;
+      }> = [];
+
+      try {
+        for (const photo of uploadedPhotos) {
+          if (photo.buffer.length > MAX_MEDIA_BYTES) {
+            throw new Error('Image exceeds the 5 MB maximum file size.');
+          }
+          const webp = await sanitizeAndConvertToWebp(photo.buffer, {
+            maxInputBytes: MAX_MEDIA_BYTES,
+          });
+          const key = storage.generatePrivateReviewMediaKey('webp');
+          await storage.putObject(key, webp, 'image/webp');
+          storedObjectKeys.push(key);
+          photoMediaKeys.push(key);
+          mediaItems.push({
+            type: 'image',
+            objectKey: key,
+            mimeType: 'image/webp',
+            sizeBytes: webp.length,
+            moderationStatus: 'PENDING',
+          });
+        }
+
+        for (const video of uploadedVideos) {
+          const validated = validateReviewVideo(video);
+          const key = storage.generatePrivateReviewMediaKey(validated.ext);
+          await storage.putObject(key, video.buffer, validated.mimeType);
+          storedObjectKeys.push(key);
+          mediaItems.push({
+            type: 'video',
+            objectKey: key,
+            mimeType: validated.mimeType,
+            sizeBytes: validated.sizeBytes,
+            moderationStatus: 'PENDING',
+          });
+        }
+      } catch (err) {
+        for (const key of storedObjectKeys) await storage.deleteObject(key);
+        const msg = err instanceof Error ? err.message : 'Invalid media file';
+        return reply.code(422).send({ error: 'INVALID_MEDIA', message: msg });
+      }
+
+      const initialModerationStatus: ReviewMediaStatus =
+        mediaItems.length > 0 ? 'PENDING' : 'APPROVED';
 
       const client = await pool.connect();
       try {
@@ -1864,12 +2008,14 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           user_id: string;
           product_id: string;
           existing_review_id: string | null;
+          existing_mod_status: ReviewMediaStatus | null;
         }>(
           `SELECT
              o.status AS order_status,
              o.user_id,
              oi.product_id,
-             pr.id AS existing_review_id
+             pr.id AS existing_review_id,
+             pr.media_moderation_status AS existing_mod_status
            FROM order_items oi
            JOIN orders o ON o.id = oi.order_id
            LEFT JOIN product_reviews pr ON pr.order_item_id = oi.id
@@ -1880,12 +2026,12 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         const row = checkRes.rows[0];
         if (!row || row.user_id !== ctx.userId) {
           await client.query('ROLLBACK');
-          for (const key of photoMediaKeys) await storage.deleteObject(key);
+          for (const key of storedObjectKeys) await storage.deleteObject(key);
           return sendUniformNotFound(reply);
         }
         if (row.order_status !== 'COMPLETED') {
           await client.query('ROLLBACK');
-          for (const key of photoMediaKeys) await storage.deleteObject(key);
+          for (const key of storedObjectKeys) await storage.deleteObject(key);
           return reply.code(409).send({
             error: 'CONFLICT',
             message: 'Reviews can only be submitted after the order is marked COMPLETED.',
@@ -1893,16 +2039,20 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         }
         if (row.existing_review_id) {
           await client.query('ROLLBACK');
-          for (const key of photoMediaKeys) await storage.deleteObject(key);
-          return reply.code(409).send({
-            error: 'CONFLICT',
-            message: 'A review has already been submitted for this order item.',
-          });
+          for (const key of storedObjectKeys) await storage.deleteObject(key);
+          const msg =
+            row.existing_mod_status === 'REJECTED'
+              ? 'This review was rejected during moderation and is locked. Contact support if needed.'
+              : 'A review has already been submitted for this order item.';
+          return reply.code(409).send({ error: 'CONFLICT', message: msg });
         }
 
         const insertRes = await client.query<{ id: string; created_at: string | Date }>(
-          `INSERT INTO product_reviews (order_item_id, product_id, user_id, rating, comment, photo_media_keys)
-           VALUES ($1, $2, $3, $4, $5, $6::jsonb)
+          `INSERT INTO product_reviews (
+             order_item_id, product_id, user_id, rating, comment, topic,
+             photo_media_keys, media_items, media_moderation_status
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9)
            RETURNING id, created_at`,
           [
             parsedItemId.data,
@@ -1910,7 +2060,10 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
             ctx.userId,
             rating,
             comment,
+            topic,
             JSON.stringify(photoMediaKeys),
+            JSON.stringify(mediaItems),
+            initialModerationStatus,
           ],
         );
 
@@ -1929,12 +2082,21 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           productId: row.product_id,
           rating,
           comment,
+          topic,
+          mediaModerationStatus: initialModerationStatus,
+          mediaItems: mediaItems.map((m) => ({
+            type: m.type,
+            url: `/api/public/reviews/media/${m.objectKey.split('/').pop()}`,
+            mimeType: m.mimeType,
+            sizeBytes: m.sizeBytes,
+            moderationStatus: m.moderationStatus,
+          })),
           photoUrls: photoMediaKeys.map((k) => `/api/public/reviews/media/${k.split('/').pop()}`),
           createdAt: new Date(insertRes.rows[0]!.created_at).toISOString(),
         });
       } catch (err) {
         await client.query('ROLLBACK');
-        for (const key of photoMediaKeys) await storage.deleteObject(key);
+        for (const key of storedObjectKeys) await storage.deleteObject(key);
         throw err;
       } finally {
         client.release();
@@ -1942,27 +2104,96 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
     },
   );
 
-  // Public review photo streaming (path-traversal guarded inside MEDIA_LOCAL_DIR)
+  // Safe gated review media streaming (private bucket + moderation status + Range 206)
   app.get('/api/public/reviews/media/:key', async (req, reply) => {
     const rawKey = (req.params as { key?: string }).key ?? '';
-    if (!REVIEW_IMAGE_KEY_RE.test(rawKey)) {
+    if (!REVIEW_MEDIA_KEY_RE.test(rawKey)) {
       return sendUniformNotFound(reply);
     }
-    const storageKey = `reviews/${rawKey}`;
-    const existsRes = await pool.query<{ id: string }>(
-      `SELECT id FROM product_reviews WHERE photo_media_keys ? $1 LIMIT 1`,
-      [storageKey],
+
+    const privateKey = `review-private/${rawKey}`;
+    const legacyKey = `reviews/${rawKey}`;
+
+    const metaRes = await pool.query<{
+      id: string;
+      user_id: string;
+      media_moderation_status: ReviewMediaStatus;
+      matched_key: string;
+      item_status: ReviewMediaStatus | null;
+    }>(
+      `SELECT
+         pr.id,
+         pr.user_id,
+         pr.media_moderation_status,
+         CASE
+           WHEN EXISTS (
+             SELECT 1 FROM jsonb_array_elements(pr.media_items) AS elem
+             WHERE elem->>'objectKey' = $1
+           ) THEN $1
+           ELSE $2
+         END AS matched_key,
+         (
+           SELECT elem->>'moderationStatus'
+           FROM jsonb_array_elements(pr.media_items) AS elem
+           WHERE elem->>'objectKey' = $1
+           LIMIT 1
+         ) AS item_status
+       FROM product_reviews pr
+       WHERE EXISTS (
+         SELECT 1 FROM jsonb_array_elements(pr.media_items) AS elem
+         WHERE elem->>'objectKey' = $1
+       )
+       OR pr.photo_media_keys ? $2
+       LIMIT 1`,
+      [privateKey, legacyKey],
     );
-    if (!existsRes.rows[0]) {
+
+    const row = metaRes.rows[0];
+    if (!row) {
       return sendUniformNotFound(reply);
     }
-    const bytes = await storage.getObject(storageKey);
+
+    const effectiveStatus = row.item_status ?? row.media_moderation_status;
+    const isApproved =
+      row.media_moderation_status === 'APPROVED' && effectiveStatus === 'APPROVED';
+
+    if (!isApproved) {
+      const ctx = await loadSessionContext(req);
+      const isAllowed = Boolean(ctx && (ctx.userId === row.user_id || isStaffRole(ctx.role)));
+      if (!isAllowed) {
+        return sendUniformNotFound(reply);
+      }
+    }
+
+    const bytes = await storage.getObject(row.matched_key);
     if (!bytes) {
       return sendUniformNotFound(reply);
     }
-    reply.header('Content-Type', 'image/webp');
+
+    const contentType = inferReviewMediaContentType(rawKey);
+    reply.header('Content-Type', contentType);
     reply.header('X-Content-Type-Options', 'nosniff');
-    reply.header('Cache-Control', 'public, max-age=86400');
+    reply.header('Content-Security-Policy', "default-src 'none'");
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Accept-Ranges', 'bytes');
+    reply.header(
+      'Cache-Control',
+      isApproved ? 'public, max-age=86400' : 'no-store, private',
+    );
+
+    const rangeResult = parseHttpRangeHeader(req.headers.range, bytes.length);
+    if (rangeResult === 'unsatisfiable') {
+      reply.header('Content-Range', `bytes */${bytes.length}`);
+      return reply.code(416).send();
+    }
+    if (rangeResult) {
+      const chunk = bytes.subarray(rangeResult.start, rangeResult.end + 1);
+      reply.header('Content-Range', `bytes ${rangeResult.start}-${rangeResult.end}/${bytes.length}`);
+      reply.header('Content-Length', String(chunk.length));
+      return reply.code(206).send(chunk);
+    }
+
+    reply.header('Content-Length', String(bytes.length));
     return reply.code(200).send(bytes);
   });
 }

@@ -5,6 +5,9 @@ import {
   DRUG_CLASSIFICATIONS,
   INDONESIA_BOUNDS,
   ORDER_STATUSES,
+  REVIEW_MEDIA_STATUSES,
+  REVIEW_SORTS,
+  REVIEW_TOPICS,
   USER_ROLES,
 } from '../constants/enums.js';
 
@@ -257,3 +260,72 @@ export const productDoctorsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(1000).optional(),
   pageSize: z.coerce.number().int().min(1).max(24).optional(),
 });
+
+// ---------------------------------------------------------------------------
+// Iteration 2 (Wave rc1-5) — Product Reviews, Media Moderation & Helpful Votes
+// ---------------------------------------------------------------------------
+export const reviewTopicSchema = z.enum(REVIEW_TOPICS);
+export const reviewMediaStatusSchema = z.enum(REVIEW_MEDIA_STATUSES);
+export const reviewSortSchema = z.enum(REVIEW_SORTS);
+
+export interface StarDistribution {
+  1: number;
+  2: number;
+  3: number;
+  4: number;
+  5: number;
+}
+
+export function calculateSatisfactionPercent(dist: StarDistribution): number | null {
+  const total = dist[1] + dist[2] + dist[3] + dist[4] + dist[5];
+  if (total <= 0) return null;
+  return Math.round(((dist[4] + dist[5]) / total) * 100);
+}
+
+const optionalBoolQuerySchema = z
+  .enum(['true', 'false', '1', '0'])
+  .optional()
+  .transform((v) => (v === undefined ? undefined : v === 'true' || v === '1'));
+
+export const publicProductReviewsQuerySchema = z.object({
+  stars: z
+    .unknown()
+    .transform((raw) => {
+      const tokens = normalizeMultiParam(raw);
+      if (!tokens) return undefined;
+      return tokens.map((t) => Number(t));
+    })
+    .pipe(z.array(z.number().int().min(1).max(5)).max(5).optional()),
+  topic: z
+    .unknown()
+    .transform((raw) => normalizeMultiParam(raw)?.map((v) => v.toUpperCase()))
+    .pipe(z.array(reviewTopicSchema).max(5).optional()),
+  hasMedia: optionalBoolQuerySchema,
+  sort: reviewSortSchema.default('newest'),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(24).default(10),
+});
+
+export const adminReviewsQuerySchema = z.object({
+  status: z
+    .unknown()
+    .transform((raw) => normalizeMultiParam(raw)?.map((v) => v.toUpperCase()))
+    .pipe(z.array(reviewMediaStatusSchema).max(4).optional()),
+  topic: z
+    .unknown()
+    .transform((raw) => normalizeMultiParam(raw)?.map((v) => v.toUpperCase()))
+    .pipe(z.array(reviewTopicSchema).max(5).optional()),
+  hasMedia: optionalBoolQuerySchema,
+  from: wibDateOnlySchema.optional(),
+  to: wibDateOnlySchema.optional(),
+  q: z.string().trim().max(100).optional(),
+  page: z.coerce.number().int().min(1).max(1000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(50).default(20),
+});
+
+export const adminReviewModerationSchema = z
+  .object({
+    status: z.enum(['APPROVED', 'HIDDEN', 'REJECTED']),
+    reasonNote: z.string().trim().max(300).optional(),
+  })
+  .strict();
