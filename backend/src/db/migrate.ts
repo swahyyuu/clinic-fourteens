@@ -1,3 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 import pg from 'pg';
 
@@ -15,6 +18,7 @@ const ADMIN_AUDIT_TABLES = [
   'seo_articles_audit',
   'live_chat_audit',
   'developer_access_logs',
+  'audit_logs',
 ] as const;
 
 const SCHEMA_SQL = `
@@ -753,13 +757,21 @@ async function migrate() {
           ALTER TYPE ticket_status_enum ADD VALUE IF NOT EXISTS 'AWAITING_CUSTOMER';
         END IF;
         IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'otp_purpose_enum') THEN
+          ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'PIN_RESET';
           ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'STAFF_INVITE';
           ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'DEVELOPER_STEP_UP';
         END IF;
       END $$;
     `);
+    const migrationSqlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../drizzle/0001_iteration2_additive.sql',
+    );
+    const iter2AdditiveSql = await fs.readFile(migrationSqlPath, 'utf8');
+
     await client.query('BEGIN');
     await client.query(SCHEMA_SQL);
+    await client.query(iter2AdditiveSql);
 
     if (appPassword) {
       const escapedPassword = appPassword.replace(/'/g, "''");

@@ -42,6 +42,32 @@ function addDaysIso(days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+const DOCTOR_EXPERIENCES_SEED: Record<
+  string,
+  ReadonlyArray<{ institution: string; roleTitle: string; startYear: number; endYear: number | null }>
+> = {
+  'dokter-umum': [
+    { institution: 'Clinic Fourteens', roleTitle: 'General Practitioner', startYear: 2021, endYear: null },
+    { institution: 'RSUPN Dr. Cipto Mangunkusumo', roleTitle: 'Internship Physician', startYear: 2018, endYear: 2020 },
+  ],
+  'penyakit-dalam': [
+    { institution: 'Clinic Fourteens', roleTitle: 'Internal Medicine Specialist', startYear: 2020, endYear: null },
+    { institution: 'RSUP Fatmawati', roleTitle: 'Internal Medicine Resident', startYear: 2016, endYear: 2020 },
+  ],
+  anak: [
+    { institution: 'Clinic Fourteens', roleTitle: 'Pediatric Specialist', startYear: 2022, endYear: null },
+    { institution: 'RSAB Harapan Kita', roleTitle: 'Pediatrician', startYear: 2018, endYear: 2022 },
+  ],
+  'kulit-kelamin': [
+    { institution: 'Clinic Fourteens', roleTitle: 'Dermatology Specialist', startYear: 2021, endYear: null },
+    { institution: 'RSUD Dr. Soetomo', roleTitle: 'Dermatology Resident', startYear: 2017, endYear: 2021 },
+  ],
+  tht: [
+    { institution: 'Clinic Fourteens', roleTitle: 'ENT Specialist (Sp.THT-KL)', startYear: 2019, endYear: null },
+    { institution: 'RSUP Dr. Kariadi', roleTitle: 'ENT Associate Physician', startYear: 2015, endYear: 2019 },
+  ],
+};
+
 async function seed() {
   const connectionString = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
   if (!connectionString) throw new Error('DATABASE_ADMIN_URL or DATABASE_URL is required');
@@ -263,6 +289,18 @@ async function seed() {
           doc.avail,
         ],
       );
+
+      // Realistic work experience history (idempotent via unique index)
+      const expRows = DOCTOR_EXPERIENCES_SEED[doc.spec] ?? [];
+      for (let idx = 0; idx < expRows.length; idx++) {
+        const exp = expRows[idx]!;
+        await client.query(
+          `INSERT INTO doctor_experiences (doctor_id, institution, role_title, start_year, end_year, sort_order)
+           VALUES ($1, $2, $3, $4, $5, $6)
+           ON CONFLICT (doctor_id, institution, role_title, start_year) DO NOTHING`,
+          [userId, exp.institution, exp.roleTitle, exp.startYear, exp.endYear, idx],
+        );
+      }
     }
 
     // 7. 12 BPOM-Verified Medicines across all 3 Golongan Obat
@@ -386,6 +424,8 @@ async function seed() {
       ['CF-REG', 'Regular Courier (Nationwide)', 'REGULAR', '18000', '2-4 business days', 'REGULAR'],
       ['CF-SD', 'Instant / Same-Day Delivery', 'SAME_DAY', '22000', 'Same-day (2-6 hours)', 'SAME_DAY'],
       ['CF-PICKUP', 'Clinic Fourteens Self-Pickup', 'CLINIC_SELF_PICKUP', '0', 'Ready in 1-2 hours after payment', 'CLINIC_SELF_PICKUP'],
+      ['GOSEND', 'GoSend Instant', 'INSTANT', '20000', '1-2 hours (Jabodetabek)', 'brand-logo/gosend.webp'],
+      ['GRAB_EXPRESS', 'GrabExpress Same-Day', 'SAME_DAY', '18000', '2-4 hours (Jabodetabek)', 'brand-logo/grab-express.webp'],
     ] as const;
     for (const [code, displayName, fulfillmentMode, baseRateIdr, etaLabel, logoSlot] of courierServices) {
       await client.query(

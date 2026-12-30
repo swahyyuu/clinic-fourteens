@@ -108,14 +108,37 @@ export function maskIndonesianPhone(raw: string): string {
   return `${normalized.slice(0, 4)}****${normalized.slice(-3)}`;
 }
 
-// Strong password (>= 10 chars, uppercase, lowercase, number)
+// Strong password (>= 10 chars, uppercase, lowercase, number, symbol; never trimmed or mutated)
+export const PASSWORD_MIN_LENGTH = 10;
+export const PASSWORD_MAX_LENGTH = 128;
+
+export const PASSWORD_RULE_SPECS = [
+  { id: 'length', label: 'At least 10 characters', test: (v: string) => v.length >= PASSWORD_MIN_LENGTH && v.length <= PASSWORD_MAX_LENGTH },
+  { id: 'upper', label: 'Uppercase letter (A-Z)', test: (v: string) => /[A-Z]/.test(v) },
+  { id: 'lower', label: 'Lowercase letter (a-z)', test: (v: string) => /[a-z]/.test(v) },
+  { id: 'number', label: 'Number (0-9)', test: (v: string) => /[0-9]/.test(v) },
+  { id: 'symbol', label: 'Symbol (!@#$...)', test: (v: string) => /[^A-Za-z0-9]/.test(v) },
+] as const;
+
+export function evaluatePasswordRules(password: string) {
+  const rules = PASSWORD_RULE_SPECS.map((spec) => ({
+    id: spec.id,
+    label: spec.label,
+    passed: spec.test(password),
+  }));
+  const score = rules.filter((r) => r.passed).length;
+  const label = score <= 2 ? 'Weak' : score <= 4 ? 'Fair' : 'Strong';
+  return { rules, score, maxScore: rules.length, label, allPassed: score === rules.length };
+}
+
 export const strongPasswordSchema = z
   .string()
-  .min(10, 'Password must be at least 10 characters')
-  .max(128, 'Password must be at most 128 characters')
+  .min(PASSWORD_MIN_LENGTH, 'Password must be at least 10 characters')
+  .max(PASSWORD_MAX_LENGTH, 'Password must be at most 128 characters')
   .regex(/[a-z]/, 'Password must include a lowercase letter')
   .regex(/[A-Z]/, 'Password must include an uppercase letter')
-  .regex(/[0-9]/, 'Password must include a number');
+  .regex(/[0-9]/, 'Password must include a number')
+  .regex(/[^A-Za-z0-9]/, 'Password must include a symbol');
 
 // 6-digit numeric PIN & OTP code
 export const pinSchema = z.string().trim().regex(/^[0-9]{6}$/, 'PIN must be exactly 6 numeric digits');

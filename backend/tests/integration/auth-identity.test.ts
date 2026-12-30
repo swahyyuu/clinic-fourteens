@@ -123,11 +123,12 @@ describe('auth-identity API integration', () => {
     return { cookies, csrfToken: token };
   }
 
-  async function loginAs(email: string, password: string, userAgent = 'ClinicTestBrowser/1.0') {
+  async function loginAs(email: string, password: string, userAgent = 'ClinicTestBrowser/1.0', remoteAddress?: string) {
     const { cookies, csrfToken } = await initCsrf();
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
+      remoteAddress,
       headers: {
         cookie: cookieHeader(cookies),
         'x-csrf-token': csrfToken,
@@ -153,7 +154,7 @@ describe('auth-identity API integration', () => {
         fullName: 'Integration Patient',
         email,
         phone: '+6281234567890',
-        password: 'StrongPassword2026',
+        password: 'StrongPassword#2026',
         consentAccepted: true,
         adultOrGuardianConfirmed: true,
       },
@@ -191,6 +192,10 @@ describe('auth-identity API integration', () => {
 
   afterAll(async () => {
     if (createdEmails.length > 0) {
+      await adminDb.query(
+        `DELETE FROM audit_logs WHERE actor_id IN (SELECT id FROM users WHERE email = ANY($1::text[]))`,
+        [createdEmails],
+      );
       await adminDb.query(`DELETE FROM email_outbox WHERE to_email = ANY($1::text[])`, [createdEmails]);
       await adminDb.query(`DELETE FROM email_otps WHERE email = ANY($1::text[])`, [createdEmails]);
       await adminDb.query(`DELETE FROM users WHERE email = ANY($1::text[])`, [createdEmails]);
@@ -214,7 +219,7 @@ describe('auth-identity API integration', () => {
         fullName: 'OTP Test Patient',
         email,
         phone: '081234567891',
-        password: 'ValidPassword2026',
+        password: 'ValidPassword#2026',
         consentAccepted: true,
         adultOrGuardianConfirmed: true,
       },
@@ -321,7 +326,7 @@ describe('auth-identity API integration', () => {
     expect(wrongPassword.json().message).toBe('Invalid email or password');
   });
 
-  it('enables optional Argon2id PIN, signs in via PIN, and locks PIN for 30 min after 5 failures', async () => {
+  it('enables optional Argon2id PIN, uses 2-step challenge on login, and locks out after 5 failed PIN attempts', async () => {
     const user = await registerAndVerifyCustomer('pin-user');
 
     // Enable PIN (requires current password)
@@ -329,7 +334,7 @@ describe('auth-identity API integration', () => {
       method: 'POST',
       url: '/api/account/pin',
       headers: { cookie: cookieHeader(user.cookies), 'x-csrf-token': user.csrfToken },
-      payload: { currentPassword: 'StrongPassword2026', pin: '482910' },
+      payload: { currentPassword: 'StrongPassword#2026', pin: '482910' },
     });
     expect(enableRes.statusCode).toBe(200);
 
@@ -339,44 +344,46 @@ describe('auth-identity API integration', () => {
     );
     expect(dbPin.rows[0]?.pin_hash?.startsWith('$argon2id$')).toBe(true);
 
-    // Sign in with correct PIN
-    const fresh = await initCsrf();
+    // Step 1: password returns challenge token with zero cf_session cookie
+    const step1 = await loginAs(user.email, 'StrongPassword#2026', 'ClinicTestBrowser/1.0', '10.9.0.1');
+    expect(step1.res.statusCode).toBe(200);
+    expect(step1.res.json().requiresPin).toBe(true);
+    expect(step1.cookies.get('cf_session')).toBeFalsy();
+    const chalToken = step1.res.json().pinChallengeToken as string;
+
+    // Step 2: valid PIN issues session cookie
     const okPin = await app.inject({
       method: 'POST',
-      url: '/api/auth/login-pin',
-      headers: { cookie: cookieHeader(fresh.cookies), 'x-csrf-token': fresh.csrfToken },
-      payload: { email: user.email, pin: '482910' },
+      url: '/api/auth/login/verify-pin',
+      remoteAddress: '10.9.0.1',
+      headers: { cookie: cookieHeader(step1.cookies), 'x-csrf-token': step1.csrfToken },
+      payload: { pinChallengeToken: chalToken, pin: '482910' },
     });
     expect(okPin.statusCode).toBe(200);
 
-    // 5 consecutive wrong PIN attempts trigger 30-min lockout
+    // 5 consecutive wrong PIN attempts trigger progressive 429 lockout
+    const step1Fail = await loginAs(user.email, 'StrongPassword#2026', 'ClinicTestBrowser/1.0', '10.9.0.2');
+    const failChal = step1Fail.res.json().pinChallengeToken as string;
     for (let i = 0; i < 5; i++) {
       const badPin = await app.inject({
         method: 'POST',
-        url: '/api/auth/login-pin',
-        headers: { cookie: cookieHeader(fresh.cookies), 'x-csrf-token': fresh.csrfToken },
-        payload: { email: user.email, pin: '111111' },
+        url: '/api/auth/login/verify-pin',
+        remoteAddress: '10.9.0.2',
+        headers: { cookie: cookieHeader(step1Fail.cookies), 'x-csrf-token': step1Fail.csrfToken },
+        payload: { pinChallengeToken: failChal, pin: '111111' },
       });
       expect([401, 429]).toContain(badPin.statusCode);
     }
 
-    // 6th attempt even with CORRECT PIN is locked out
-    const lockedRes = await app.inject({
-      method: 'POST',
-      url: '/api/auth/login-pin',
-      headers: { cookie: cookieHeader(fresh.cookies), 'x-csrf-token': fresh.csrfToken },
-      payload: { email: user.email, pin: '482910' },
-    });
-    expect(lockedRes.statusCode).toBe(429);
-
-    // Full password login still works
-    const pwLogin = await loginAs(user.email, 'StrongPassword2026');
-    expect(pwLogin.res.statusCode).toBe(200);
+    // Subsequent password login is also locked out (429 + Retry-After)
+    const lockedRes = await loginAs(user.email, 'StrongPassword#2026', 'ClinicTestBrowser/1.0', '10.9.0.3');
+    expect(lockedRes.res.statusCode).toBe(429);
+    expect(Number(lockedRes.res.headers['retry-after'])).toBeGreaterThan(0);
   });
 
   it('resets password via email OTP and revokes all other tracked device sessions immediately', async () => {
     const user = await registerAndVerifyCustomer('reset-user');
-    const secondDevice = await loginAs(user.email, 'StrongPassword2026', 'Mozilla/5.0 Chrome/131');
+    const secondDevice = await loginAs(user.email, 'StrongPassword#2026', 'Mozilla/5.0 Chrome/131');
     expect(secondDevice.res.statusCode).toBe(200);
 
     // Both devices listed
@@ -406,7 +413,7 @@ describe('auth-identity API integration', () => {
     expect(secondAfterRevoke.statusCode).toBe(401);
 
     // Open a fresh third device, then reset password from first device
-    const thirdDevice = await loginAs(user.email, 'StrongPassword2026', 'Mozilla/5.0 Safari/18');
+    const thirdDevice = await loginAs(user.email, 'StrongPassword#2026', 'Mozilla/5.0 Safari/18');
     const sentAt = Date.now();
     const forgotRes = await app.inject({
       method: 'POST',
@@ -421,7 +428,7 @@ describe('auth-identity API integration', () => {
       method: 'POST',
       url: '/api/auth/reset-password',
       headers: { cookie: cookieHeader(user.cookies), 'x-csrf-token': user.csrfToken },
-      payload: { email: user.email, code: resetCode, newPassword: 'NewStrongPassword2027' },
+      payload: { email: user.email, code: resetCode, newPassword: 'NewStrongPassword#2027' },
     });
     expect(resetRes.statusCode).toBe(200);
 
@@ -434,9 +441,9 @@ describe('auth-identity API integration', () => {
     expect(thirdAfterReset.statusCode).toBe(401);
 
     // Old password fails; new password succeeds
-    const oldPw = await loginAs(user.email, 'StrongPassword2026');
+    const oldPw = await loginAs(user.email, 'StrongPassword#2026');
     expect(oldPw.res.statusCode).toBe(401);
-    const newPw = await loginAs(user.email, 'NewStrongPassword2027');
+    const newPw = await loginAs(user.email, 'NewStrongPassword#2027');
     expect(newPw.res.statusCode).toBe(200);
   });
 

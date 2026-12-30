@@ -55,6 +55,7 @@ export interface ApiResult<T> {
   data?: T;
   error?: string;
   message?: string;
+  retryAfterSeconds?: number;
 }
 
 function readCsrfCookieFromDocument(): string | null {
@@ -117,6 +118,10 @@ export async function apiRequest<T>(
     }
 
     if (!res.ok) {
+      const headerRetry = Number(res.headers.get('Retry-After') ?? 0);
+      const bodyRetry =
+        typeof parsed?.retryAfterSeconds === 'number' ? parsed.retryAfterSeconds : 0;
+      const retryAfterSeconds = bodyRetry > 0 ? bodyRetry : headerRetry > 0 ? headerRetry : undefined;
       return {
         ok: false,
         status: res.status,
@@ -125,6 +130,7 @@ export async function apiRequest<T>(
           typeof parsed?.message === 'string'
             ? parsed.message
             : 'Unable to complete your request. Please try again.',
+        retryAfterSeconds,
       };
     }
 
