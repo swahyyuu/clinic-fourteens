@@ -1,10 +1,18 @@
 'use client';
 
-import { formatIdr, PAYMENT_METHODS, type PaymentMethod } from '@clinic-fourteens/shared';
+import {
+  buildGoogleCalendarUrl,
+  formatIdr,
+  isAppointmentCalendarExportable,
+  PAYMENT_METHODS,
+  type PaymentMethod,
+} from '@clinic-fourteens/shared';
 import {
   CalendarClock,
+  CalendarPlus,
   ChevronLeft,
   Clock,
+  Download,
   LifeBuoy,
   ShieldAlert,
   ShieldCheck,
@@ -234,6 +242,34 @@ export default function AppointmentDetailPage() {
             <span className="font-mono tabular-nums">
               24-Hour Payment Hold: {formatHoldCountdown(appt.paymentExpiresAt, nowMs)}
             </span>
+          </div>
+        ) : null}
+
+        {isAppointmentCalendarExportable(appt.status) ? (
+          <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-cf-border pt-4">
+            <a
+              href={buildGoogleCalendarUrl({
+                id: appt.id,
+                appointmentRef: appt.appointmentRef,
+                doctorName: appt.doctorName,
+                specialtyName: appt.specialtyName,
+                slotStartAt: appt.slotStartAt,
+                slotEndAt: appt.slotEndAt,
+              })}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover hover:no-underline"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Add to Google Calendar</span>
+            </a>
+            <a
+              href={`/api/account/appointments/${appt.id}/calendar.ics`}
+              className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60 hover:no-underline"
+            >
+              <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Download .ics</span>
+            </a>
           </div>
         ) : null}
 

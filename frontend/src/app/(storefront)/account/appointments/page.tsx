@@ -1,7 +1,12 @@
 'use client';
 
-import { APPOINTMENT_STATUSES, formatIdr } from '@clinic-fourteens/shared';
-import { CalendarClock, ChevronRight, Clock } from 'lucide-react';
+import {
+  APPOINTMENT_STATUSES,
+  buildGoogleCalendarUrl,
+  formatIdr,
+  isAppointmentCalendarExportable,
+} from '@clinic-fourteens/shared';
+import { Calendar, CalendarClock, CalendarPlus, ChevronRight, Clock, Download, List } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
@@ -17,6 +22,7 @@ import {
   type AppointmentItem,
 } from '@/lib/appointments-api';
 import { apiRequest } from '@/lib/auth-api';
+import { AppointmentsWibCalendar } from './_components/AppointmentsWibCalendar';
 
 interface SpecialtyOption {
   id: string;
@@ -57,6 +63,7 @@ function AccountAppointmentsContent() {
 
   const [items, setItems] = useState<AppointmentItem[]>([]);
   const [specialties, setSpecialties] = useState<SpecialtyOption[]>([]);
+  const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState<ApptFilterState>(initialFilters);
   const [draftFilters, setDraftFilters] = useState<ApptFilterState>(initialFilters);
@@ -184,42 +191,79 @@ function AccountAppointmentsContent() {
           </Link>
         </div>
 
-        <div className="mt-4">
-          <CompactFilterPanel
-            open={filtersOpen}
-            onToggleOpen={() => {
-              if (!filtersOpen) setDraftFilters(appliedFilters);
-              setFiltersOpen((v) => !v);
-            }}
-            onClose={() => {
-              setDraftFilters(appliedFilters);
-              setFiltersOpen(false);
-            }}
-            onApply={handleApply}
-            onClearAll={handleClearAll}
-            activeCount={activeCount}
-            chips={activeChips}
-            ariaLabel="Appointment filters"
-            groups={[
-              {
-                id: 'appt-specialty',
-                legend: 'Category (Specialty)',
-                options: specialties.map((s) => ({ value: s.slug, label: s.name })),
-                selected: draftFilters.specialties,
-                onToggle: toggleDraftSpecialty,
-              },
-              {
-                id: 'appt-status',
-                legend: 'Appointment Status',
-                options: APPOINTMENT_STATUSES.map((s) => ({
-                  value: s,
-                  label: getAppointmentStatusMeta(s).label,
-                })),
-                selected: draftFilters.statuses,
-                onToggle: toggleDraftStatus,
-              },
-            ]}
-          />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex-1 min-w-[200px]">
+            <CompactFilterPanel
+              open={filtersOpen}
+              onToggleOpen={() => {
+                if (!filtersOpen) setDraftFilters(appliedFilters);
+                setFiltersOpen((v) => !v);
+              }}
+              onClose={() => {
+                setDraftFilters(appliedFilters);
+                setFiltersOpen(false);
+              }}
+              onApply={handleApply}
+              onClearAll={handleClearAll}
+              activeCount={activeCount}
+              chips={activeChips}
+              ariaLabel="Appointment filters"
+              groups={[
+                {
+                  id: 'appt-specialty',
+                  legend: 'Category (Specialty)',
+                  options: specialties.map((s) => ({ value: s.slug, label: s.name })),
+                  selected: draftFilters.specialties,
+                  onToggle: toggleDraftSpecialty,
+                },
+                {
+                  id: 'appt-status',
+                  legend: 'Appointment Status',
+                  options: APPOINTMENT_STATUSES.map((s) => ({
+                    value: s,
+                    label: getAppointmentStatusMeta(s).label,
+                  })),
+                  selected: draftFilters.statuses,
+                  onToggle: toggleDraftStatus,
+                },
+              ]}
+            />
+          </div>
+
+          <div
+            role="group"
+            aria-label="Appointment view mode"
+            className="inline-flex shrink-0 items-center rounded-pill border border-cf-border-strong bg-white p-0.5"
+          >
+            <button
+              type="button"
+              data-testid="appt-view-list-btn"
+              aria-pressed={viewMode === 'list'}
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
+                viewMode === 'list'
+                  ? 'bg-cf-sky text-cf-navy'
+                  : 'text-cf-muted hover:text-cf-navy'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>List</span>
+            </button>
+            <button
+              type="button"
+              data-testid="appt-view-calendar-btn"
+              aria-pressed={viewMode === 'calendar'}
+              onClick={() => setViewMode('calendar')}
+              className={`inline-flex items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
+                viewMode === 'calendar'
+                  ? 'bg-cf-sky text-cf-navy'
+                  : 'text-cf-muted hover:text-cf-navy'
+              }`}
+            >
+              <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Calendar</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -258,16 +302,32 @@ function AccountAppointmentsContent() {
             )
           }
         />
+      ) : viewMode === 'calendar' ? (
+        <AppointmentsWibCalendar items={items} />
       ) : (
         <ul className="space-y-3">
           {items.map((appt) => {
             const meta = getAppointmentStatusMeta(appt.status);
             const hasDiscount = Number(appt.discountPercent ?? 0) > 0 && appt.originalFeeIdr;
+            const exportable = isAppointmentCalendarExportable(appt.status);
+            const gcalUrl = exportable
+              ? buildGoogleCalendarUrl({
+                  id: appt.id,
+                  appointmentRef: appt.appointmentRef,
+                  doctorName: appt.doctorName,
+                  specialtyName: appt.specialtyName,
+                  slotStartAt: appt.slotStartAt,
+                  slotEndAt: appt.slotEndAt,
+                })
+              : null;
             return (
-              <li key={appt.id}>
+              <li
+                key={appt.id}
+                className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+              >
                 <Link
                   href={`/account/appointments/${appt.id}`}
-                  className="block rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card no-underline transition-colors duration-micro hover:border-cf-border-strong hover:no-underline"
+                  className="block no-underline hover:no-underline"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
@@ -324,6 +384,27 @@ function AccountAppointmentsContent() {
                     </div>
                   </div>
                 </Link>
+
+                {exportable && gcalUrl ? (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-cf-border pt-3">
+                    <a
+                      href={gcalUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover hover:no-underline"
+                    >
+                      <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Add to Google Calendar</span>
+                    </a>
+                    <a
+                      href={`/api/account/appointments/${appt.id}/calendar.ics`}
+                      className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60 hover:no-underline"
+                    >
+                      <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Download .ics</span>
+                    </a>
+                  </div>
+                ) : null}
               </li>
             );
           })}

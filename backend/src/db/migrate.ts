@@ -758,6 +758,7 @@ async function migrate() {
         END IF;
         IF EXISTS (SELECT 1 FROM pg_type WHERE typname = 'otp_purpose_enum') THEN
           ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'PIN_RESET';
+          ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'PHONE_CHANGE';
           ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'STAFF_INVITE';
           ALTER TYPE otp_purpose_enum ADD VALUE IF NOT EXISTS 'DEVELOPER_STEP_UP';
         END IF;
@@ -773,11 +774,17 @@ async function migrate() {
       '../../drizzle/0002_iteration3_weekly_quota.sql',
     );
     const iter3QuotaSql = await fs.readFile(iter3QuotaSqlPath, 'utf8');
+    const iter3OtpSqlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../drizzle/0003_iteration3_profile_otp.sql',
+    );
+    const iter3OtpSql = await fs.readFile(iter3OtpSqlPath, 'utf8');
 
     await client.query('BEGIN');
     await client.query(SCHEMA_SQL);
     await client.query(iter2AdditiveSql);
     await client.query(iter3QuotaSql);
+    await client.query(iter3OtpSql);
 
     if (appPassword) {
       const escapedPassword = appPassword.replace(/'/g, "''");

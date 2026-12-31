@@ -1,7 +1,9 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
+import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import { createPrescriptionSignerAdapter } from '../../adapters/prescription-signer.adapter.js';
 import { pool } from '../../db/client.js';
+import { resolveRequestHostKind } from '../../security/host-guard.js';
 import {
   releasePrescriptionReservationsInTx,
   sweepSinglePrescriptionIfExpired,
@@ -21,10 +23,15 @@ import { getWibClock } from '../public-seo/helpers.js';
 import { toDoctorSignatureUrl } from '../doctor-workspace/helpers.js';
 import {
   ELIGIBLE_CONSULTATION_STATUSES,
+  EXPIREABLE_RX_STATUSES,
   generateOpaquePickupRefId,
   RX_VALIDITY_DAYS,
   VOIDABLE_RX_STATUSES,
 } from './helpers.js';
+import {
+  buildPrescriptionPdfBuffer,
+  buildPrescriptionPdfDisposition,
+} from './pdf-helper.js';
 
 const uuidSchema = z.string().uuid();
 
@@ -150,6 +157,7 @@ interface DoctorRxItemRow {
 
 export async function doctorPrescriptionRoutes(app: FastifyInstance) {
   const signer = createPrescriptionSignerAdapter();
+  const mediaStorage = createMediaStorageAdapter();
 
   /**
    * Lists the authenticated doctor's own consultations eligible for outside-chat
@@ -784,4 +792,124 @@ export async function doctorPrescriptionRoutes(app: FastifyInstance) {
       }
     },
   );
+
+  /**
+   * Doctor-scoped alias for viewing/downloading signed E-Prescription PDFs they issued.
+   * Strictly doctor.* host-gated for issuing doctor only; never exposes STR/SIP credential downloads.
+   */
+  app.get('/api/doctor/prescriptions/:id/pdf', async (req, reply) => {
+    if (resolveRequestHostKind(req) !== 'doctor') return sendUniformNotFound(reply);
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const parsedId = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!parsedId.success) return sendUniformNotFound(reply);
+
+    const now = new Date();
+    await sweepSinglePrescriptionIfExpired(pool, parsedId.data, now);
+
+    const rowRes = await pool.query<
+      DoctorRxRow & {
+        doctor_name: string;
+        specialty_name: string;
+        str_number: string;
+        sip_number: string;
+        sip_expiry_date: string | Date;
+        signature_webp_key: string | null;
+      }
+    >(
+      `SELECT
+         ep.id, ep.pickup_ref_id, ep.consultation_session_id, ep.doctor_id, ep.patient_id,
+         pu.full_name AS patient_name,
+         ep.has_obat_keras, ep.clinical_notes, ep.canonical_snapshot, ep.signature_ed25519,
+         ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
+         ep.redeemed_at, ep.void_reason,
+         du.full_name AS doctor_name, ds.name AS specialty_name,
+         dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
+       FROM e_prescriptions ep
+       JOIN users pu ON pu.id = ep.patient_id
+       JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
+       JOIN users du ON du.id = dp.user_id
+       JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+       WHERE ep.id = $1 AND ep.doctor_id = $2
+       LIMIT 1`,
+      [parsedId.data, ctx.userId],
+    );
+    const row = rowRes.rows[0];
+    if (!row) return sendUniformNotFound(reply);
+
+    const itemsRes = await pool.query<{
+      name: string;
+      bpom_nie: string;
+      class_label: string;
+      prescribed_qty: number;
+      dosage_instructions: string;
+    }>(
+      `SELECT p.name, p.bpom_nie, dc.display_name AS class_label,
+              epi.prescribed_qty, epi.dosage_instructions
+       FROM e_prescription_items epi
+       JOIN products p ON p.id = epi.product_id
+       JOIN drug_classifications dc ON dc.id = p.classification_id
+       WHERE epi.prescription_id = $1
+       ORDER BY epi.id ASC`,
+      [row.id],
+    );
+
+    const expired = new Date(row.expires_at).getTime() <= now.getTime();
+    const effectiveStatus =
+      expired && (EXPIREABLE_RX_STATUSES as readonly string[]).includes(row.status)
+        ? 'EXPIRED_7D'
+        : row.status;
+    const snapshotDoctor =
+      (row.canonical_snapshot?.doctor as Record<string, unknown> | undefined) ?? undefined;
+
+    const pdfBuffer = await buildPrescriptionPdfBuffer({
+      pickupRefId: row.pickup_ref_id,
+      status: effectiveStatus,
+      issuedAt: row.issued_at,
+      expiresAt: row.expires_at,
+      signingKeyId: row.signing_key_id,
+      signatureEd25519: row.signature_ed25519,
+      signatureVerified: signer.verify(row.canonical_snapshot, row.signature_ed25519),
+      kycVerifiedAt: row.kyc_verified_at,
+      clinicalNotes: row.clinical_notes,
+      patientName: row.patient_name,
+      doctor: {
+        fullName:
+          typeof snapshotDoctor?.fullName === 'string' ? snapshotDoctor.fullName : row.doctor_name,
+        specialty:
+          typeof snapshotDoctor?.specialty === 'string'
+            ? snapshotDoctor.specialty
+            : row.specialty_name,
+        strNumber:
+          typeof snapshotDoctor?.strNumber === 'string' ? snapshotDoctor.strNumber : row.str_number,
+        sipNumber:
+          typeof snapshotDoctor?.sipNumber === 'string' ? snapshotDoctor.sipNumber : row.sip_number,
+        sipExpiryDate:
+          typeof row.sip_expiry_date === 'string'
+            ? row.sip_expiry_date.slice(0, 10)
+            : new Date(row.sip_expiry_date).toISOString().slice(0, 10),
+        signatureWebpKey: row.signature_webp_key ?? null,
+      },
+      items: itemsRes.rows.map((item) => ({
+        name: item.name,
+        bpomNie: item.bpom_nie.trim(),
+        classLabel: item.class_label,
+        prescribedQty: item.prescribed_qty,
+        dosageInstructions: item.dosage_instructions,
+      })),
+      storage: mediaStorage,
+    });
+
+    const query = req.query as { download?: string };
+    const isDownload = query.download === '1' || query.download === 'true';
+
+    reply.header('Content-Type', 'application/pdf');
+    reply.header('Content-Disposition', buildPrescriptionPdfDisposition(row.pickup_ref_id, isDownload));
+    reply.header('Cache-Control', 'no-store, private');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Content-Security-Policy', "default-src 'none'");
+    reply.header('Referrer-Policy', 'no-referrer');
+    return reply.code(200).send(pdfBuffer);
+  });
 }
