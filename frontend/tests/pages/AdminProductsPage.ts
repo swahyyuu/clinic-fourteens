@@ -1,14 +1,12 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmTypedPhraseModal } from './confirm-modal.helper';
+import { opsUrl } from './hosts.helper';
 
 export class AdminProductsPage {
-  constructor(
-    private readonly page: Page,
-    private readonly adminPrefix: string,
-  ) {}
+  constructor(private readonly page: Page) {}
 
   async goto(): Promise<void> {
-    await this.page.goto(`/${this.adminPrefix}/products`, { waitUntil: 'networkidle' });
+    await this.page.goto(opsUrl('/products'), { waitUntil: 'networkidle' });
     await expect(this.page.getByRole('heading', { name: 'Products & Inventory' })).toBeVisible();
   }
 

@@ -1,3 +1,5 @@
+import { isSafeRelativeRedirect } from '@clinic-fourteens/shared';
+import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
@@ -9,7 +11,13 @@ export const dynamic = 'force-dynamic';
 export default async function AccountLayout({ children }: { children: ReactNode }) {
   const user = await fetchServerSessionUser();
   if (!user) {
-    redirect('/login?next=/account/profile');
+    const reqHeaders = await headers();
+    const rawNext = reqHeaders.get('x-cf-next-path');
+    const safeNext =
+      isSafeRelativeRedirect(rawNext) && rawNext.startsWith('/account')
+        ? rawNext
+        : '/account/profile';
+    redirect(`/login?next=${encodeURIComponent(safeNext)}`);
   }
 
   return (

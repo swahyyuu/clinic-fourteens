@@ -207,8 +207,7 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     await cart.applyCoupon(tempCouponCode);
     await expect(page.getByTestId('cart-grand-subtotal')).toContainText('45.000');
 
-    await page.getByRole('link', { name: 'Proceed to Checkout' }).click();
-    await page.waitForURL('**/checkout');
+    await cart.proceedToCheckout();
     await checkout.selectFulfillment(/Clinic Fourteens Self-Pickup/i);
     await checkout.selectPaymentMethod(/QRIS/i);
     await checkout.expectGrandTotalContains('45.000');
@@ -217,7 +216,7 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     await assertAxeClean(page);
     await page.screenshot({ path: `${screenshotDir}/${tag}-checkout.png`, fullPage: false });
 
-    await checkout.placeOrderAndConfirmPaidFinality();
+    await checkout.placeOrderAndConfirmPaidFinality(isMobile);
     await payment.expectSettlementVisible();
     await page.screenshot({ path: `${screenshotDir}/${tag}-payment-qris.png`, fullPage: false });
     await payment.completePayment();
@@ -259,7 +258,7 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
 
     // Verify .webp review photo renders cleanly on product detail (scroll to trigger LazySection)
     await detail.goto('vitamin-c-500mg');
-    const reviewHeading = page.getByRole('heading', { name: 'Product Review' });
+    const reviewHeading = page.getByRole('heading', { name: 'Reviews', exact: true });
     await reviewHeading.scrollIntoViewIfNeeded();
     await expect(page.getByText(`Fresh sealed Vitamin C batch verified cleanly (${tag}).`)).toBeVisible();
     await expect(page.locator('img[src^="/api/public/reviews/media/"]').first()).toBeVisible();
@@ -376,12 +375,11 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     // 10% of Rp 50.000 OTC ONLY = Rp 5.000 -> total Rp 73.000 (NOT Rp 70.200)
     await expect(page.getByTestId('cart-grand-subtotal')).toContainText('73.000');
 
-    await page.getByRole('link', { name: 'Proceed to Checkout' }).click();
-    await page.waitForURL('**/checkout');
+    await cart.proceedToCheckout();
     await checkout.selectFulfillment(/Clinic Fourteens Self-Pickup/i);
     await checkout.selectPaymentMethod(/QRIS/i);
     await checkout.expectGrandTotalContains('73.000');
-    await checkout.placeOrderAndConfirmPaidFinality();
+    await checkout.placeOrderAndConfirmPaidFinality(isMobile);
     await payment.completePayment();
 
     await page.waitForURL(/\/account\/orders\/[0-9a-f-]+$/);
@@ -396,14 +394,18 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     expect(consoleErrors).toEqual([]);
   });
 
-  test('J5: Doctor logs in, sees Doctor badge on storefront navbar, and completes personal OTC checkout', async ({
+  test('J5: Doctor cannot log in on shop.* (host isolation) while customer completes personal OTC checkout via SwipeToConfirm', async ({
     page,
-  }) => {
+  }, testInfo) => {
     test.setTimeout(90_000);
+    const isMobile = testInfo.project.name === 'mobile-390x844';
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     page.on('console', (msg) => {
-      if (msg.type() === 'error') consoleErrors.push(msg.text());
+      if (msg.type() === 'error') {
+        if (msg.text().includes('401') || msg.text().includes('403')) return;
+        consoleErrors.push(msg.text());
+      }
     });
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
@@ -414,12 +416,16 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     const payment = new PaymentModal(page);
     const orderDetail = new OrderDetailPage(page);
 
+    // Doctor accounts are strictly isolated to doctor.* and rejected on shop.*/login
     await login.goto();
     await login.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-    await page.waitForURL((url) => url.pathname === '/account/profile' || url.pathname === '/');
+    await expect(page).toHaveURL(/\/login/);
 
-    // Verify Doctor badge on account header (visible on both desktop and mobile viewports)
-    await expect(page.getByText('Doctor', { exact: true }).first()).toBeVisible();
+    const customerEmail = isMobile
+      ? 'siti.rahma@clinicfourteens.local'
+      : 'budi.santoso@clinicfourteens.local';
+    await login.loginWithPassword(customerEmail, 'ClinicFourteens#2026');
+    await page.waitForURL((url) => url.pathname === '/account/profile' || url.pathname === '/');
 
     await cart.goto();
     await cart.clearCartIfNonEmpty();
@@ -430,7 +436,7 @@ test.describe.serial('Journeys J3, J4, J5: Checkout, Orders, Reviews, Path A Rx 
     await checkout.goto();
     await checkout.selectFulfillment(/Clinic Fourteens Self-Pickup/i);
     await checkout.selectPaymentMethod(/BCA Virtual Account/i);
-    await checkout.placeOrderAndConfirmPaidFinality();
+    await checkout.placeOrderAndConfirmPaidFinality(isMobile);
     await payment.completePayment();
 
     await page.waitForURL(/\/account\/orders\/[0-9a-f-]+$/);

@@ -40,6 +40,12 @@ export class CartPage {
     await expect(this.itemRow(name)).toHaveCount(0);
   }
 
+  async proceedToCheckout(): Promise<void> {
+    await this.page.getByRole('button', { name: 'Proceed to Checkout' }).click();
+    await confirmStandardModal(this.page, 'Confirm & Continue');
+    await this.page.waitForURL('**/checkout');
+  }
+
   async clearCartIfNonEmpty(): Promise<void> {
     const clearBtn = this.page.getByRole('button', { name: 'Clear Cart' });
     if (await clearBtn.isVisible().catch(() => false)) {

@@ -111,7 +111,10 @@ test('J1 public discovery: landing -> guide/FAQ -> article/draft 404 -> doctor -
   await assertAxeClean(page);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, `doctors-${tag}.png`), fullPage: false });
 
-  await directory.filterBySpecialty('Dokter Umum');
+  await page
+    .locator('[aria-label="Filter by specialty"]')
+    .getByRole('button', { name: 'Dokter Umum', exact: true })
+    .click();
   await expect(page.locator('article').first()).toContainText('Dokter Umum');
   // Visitor must not see Online status badges or Online Now filter
   await expect(page.locator('[data-doctor-status]')).toHaveCount(0);
@@ -158,18 +161,16 @@ test('J1 public discovery: landing -> guide/FAQ -> article/draft 404 -> doctor -
   expect(nonExpectedConsoleErrors).toEqual([]);
 });
 
-test('sitemap.xml and robots.txt publish public routes and omit ADMIN_ROUTE_PREFIX', async ({
+test('sitemap.xml and robots.txt publish public routes and omit ops/admin/doctor routes', async ({
   request,
 }) => {
-  const adminPrefix = process.env.ADMIN_ROUTE_PREFIX;
-
   const sitemapRes = await request.get('/sitemap.xml');
   expect(sitemapRes.status()).toBe(200);
   const sitemapXml = await sitemapRes.text();
   expect(sitemapXml).toContain('/articles/how-to-verify-bpom-nie');
   expect(sitemapXml).not.toContain('draft-antibiotic-stewardship-guide');
-  if (adminPrefix) {
-    expect(sitemapXml).not.toContain(adminPrefix);
+  for (const hidden of ['/admin', '/ops', '/api/ops', '/api/doctor', '/doctor/workspace']) {
+    expect(sitemapXml).not.toContain(hidden);
   }
 
   const robotsRes = await request.get('/robots.txt');
@@ -177,7 +178,7 @@ test('sitemap.xml and robots.txt publish public routes and omit ADMIN_ROUTE_PREF
   const robotsTxt = await robotsRes.text();
   expect(robotsTxt).toContain('Sitemap:');
   expect(robotsTxt).toContain('/api/');
-  if (adminPrefix) {
-    expect(robotsTxt).not.toContain(adminPrefix);
+  for (const hidden of ['/admin', '/ops', '/doctor/workspace']) {
+    expect(robotsTxt).not.toContain(hidden);
   }
 });

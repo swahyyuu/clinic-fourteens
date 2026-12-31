@@ -1,13 +1,11 @@
 import { expect, type Download, type Page } from '@playwright/test';
+import { opsUrl } from './hosts.helper';
 
 export class AdminReportsPage {
-  constructor(
-    private readonly page: Page,
-    private readonly adminPrefix: string,
-  ) {}
+  constructor(private readonly page: Page) {}
 
   async goto(): Promise<void> {
-    await this.page.goto(`/${this.adminPrefix}/reports`, { waitUntil: 'networkidle' });
+    await this.page.goto(opsUrl('/reports'), { waitUntil: 'networkidle' });
     await expect(
       this.page.getByRole('heading', { name: 'Reports & Compliance Exports' }),
     ).toBeVisible();

@@ -4,6 +4,8 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 import { CreateTicketModal } from '../pages/CreateTicketModal';
+import { DoctorLoginPage } from '../pages/DoctorLoginPage';
+import { doctorUrl } from '../pages/hosts.helper';
 import { LoginPage } from '../pages/LoginPage';
 import { NotificationsPage } from '../pages/NotificationsPage';
 import { SupportTicketsPage } from '../pages/SupportTicketsPage';
@@ -205,32 +207,31 @@ test.describe('Journey J9 — M7 Support Tickets (UU PDP 3x24h SLA) & Categorize
       fullPage: false,
     });
 
-    // Switch across Doctor Online and Tickets tabs and mark category read
+    // Filter across Doctor Online and Tickets areas and mark category read
     await notificationsPage.selectTab('Doctor Online');
     await notificationsPage.selectTab('Tickets');
     await notificationsPage.markCategoryRead();
-    await expect(page.getByTestId('notif-tab-count-tickets')).toHaveCount(0);
+    await expect(page.getByTestId('mark-category-read-btn')).toBeDisabled();
 
-    // 4. Doctor signs in and verifies 3-tab /doctor/workspace/notifications + single Busy badge polish
+    // 4. Doctor signs in on DOCTOR_ORIGIN and verifies 3-tab /notifications + single Busy badge polish
     await page.setViewportSize({ width: 1440, height: 900 });
     const docNotifRes = await adminDb.query<{ id: string }>(
       `INSERT INTO notifications (user_id, category, title, body, target_url)
        VALUES
-         ($1, 'Live Chat', 'J9 Doctor Chat Alert', 'New chat waiting for response.', '/doctor/workspace/chats'),
-         ($1, 'Appointments', 'J9 Doctor Appointment Alert', 'New 30-min visit request.', '/doctor/workspace/calendar'),
-         ($1, 'System', 'J9 Doctor System Alert', 'Schedule check reminder.', '/doctor/workspace')
+         ($1, 'Live Chat', 'J9 Doctor Chat Alert', 'New chat waiting for response.', '/chats'),
+         ($1, 'Appointments', 'J9 Doctor Appointment Alert', 'New 30-min visit request.', '/calendar'),
+         ($1, 'System', 'J9 Doctor System Alert', 'Schedule check reminder.', '/')
        RETURNING id`,
       [doctorId],
     );
     for (const r of docNotifRes.rows) createdNotificationIds.push(r.id);
 
     await page.context().clearCookies();
-    await loginPage.goto();
-    await loginPage.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-    await page.waitForURL((u) => !u.pathname.startsWith('/login'));
+    const docLogin = new DoctorLoginPage(page);
+    await docLogin.loginAsDoctor('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
 
     // Check Doctor Overview never renders duplicate "Busy (5/5 Cap Reached)" pill
-    await page.goto('/doctor/workspace', { waitUntil: 'networkidle' });
+    await page.goto(doctorUrl('/'), { waitUntil: 'networkidle' });
     await expect(page.getByText('Busy (5/5 Cap Reached)')).toHaveCount(0);
 
     await notificationsPage.gotoDoctor();

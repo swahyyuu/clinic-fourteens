@@ -1,14 +1,12 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmTypedPhraseModal } from './confirm-modal.helper';
+import { opsUrl } from './hosts.helper';
 
 export class AdminAuditLogPage {
-  constructor(
-    private readonly page: Page,
-    private readonly adminPrefix: string,
-  ) {}
+  constructor(private readonly page: Page) {}
 
   async goto(domain: string): Promise<void> {
-    await this.page.goto(`/${this.adminPrefix}/audit/${domain}`, { waitUntil: 'networkidle' });
+    await this.page.goto(opsUrl(`/audit/${domain}`), { waitUntil: 'networkidle' });
   }
 
   async expectDomainHeading(heading: string | RegExp): Promise<void> {

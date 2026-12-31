@@ -10,17 +10,13 @@ import { AdminCouponsPage } from '../pages/AdminCouponsPage';
 import { AdminLoginPage } from '../pages/AdminLoginPage';
 import { AdminMasterDataPage } from '../pages/AdminMasterDataPage';
 import { AdminProductsPage } from '../pages/AdminProductsPage';
+import { opsUrl, shopUrl } from '../pages/hosts.helper';
 
 const { Client } = pg;
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), '../tmp/wave-1.10-screenshots');
-const ADMIN_PREFIX =
-  process.env.ADMIN_ROUTE_PREFIX ??
-  (() => {
-    throw new Error('ADMIN_ROUTE_PREFIX env var is required to run J11-J12 E2E');
-  })();
 
 // Minimal valid 1x1 PNG bytes for cover upload
 const TINY_PNG = Buffer.from(
@@ -149,17 +145,17 @@ test.describe('Journeys J11 & J12 — 2B SEO Editorial Gate, Master Data, BPOM P
     attachErrorGuards(page, consoleErrors, pageErrors, hydrationWarnings);
 
     const loginPage = new AdminLoginPage(page);
-    const articlesPage = new AdminArticlesPage(page, ADMIN_PREFIX);
-    const masterDataPage = new AdminMasterDataPage(page, ADMIN_PREFIX);
-    const productsPage = new AdminProductsPage(page, ADMIN_PREFIX);
+    const articlesPage = new AdminArticlesPage(page);
+    const masterDataPage = new AdminMasterDataPage(page);
+    const productsPage = new AdminProductsPage(page);
     const batchesModal = new AdminBatchesModal(page);
-    const couponsPage = new AdminCouponsPage(page, ADMIN_PREFIX);
+    const couponsPage = new AdminCouponsPage(page);
 
     // -----------------------------------------------------------------------
     // J11: BASIC_ADMIN drafts + submits -> Manager publishes -> Public + Audit
     // -----------------------------------------------------------------------
     await page.setViewportSize({ width: 1440, height: 900 });
-    await loginPage.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026');
     await articlesPage.goto();
     await assertNoOverflow(page);
     await assertCleanCopy(page);
@@ -177,15 +173,15 @@ test.describe('Journeys J11 & J12 — 2B SEO Editorial Gate, Master Data, BPOM P
 
     // Switch to ADMIN_MANAGER
     await page.context().clearCookies();
-    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026');
     await articlesPage.goto();
     await articlesPage.openArticleByTitle(articleTitle);
     await articlesPage.approveAndPublish();
     await assertAxeClean(page);
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'j11-articles-desktop.png'), fullPage: true });
 
-    // Confirm public render on /articles/:slug
-    await page.goto(`/articles/${articleSlug}`, { waitUntil: 'networkidle' });
+    // Confirm public render on shop.*/articles/:slug
+    await page.goto(shopUrl(`/articles/${articleSlug}`), { waitUntil: 'networkidle' });
     await expect(page.getByRole('heading', { name: articleTitle })).toBeVisible();
     await expect(page.locator(`img[alt="Cover image for ${articleTitle}"]`)).toBeVisible();
     await assertCleanCopy(page);
@@ -249,7 +245,7 @@ test.describe('Journeys J11 & J12 — 2B SEO Editorial Gate, Master Data, BPOM P
     await batchesModal.close();
 
     // Verify Overview KPI / Inventory Alerts reflect <=90d expiring batch
-    await page.goto(`/${ADMIN_PREFIX}/overview`, { waitUntil: 'networkidle' });
+    await page.goto(opsUrl('/overview'), { waitUntil: 'networkidle' });
     await expect(page.getByText(/Expiring Batches/i).first()).toBeVisible();
     await expect(page.getByText(/BPOM batches require FEFO priority/i)).toBeVisible();
 

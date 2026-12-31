@@ -9,17 +9,13 @@ import { AdminOrdersPage } from '../pages/AdminOrdersPage';
 import { AdminOverviewPage } from '../pages/AdminOverviewPage';
 import { AdminPickupSlipsPage } from '../pages/AdminPickupSlipsPage';
 import { AdminTicketsPage } from '../pages/AdminTicketsPage';
+import { opsUrl } from '../pages/hosts.helper';
 
 const { Client } = pg;
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), '../tmp/wave-1.9-screenshots');
-const ADMIN_PREFIX =
-  process.env.ADMIN_ROUTE_PREFIX ??
-  (() => {
-    throw new Error('ADMIN_ROUTE_PREFIX env var is required to run J10 E2E');
-  })();
 
 function attachErrorGuards(
   page: Page,
@@ -217,7 +213,7 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     const pickupSlips = new AdminPickupSlipsPage(page);
     const tickets = new AdminTicketsPage(page);
 
-    await login.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await login.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026');
 
     await overview.expectBasicAdminSidebarIsolation();
     await overview.verifyKpiTooltips();
@@ -227,12 +223,12 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'j10-desktop-overview.png'), fullPage: true });
 
     // Direct probe to Manager-only Reconciliation Alerts shows Permission Guard
-    await page.goto(`/${ADMIN_PREFIX}/reconciliation-alerts`);
+    await page.goto(opsUrl('/reconciliation-alerts'));
     await expect(page.getByText(/Manager or Developer access required/i)).toBeVisible();
     await assertAxeClean(page);
 
     // Orders Ops: advance PAID_PROCESSING -> PACKING -> SHIPPED
-    await orders.goto(ADMIN_PREFIX);
+    await orders.goto();
     await orders.openOrderByRef(orderRef);
     await orders.advanceStatus('PACKING');
     await expect(page.getByText('PACKING').first()).toBeVisible();
@@ -244,7 +240,7 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'j10-desktop-orders.png'), fullPage: true });
 
     // Pickup Slips Counter: lookup & redeem (zero raw KTP shown)
-    await pickupSlips.goto(ADMIN_PREFIX);
+    await pickupSlips.goto();
     await pickupSlips.lookup(pickupRef);
     const slipBody = await page.evaluate(() => document.body.innerText);
     expect(slipBody).not.toContain('nik_hmac');
@@ -256,7 +252,7 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'j10-desktop-pickup-slips.png'), fullPage: true });
 
     // Clinical Ops Privacy Wall check
-    await page.goto(`/${ADMIN_PREFIX}/clinical-ops`);
+    await page.goto(opsUrl('/clinical-ops'));
     await page.getByRole('tab', { name: /Live Chat Metadata/i }).click();
     await expect(page.getByText(/Privacy Wall Enforced/i)).toBeVisible();
     await assertNoOverflow(page);
@@ -264,7 +260,7 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     await assertAxeClean(page);
 
     // Support Tickets Ops: verify UU PDP 72h SLA + post public reply
-    await tickets.goto(ADMIN_PREFIX);
+    await tickets.goto();
     await tickets.openTicketByRef(ticketRef);
     await tickets.sendPublicReply('We have received your UU PDP request and begun review.');
     await assertNoOverflow(page);
@@ -288,10 +284,10 @@ test.describe('Journey J10 — M8 Store Dashboard Core Ops (Desktop & Mobile)', 
     attachErrorGuards(page, consoleErrors, pageErrors, hydrationWarnings);
 
     const login = new AdminLoginPage(page);
-    await login.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await login.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026');
 
     for (const subPath of ['overview', 'orders', 'pickup-slips', 'clinical-ops', 'tickets']) {
-      await page.goto(`/${ADMIN_PREFIX}/${subPath}`, { waitUntil: 'load' });
+      await page.goto(opsUrl(`/${subPath}`), { waitUntil: 'load' });
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
       await assertNoOverflow(page);
       await assertCleanCopy(page);

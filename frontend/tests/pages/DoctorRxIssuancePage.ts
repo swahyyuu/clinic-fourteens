@@ -1,12 +1,13 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmStandardModal } from './confirm-modal.helper';
+import { doctorUrl } from './hosts.helper';
 
 export class DoctorRxIssuancePage {
   constructor(private readonly page: Page) {}
 
   async goto(consultationId?: string): Promise<void> {
     const query = consultationId ? `?consultationId=${encodeURIComponent(consultationId)}` : '';
-    await this.page.goto(`/doctor/workspace/prescriptions${query}`);
+    await this.page.goto(doctorUrl(`/prescriptions${query}`));
     await expect(
       this.page.getByRole('heading', { name: /Outside-Chat E-Prescription Issuance/i }),
     ).toBeVisible();

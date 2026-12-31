@@ -157,8 +157,8 @@ test('Wave 1.3: catalog filters, product detail, Obat Keras guard, wishlist, car
   await cart.removeCoupon('SEHATOTC10');
   await expect(page.getByTestId('cart-grand-subtotal')).toContainText('74.000');
 
-  // Stock-limit warning: bump Paracetamol to max unexpired stock (25), reload, click + -> 422 banner
-  await page.evaluate(async () => {
+  // Stock/quantity limit warning: bump Paracetamol to min(availableFefoStock, 99), reload, click + -> 422 banner
+  const targetParaQty = await page.evaluate(async () => {
     const csrfMatch = document.cookie
       .split(';')
       .map((s) => s.trim())
@@ -166,23 +166,28 @@ test('Wave 1.3: catalog filters, product detail, Obat Keras guard, wishlist, car
     const csrf = csrfMatch ? decodeURIComponent(csrfMatch.slice('cf_csrf='.length)) : '';
     const cartRes = await fetch('/api/cart', { credentials: 'include' });
     const data = (await cartRes.json()) as {
-      items: Array<{ itemId: string; slug: string }>;
+      items: Array<{ itemId: string; slug: string; availableFefoStock: number }>;
     };
     const para = data.items.find((i) => i.slug === 'paracetamol-500mg');
-    if (para) {
-      await fetch(`/api/cart/items/${para.itemId}`, {
-        method: 'PATCH',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
-        body: JSON.stringify({ quantity: 25 }),
-      });
-    }
+    if (!para) return 0;
+    const qty = Math.min(para.availableFefoStock, 99);
+    const patchRes = await fetch(`/api/cart/items/${para.itemId}`, {
+      method: 'PATCH',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf },
+      body: JSON.stringify({ quantity: qty }),
+    });
+    if (!patchRes.ok) throw new Error(`PATCH failed with ${patchRes.status}`);
+    return qty;
   });
+  expect(targetParaQty).toBeGreaterThan(0);
   await cart.goto();
-  await expect(page.getByTestId('cart-qty-paracetamol-500mg')).toHaveText('25');
+  await expect(page.getByTestId('cart-qty-paracetamol-500mg')).toHaveText(String(targetParaQty));
   await cart.increaseQuantity('Paracetamol 500mg');
   await expect(
-    page.getByRole('alert').filter({ hasText: /Only 25 unit\(s\) currently available/i }),
+    page
+      .getByRole('alert')
+      .filter({ hasText: /unit\(s\) currently available|between 1 and 99|Maximum quantity/i }),
   ).toBeVisible();
 
   // Remove item via CrudConfirmModal

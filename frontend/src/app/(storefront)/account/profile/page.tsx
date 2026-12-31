@@ -346,16 +346,6 @@ export default function AccountProfilePage() {
         onCancel={() => setConfirmSaveOpen(false)}
       />
 
-      <ProfileSecuritySections
-        profile={profile}
-        onProfileUpdated={(next) => {
-          setProfile(next);
-          setFullName(next.fullName);
-          setPhone(next.phone);
-          setDob(next.dob ?? '');
-        }}
-      />
-
       <CrudConfirmModal
         open={confirmAvatarOpen}
         mode="routine"

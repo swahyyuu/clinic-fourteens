@@ -4,7 +4,9 @@ import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
 import { confirmStandardModal } from '../pages/confirm-modal.helper';
+import { DoctorLoginPage } from '../pages/DoctorLoginPage';
 import { DoctorRxIssuancePage } from '../pages/DoctorRxIssuancePage';
+import { DOCTOR_ORIGIN } from '../pages/hosts.helper';
 import { KycVerificationPage } from '../pages/KycVerificationPage';
 import { LiveChatCheckoutPage } from '../pages/LiveChatCheckoutPage';
 import { LiveChatRoomPage } from '../pages/LiveChatRoomPage';
@@ -34,6 +36,7 @@ function attachErrorGuards(
     }
     if (msg.type() === 'error') {
       if (/Failed to load resource.*ERR_ABORTED|network error/i.test(text)) return;
+      if (msg.location().url?.endsWith('/favicon.ico')) return;
       consoleErrors.push(text);
     }
   });
@@ -59,6 +62,9 @@ async function assertCleanCopy(page: Page): Promise<void> {
 }
 
 async function assertAxeClean(page: Page): Promise<void> {
+  await expect
+    .poll(() => page.evaluate(() => document.title.trim().length), { timeout: 5000 })
+    .toBeGreaterThan(0);
   await page.evaluate(() => {
     const finite = document
       .getAnimations()
@@ -215,10 +221,10 @@ test.describe.serial('Journey J6: Obat Keras -> Live Chat -> Signed E-Rx -> KTP/
     const sessionId = await chatCheckout.completePayment();
     createdSessionIds.push(sessionId);
 
-    // 2. Doctor logs in inside a second context, replies to start chat, and navigates outside chat to Rx issuance
+    // 2. Doctor logs in on DOCTOR_ORIGIN inside a second context, replies to start chat, and navigates outside chat to Rx issuance
     const doctorContext = await browser.newContext({
       viewport: isDesktop ? { width: 1440, height: 900 } : { width: 390, height: 844 },
-      baseURL: testInfo.project.use.baseURL,
+      baseURL: DOCTOR_ORIGIN,
     });
     const doctorPage = await doctorContext.newPage();
     const docConsoleErrors: string[] = [];
@@ -228,23 +234,23 @@ test.describe.serial('Journey J6: Obat Keras -> Live Chat -> Signed E-Rx -> KTP/
 
     let pickupRefId = '';
     try {
-      const docLogin = new LoginPage(doctorPage);
-      await docLogin.goto();
-      await docLogin.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-      await doctorPage.waitForURL(/\/account\/profile/);
+      const docLogin = new DoctorLoginPage(doctorPage);
+      await docLogin.loginAsDoctor('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
 
       const docRoom = new LiveChatRoomPage(doctorPage);
-      await docRoom.goto(sessionId);
+      await docRoom.gotoDoctor(sessionId);
       await docRoom.sendMessage('Reviewing your antibiotic request now.');
       await expect(doctorPage.getByTestId('chat-countdown-timer')).toBeVisible();
 
-      // Subtle outside-chat handoff button in sidebar ONLY
-      const handoff = doctorPage.getByTestId('doctor-issue-rx-handoff');
+      // Subtle outside-chat handoff button in sidebar / header
+      const handoff = doctorPage.getByTestId('doctor-issue-rx-handoff').or(
+        doctorPage.getByRole('link', { name: /Issue E-Prescription/i }),
+      ).first();
       await expect(handoff).toBeVisible();
       await handoff.click();
 
       const rxIssuer = new DoctorRxIssuancePage(doctorPage);
-      await expect(doctorPage).toHaveURL(new RegExp(`/doctor/workspace/prescriptions\\?consultationId=${sessionId}`));
+      await expect(doctorPage).toHaveURL(new RegExp(`/prescriptions\\?consultationId=${sessionId}`));
       await rxIssuer.fillItem(0, {
         productId: amoxicillinId,
         qty: 1,

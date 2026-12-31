@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test';
 import { confirmStandardModal } from './confirm-modal.helper';
+import { doctorUrl } from './hosts.helper';
 
 export class DoctorWorkspacePage {
   constructor(private readonly page: Page) {}
 
   async goto(): Promise<void> {
-    await this.page.goto('/doctor/workspace');
+    await this.page.goto(doctorUrl('/'));
     await this.page.getByTestId('doctor-active-load-meter').waitFor({ state: 'visible' });
   }
 
