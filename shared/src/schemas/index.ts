@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  APPOINTMENT_STATUSES,
   ARTICLE_DRUG_TAGS,
   AUDIT_STATUSES,
   CONSULTATION_DISCOUNT_TYPES,
@@ -9,6 +10,8 @@ import {
   REVIEW_MEDIA_STATUSES,
   REVIEW_SORTS,
   REVIEW_TOPICS,
+  TICKET_CATEGORIES,
+  TICKET_STATUSES,
   USER_ROLES,
   type ConsultationDiscountSource,
 } from '../constants/enums.js';
@@ -673,3 +676,161 @@ export function validateWeeklyQuotaForClassification(
   }
   return { ok: true, value: null };
 }
+
+// ---------------------------------------------------------------------------
+// Iteration 3 (Wave rc2-5) — Addresses Validation & Account Multi-Select Filters
+// ---------------------------------------------------------------------------
+export const RECIPIENT_NAME_REGEX = /^[\p{L}\p{M} .'’-]+$/u;
+export const recipientNameSchema = z
+  .string()
+  .trim()
+  .min(2, 'Recipient name must be at least 2 characters.')
+  .max(100, 'Recipient name must be at most 100 characters.')
+  .regex(
+    RECIPIENT_NAME_REGEX,
+    'Recipient name may only contain letters, spaces, apostrophes, dots, or hyphens.',
+  );
+
+export const indonesianPostalCodeSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9]{5}$/, 'Postal code must be exactly 5 digits.');
+
+export const recipientPhoneStrictSchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9]+$/, 'Recipient phone must contain digits only.')
+  .transform(normalizeIndonesianPhone)
+  .refine(
+    (val) => /^08[0-9]{8,13}$/.test(val),
+    'Enter a valid Indonesian phone number starting with 08 or 62 (10-15 digits).',
+  );
+
+export const addressStep1Schema = z.object({
+  label: z.string().trim().min(1, 'Address label is required.').max(40, 'Label must be at most 40 characters.'),
+  recipientName: recipientNameSchema,
+  recipientPhone: recipientPhoneStrictSchema,
+});
+
+export const addressStep2Schema = z.object({
+  province: z.string().trim().min(2, 'Province is required.').max(80),
+  city: z.string().trim().min(2, 'City / Regency is required.').max(80),
+  district: z.string().trim().min(2, 'District is required.').max(80),
+  postalCode: indonesianPostalCodeSchema,
+});
+
+export const addressStep3Schema = z.object({
+  streetAddress: z
+    .string()
+    .trim()
+    .min(10, 'Full street address must be at least 10 characters.')
+    .max(300, 'Full street address must be at most 300 characters.'),
+  latitude: z.number().min(INDONESIA_BOUNDS.LAT_MIN).max(INDONESIA_BOUNDS.LAT_MAX),
+  longitude: z.number().min(INDONESIA_BOUNDS.LNG_MIN).max(INDONESIA_BOUNDS.LNG_MAX),
+  courierNotes: z.string().trim().max(200).optional().default(''),
+});
+
+export const CUSTOMER_NOTIFICATION_AREA_KEYS = [
+  'Orders',
+  'Appointments',
+  'Live Chat',
+  'Doctor Online',
+  'Tickets',
+  'Promos',
+] as const;
+
+export type CustomerNotificationAreaKey = (typeof CUSTOMER_NOTIFICATION_AREA_KEYS)[number];
+
+export const DOCTOR_NOTIFICATION_AREA_KEYS = [
+  'Live Chat',
+  'Appointments',
+  'System',
+] as const;
+
+export const accountOrdersQuerySchema = z.object({
+  status: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(z.enum(ORDER_STATUSES)).max(ORDER_STATUSES.length).optional()),
+  classification: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(z.enum(DRUG_CLASSIFICATIONS)).max(DRUG_CLASSIFICATIONS.length).optional()),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  pageSize: z.coerce.number().int().min(1).max(24).default(12),
+});
+
+export const accountTicketsQuerySchema = z.object({
+  status: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(z.enum(TICKET_STATUSES)).max(TICKET_STATUSES.length).optional()),
+  category: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(z.enum(TICKET_CATEGORIES)).max(TICKET_CATEGORIES.length).optional()),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  limit: z.coerce.number().int().min(1).max(24).default(12),
+});
+
+export const accountAppointmentsQuerySchema = z.object({
+  status: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(z.enum(APPOINTMENT_STATUSES)).max(APPOINTMENT_STATUSES.length).optional()),
+  specialty: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw)?.map((v) => v.toLowerCase()).filter((v) => v !== 'all');
+      return list && list.length > 0 ? list : undefined;
+    })
+    .pipe(z.array(slugSegmentSchema).max(20).optional()),
+  specialtyIds: z
+    .unknown()
+    .transform(normalizeMultiParam)
+    .pipe(z.array(z.string().uuid()).max(20).optional()),
+});
+
+export function canonicalizeNotificationFilterToken(raw: string): string | null {
+  const cleaned = raw.trim().toLowerCase().replace(/[_-]+/g, ' ');
+  if (cleaned === 'orders' || cleaned === 'order') return 'Orders';
+  if (cleaned === 'appointments' || cleaned === 'appointment') return 'Appointments';
+  if (cleaned === 'live chat' || cleaned === 'live consultation' || cleaned === 'live consultations') {
+    return 'Live Chat';
+  }
+  if (cleaned === 'doctor online') return 'Doctor Online';
+  if (cleaned === 'tickets' || cleaned === 'ticket') return 'Tickets';
+  if (cleaned === 'promos' || cleaned === 'promo') return 'Promos';
+  if (cleaned === 'system') return 'System';
+  return null;
+}
+
+export const accountNotificationsQuerySchema = z.object({
+  category: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw);
+      if (!list) return undefined;
+      const filtered = list.filter((v) => v.toLowerCase() !== 'all');
+      return filtered.length > 0 ? filtered : undefined;
+    })
+    .pipe(z.array(z.string().min(1).max(60)).max(10).optional()),
+  unreadOnly: optionalBoolQuerySchema,
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  limit: z.coerce.number().int().min(1).max(30).default(20),
+});

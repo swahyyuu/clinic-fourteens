@@ -16,12 +16,21 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type ChangeEvent,
   type FormEvent,
 } from 'react';
-import type { TicketCategory, TicketStatus } from '@clinic-fourteens/shared';
+import {
+  TICKET_CATEGORIES,
+  TICKET_STATUSES,
+  type TicketCategory,
+} from '@clinic-fourteens/shared';
+import {
+  CompactFilterPanel,
+  type FilterChipItem,
+} from '@/components/ui/CompactFilterPanel';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import {
   ApiErrorBanner,
@@ -50,14 +59,41 @@ interface SelectedEvidence {
   previewUrl: string;
 }
 
+interface TicketFilterState {
+  categories: string[];
+  statuses: string[];
+}
+
+function parseAllowedCsv(raw: string | null, allowed: readonly string[]): string[] {
+  if (!raw) return [];
+  const allowedSet = new Set(allowed);
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((v) => v.trim().toUpperCase())
+        .filter((v) => allowedSet.has(v)),
+    ),
+  );
+}
+
 function SupportTicketsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefillRef = searchParams.get('ref') ?? '';
 
+  const initialFilters = useMemo<TicketFilterState>(
+    () => ({
+      categories: parseAllowedCsv(searchParams.get('category'), TICKET_CATEGORIES),
+      statuses: parseAllowedCsv(searchParams.get('status'), TICKET_STATUSES),
+    }),
+    [],
+  );
+
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
-  const [statusFilter, setStatusFilter] = useState<TicketStatus | 'ALL'>('ALL');
-  const [categoryFilter, setCategoryFilter] = useState<TicketCategory | 'ALL'>('ALL');
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [appliedFilters, setAppliedFilters] = useState<TicketFilterState>(initialFilters);
+  const [draftFilters, setDraftFilters] = useState<TicketFilterState>(initialFilters);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -74,6 +110,7 @@ function SupportTicketsContent() {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const categorySelectRef = useRef<HTMLSelectElement | null>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -95,12 +132,37 @@ function SupportTicketsContent() {
     };
   }, []);
 
-  const loadTickets = useCallback(async () => {
+  // Escape-to-close + initial focus for Create Ticket Modal
+  useEffect(() => {
+    if (!createOpen) return;
+    categorySelectRef.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !confirmOpen && !submitting) {
+        event.preventDefault();
+        resetModal();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [createOpen, confirmOpen, submitting]);
+
+  const loadTickets = useCallback(async (filters: TicketFilterState) => {
     setLoading(true);
     setError(null);
     const params = new URLSearchParams({ limit: '24' });
-    if (statusFilter !== 'ALL') params.set('status', statusFilter);
-    if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+    if (filters.statuses.length > 0) params.set('status', filters.statuses.join(','));
+    if (filters.categories.length > 0) params.set('category', filters.categories.join(','));
+
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams();
+      if (filters.categories.length > 0) urlParams.set('category', filters.categories.join(','));
+      if (filters.statuses.length > 0) urlParams.set('status', filters.statuses.join(','));
+      const nextUrl = urlParams.toString()
+        ? `/account/tickets?${urlParams.toString()}`
+        : '/account/tickets';
+      window.history.replaceState(null, '', nextUrl);
+    }
+
     const res = await apiRequest<TicketListResponse>(`/api/tickets?${params.toString()}`);
     setLoading(false);
     if (!res.ok || !res.data) {
@@ -108,11 +170,41 @@ function SupportTicketsContent() {
       return;
     }
     setTickets(res.data.items);
-  }, [statusFilter, categoryFilter]);
+  }, []);
 
   useEffect(() => {
-    void loadTickets();
-  }, [loadTickets]);
+    void loadTickets(appliedFilters);
+  }, [appliedFilters, loadTickets]);
+
+  const toggleDraftCategory = (val: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      categories: prev.categories.includes(val)
+        ? prev.categories.filter((c) => c !== val)
+        : [...prev.categories, val],
+    }));
+  };
+
+  const toggleDraftStatus = (val: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      statuses: prev.statuses.includes(val)
+        ? prev.statuses.filter((s) => s !== val)
+        : [...prev.statuses, val],
+    }));
+  };
+
+  const handleApplyFilters = () => {
+    setAppliedFilters(draftFilters);
+    setFiltersOpen(false);
+  };
+
+  const handleClearFilters = () => {
+    const empty: TicketFilterState = { categories: [], statuses: [] };
+    setDraftFilters(empty);
+    setAppliedFilters(empty);
+    setFiltersOpen(false);
+  };
 
   const handleFilePick = (event: ChangeEvent<HTMLInputElement>) => {
     const picked = Array.from(event.target.files ?? []);
@@ -173,7 +265,9 @@ function SupportTicketsContent() {
       return;
     }
     if (linkedRefId.trim() && !/^[A-Za-z0-9._:-]{1,64}$/.test(linkedRefId.trim())) {
-      setFormError('Linked reference ID may only contain letters, digits, hyphens, colons, dots, or underscores.');
+      setFormError(
+        'Linked reference ID may only contain letters, digits, hyphens, colons, dots, or underscores.',
+      );
       return;
     }
     setConfirmOpen(true);
@@ -207,6 +301,33 @@ function SupportTicketsContent() {
   };
 
   const isUuPdpSelected = category === 'PRIVACY_DATA_RIGHTS_UUPDP';
+  const activeChips: FilterChipItem[] = [
+    ...appliedFilters.categories.map((cat) => ({
+      key: `cat-${cat}`,
+      label: formatTicketCategory(cat),
+      onRemove: () => {
+        const next = {
+          ...appliedFilters,
+          categories: appliedFilters.categories.filter((c) => c !== cat),
+        };
+        setAppliedFilters(next);
+        setDraftFilters(next);
+      },
+    })),
+    ...appliedFilters.statuses.map((st) => ({
+      key: `status-${st}`,
+      label: formatTicketStatus(st),
+      onRemove: () => {
+        const next = {
+          ...appliedFilters,
+          statuses: appliedFilters.statuses.filter((s) => s !== st),
+        };
+        setAppliedFilters(next);
+        setDraftFilters(next);
+      },
+    })),
+  ];
+  const activeCount = appliedFilters.categories.length + appliedFilters.statuses.length;
 
   return (
     <div className="space-y-5">
@@ -233,60 +354,39 @@ function SupportTicketsContent() {
           </button>
         </div>
 
-        {/* Status filter chips */}
-        <div className="mt-4 flex flex-wrap gap-1.5" role="group" aria-label="Filter by status">
-          {(['ALL', ...TICKET_STAGE_STEPS.map((s) => s.key)] as const).map((st) => {
-            const active = statusFilter === st;
-            return (
-              <button
-                key={st}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStatusFilter(st)}
-                className={`rounded-pill px-3 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-                  active
-                    ? 'bg-cf-sky text-cf-navy'
-                    : 'border border-cf-border bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
-                }`}
-              >
-                {st === 'ALL' ? 'All Statuses' : formatTicketStatus(st)}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Category filter chips */}
-        <div className="mt-2.5 flex flex-wrap gap-1.5" role="group" aria-label="Filter by category">
-          <button
-            type="button"
-            aria-pressed={categoryFilter === 'ALL'}
-            onClick={() => setCategoryFilter('ALL')}
-            className={`rounded-pill px-3 py-1 text-[11px] font-semibold transition-colors duration-micro ${
-              categoryFilter === 'ALL'
-                ? 'bg-cf-navy text-white'
-                : 'border border-cf-border bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
-            }`}
-          >
-            All Categories
-          </button>
-          {TICKET_CATEGORY_OPTIONS.map((opt) => {
-            const active = categoryFilter === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setCategoryFilter(opt.value)}
-                className={`rounded-pill px-3 py-1 text-[11px] font-semibold transition-colors duration-micro ${
-                  active
-                    ? 'bg-cf-navy text-white'
-                    : 'border border-cf-border bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="mt-4">
+          <CompactFilterPanel
+            open={filtersOpen}
+            onToggleOpen={() => {
+              if (!filtersOpen) setDraftFilters(appliedFilters);
+              setFiltersOpen((v) => !v);
+            }}
+            onClose={() => {
+              setDraftFilters(appliedFilters);
+              setFiltersOpen(false);
+            }}
+            onApply={handleApplyFilters}
+            onClearAll={handleClearFilters}
+            activeCount={activeCount}
+            chips={activeChips}
+            ariaLabel="Support ticket filters"
+            groups={[
+              {
+                id: 'ticket-category',
+                legend: 'Ticket Category',
+                options: TICKET_CATEGORY_OPTIONS.map((o) => ({ value: o.value, label: o.label })),
+                selected: draftFilters.categories,
+                onToggle: toggleDraftCategory,
+              },
+              {
+                id: 'ticket-status',
+                legend: 'Ticket Status',
+                options: TICKET_STAGE_STEPS.map((s) => ({ value: s.key, label: s.label })),
+                selected: draftFilters.statuses,
+                onToggle: toggleDraftStatus,
+              },
+            ]}
+          />
         </div>
       </section>
 
@@ -296,19 +396,33 @@ function SupportTicketsContent() {
           <LoadingSkeleton heightClass="h-24" label="Loading support tickets" />
         </div>
       ) : error ? (
-        <ApiErrorBanner message={error} onRetry={() => void loadTickets()} />
+        <ApiErrorBanner message={error} onRetry={() => void loadTickets(appliedFilters)} />
       ) : tickets.length === 0 ? (
         <EmptyState
           title="No support tickets found"
-          description="Need help with an order, live chat, appointment, or UU PDP data rights request? Open a ticket anytime."
+          description={
+            activeCount > 0
+              ? 'No support tickets match the selected category and status filters.'
+              : 'Need help with an order, live chat, appointment, or UU PDP data rights request? Open a ticket anytime.'
+          }
           action={
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-            >
-              Create Your First Ticket
-            </button>
+            activeCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Clear Filters
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Create Your First Ticket
+              </button>
+            )
           }
         />
       ) : (
@@ -322,7 +436,7 @@ function SupportTicketsContent() {
                 <Link
                   href={`/account/tickets/${t.id}`}
                   data-testid={`ticket-card-${t.ticketRef}`}
-                  className="block rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card transition-colors duration-micro hover:border-cf-navy sm:p-5"
+                  className="block rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card no-underline transition-colors duration-micro hover:border-cf-navy hover:no-underline sm:p-5"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
@@ -330,7 +444,7 @@ function SupportTicketsContent() {
                         <span className="font-mono text-xs font-semibold text-cf-navy tabular-nums">
                           {t.ticketRef}
                         </span>
-                        <span className="rounded-pill bg-white px-2.5 py-0.5 text-[11px] font-semibold text-cf-muted border border-cf-border">
+                        <span className="rounded-pill border border-cf-border bg-white px-2.5 py-0.5 text-[11px] font-semibold text-cf-muted">
                           {formatTicketCategory(t.category)}
                         </span>
                         <span
@@ -374,7 +488,7 @@ function SupportTicketsContent() {
         </ul>
       )}
 
-      {/* New Support Ticket Modal */}
+      {/* Enlarged New Support Ticket Modal (max-w-3xl, spacious fields, Escape close) */}
       {createOpen ? (
         <div
           role="dialog"
@@ -382,13 +496,16 @@ function SupportTicketsContent() {
           aria-labelledby="create-ticket-title"
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 backdrop-blur-[2px]"
         >
-          <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-lg border border-cf-border-strong bg-cf-surface p-5 shadow-modal sm:p-6">
+          <div
+            data-testid="create-ticket-modal"
+            className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-lg border border-cf-border-strong bg-cf-surface p-6 shadow-modal sm:p-8"
+          >
             <div className="flex items-start justify-between gap-3">
               <div>
-                <h2 id="create-ticket-title" className="font-display text-lg font-bold text-cf-ink">
+                <h2 id="create-ticket-title" className="font-display text-xl font-bold text-cf-ink">
                   New Support Ticket
                 </h2>
-                <p className="mt-0.5 text-xs text-cf-muted">
+                <p className="mt-1 text-sm text-cf-muted">
                   Describe your issue clearly and attach up to 3 optional evidence images (.webp
                   conversion applied automatically).
                 </p>
@@ -397,66 +514,70 @@ function SupportTicketsContent() {
                 type="button"
                 aria-label="Close modal"
                 onClick={resetModal}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-full text-cf-muted hover:bg-cf-cyan hover:text-cf-navy"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full text-cf-muted hover:bg-cf-cyan hover:text-cf-navy"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
 
-            <form onSubmit={handleValidateAndOpenConfirm} className="mt-4 space-y-4">
-              <div>
-                <label
-                  htmlFor="ticket-category"
-                  className="block text-xs font-semibold text-cf-ink"
-                >
-                  Category
-                </label>
-                <select
-                  id="ticket-category"
-                  data-testid="ticket-category-select"
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value as TicketCategory)}
-                  className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                >
-                  {TICKET_CATEGORY_OPTIONS.map((opt) => (
-                    <option key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-                {isUuPdpSelected ? (
-                  <div
-                    role="note"
-                    data-testid="uupdp-sla-notice"
-                    className="mt-2 flex items-start gap-2 rounded-md border border-[#F5C690] bg-cf-apricot/40 px-3 py-2 text-xs text-cf-umber"
+            <form onSubmit={handleValidateAndOpenConfirm} className="mt-5 space-y-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="ticket-category"
+                    className="block text-xs font-semibold text-cf-ink"
                   >
-                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>
-                      <strong>UU PDP Pasal 40–41 (3x24h SLA):</strong> Privacy and data rights
-                      requests automatically receive a 72-hour response deadline and alert Clinic
-                      Fourteens compliance managers immediately.
-                    </span>
-                  </div>
-                ) : null}
+                    Category
+                  </label>
+                  <select
+                    ref={categorySelectRef}
+                    id="ticket-category"
+                    data-testid="ticket-category-select"
+                    value={category}
+                    onChange={(e) => setCategory(e.target.value as TicketCategory)}
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  >
+                    {TICKET_CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="ticket-linked-ref"
+                    className="block text-xs font-semibold text-cf-ink"
+                  >
+                    Linked Reference ID <span className="font-normal text-cf-muted">(optional)</span>
+                  </label>
+                  <input
+                    id="ticket-linked-ref"
+                    type="text"
+                    maxLength={64}
+                    value={linkedRefId}
+                    onChange={(e) => setLinkedRefId(e.target.value)}
+                    placeholder="e.g. ORD-..., APT-..., or session ref"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 font-mono text-sm text-cf-ink placeholder:font-sans placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
               </div>
 
-              <div>
-                <label
-                  htmlFor="ticket-linked-ref"
-                  className="block text-xs font-semibold text-cf-ink"
+              {isUuPdpSelected ? (
+                <div
+                  role="note"
+                  data-testid="uupdp-sla-notice"
+                  className="flex items-start gap-2 rounded-md border border-[#F5C690] bg-cf-apricot/40 px-4 py-3 text-xs text-cf-umber"
                 >
-                  Linked Reference ID <span className="font-normal text-cf-muted">(optional)</span>
-                </label>
-                <input
-                  id="ticket-linked-ref"
-                  type="text"
-                  maxLength={64}
-                  value={linkedRefId}
-                  onChange={(e) => setLinkedRefId(e.target.value)}
-                  placeholder="e.g. ORD-..., APT-..., or session ref"
-                  className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-xs text-cf-ink placeholder:font-sans placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                />
-              </div>
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>
+                    <strong>UU PDP Pasal 40–41 (3x24h SLA):</strong> Privacy and data rights
+                    requests automatically receive a 72-hour response deadline and alert Clinic
+                    Fourteens compliance managers immediately.
+                  </span>
+                </div>
+              ) : null}
 
               <div>
                 <label htmlFor="ticket-subject" className="block text-xs font-semibold text-cf-ink">
@@ -472,7 +593,7 @@ function SupportTicketsContent() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   placeholder="Brief summary (5–120 characters)"
-                  className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
                 />
               </div>
 
@@ -487,13 +608,13 @@ function SupportTicketsContent() {
                   id="ticket-description"
                   data-testid="ticket-description-input"
                   required
-                  rows={4}
+                  rows={7}
                   minLength={20}
                   maxLength={2000}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Provide full details so our team can help quickly (20–2000 characters)"
-                  className="mt-1 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm leading-relaxed text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
                 />
                 <p className="mt-1 text-right font-mono text-[11px] text-cf-muted tabular-nums">
                   {description.length}/2000
@@ -509,7 +630,7 @@ function SupportTicketsContent() {
                     type="button"
                     disabled={evidenceFiles.length >= MAX_FILES}
                     onClick={() => fileInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:opacity-50"
+                    className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:opacity-50"
                   >
                     <ImagePlus className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Add Image</span>
@@ -529,7 +650,7 @@ function SupportTicketsContent() {
                 </p>
 
                 {evidenceFiles.length > 0 ? (
-                  <ul className="mt-2 grid grid-cols-3 gap-2">
+                  <ul className="mt-2.5 grid grid-cols-3 gap-3">
                     {evidenceFiles.map((item, idx) => (
                       <li
                         key={item.previewUrl}
@@ -538,7 +659,7 @@ function SupportTicketsContent() {
                         <img
                           src={item.previewUrl}
                           alt={`Selected evidence ${idx + 1}`}
-                          className="h-20 w-full rounded object-cover"
+                          className="h-24 w-full rounded object-cover"
                         />
                         <button
                           type="button"
@@ -556,18 +677,18 @@ function SupportTicketsContent() {
 
               {formError ? <ValidationErrorBanner message={formError} /> : null}
 
-              <div className="flex flex-wrap justify-end gap-2 pt-2">
+              <div className="flex flex-wrap justify-end gap-2.5 border-t border-cf-border pt-4">
                 <button
                   type="button"
                   onClick={resetModal}
-                  className="rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-ink hover:bg-cf-cyan/50"
+                  className="rounded-pill border border-cf-border-strong bg-white px-5 py-2 text-xs font-semibold text-cf-ink hover:bg-cf-cyan/50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   data-testid="ticket-submit-btn"
-                  className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                  className="rounded-pill bg-cf-sky px-6 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
                 >
                   Review &amp; Submit Ticket
                 </button>

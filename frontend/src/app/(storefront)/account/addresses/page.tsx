@@ -1,7 +1,23 @@
 'use client';
 
-import { INDONESIA_BOUNDS, indonesianPhoneSchema } from '@clinic-fourteens/shared';
-import { CheckCircle2, MapPin, Pencil, Plus, Star, Trash2 } from 'lucide-react';
+import {
+  INDONESIA_BOUNDS,
+  addressStep1Schema,
+  addressStep2Schema,
+  addressStep3Schema,
+  recipientPhoneStrictSchema,
+} from '@clinic-fourteens/shared';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  MapPin,
+  Pencil,
+  Plus,
+  Star,
+  Trash2,
+} from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
@@ -14,11 +30,18 @@ import {
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
 import { apiRequest, type UserAddressItem } from '@/lib/auth-api';
+import type { ReverseGeocodeResult } from './_components/AddressLeafletMap';
 
 const AddressLeafletMap = dynamic(() => import('./_components/AddressLeafletMap'), {
   ssr: false,
   loading: () => <LoadingSkeleton heightClass="h-56 sm:h-64" label="Loading Indonesia map" />,
 });
+
+const ADDRESS_STEPS = [
+  { number: 1, title: 'Recipient', subtitle: 'Label, name & phone' },
+  { number: 2, title: 'Area', subtitle: 'Province to postal code' },
+  { number: 3, title: 'Pinpoint', subtitle: 'Map, street & notes' },
+] as const;
 
 interface AddressFormState {
   label: string;
@@ -59,14 +82,15 @@ export default function AccountAddressesPage() {
 
   const [addresses, setAddresses] = useState<UserAddressItem[]>([]);
   const [formOpen, setFormOpen] = useState(false);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<AddressFormState>(DEFAULT_FORM);
 
   const [confirmSaveOpen, setConfirmSaveOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [settingDefaultId, setSettingDefaultId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<UserAddressItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [promoteTarget, setPromoteTarget] = useState<UserAddressItem | null>(null);
 
   const loadAddresses = useCallback(async () => {
     setLoading(true);
@@ -93,6 +117,7 @@ export default function AccountAddressesPage() {
 
   const openCreateForm = () => {
     setEditingId(null);
+    setStep(1);
     setForm({ ...DEFAULT_FORM, isPrimary: addresses.length === 0 });
     setValidationError('');
     setSuccessMsg('');
@@ -101,10 +126,11 @@ export default function AccountAddressesPage() {
 
   const openEditForm = (addr: UserAddressItem) => {
     setEditingId(addr.id);
+    setStep(1);
     setForm({
       label: addr.label,
       recipientName: addr.recipientName,
-      recipientPhone: addr.recipientPhone,
+      recipientPhone: addr.recipientPhone.replace(/[^0-9]/g, ''),
       province: addr.province,
       city: addr.city,
       district: addr.district,
@@ -120,51 +146,81 @@ export default function AccountAddressesPage() {
     setFormOpen(true);
   };
 
+  const validateCurrentStep = (targetStep: 1 | 2 | 3): boolean => {
+    setValidationError('');
+    if (targetStep === 1) {
+      const check = addressStep1Schema.safeParse({
+        label: form.label,
+        recipientName: form.recipientName,
+        recipientPhone: form.recipientPhone,
+      });
+      if (!check.success) {
+        setValidationError(check.error.issues[0]?.message ?? 'Check recipient details.');
+        return false;
+      }
+      return true;
+    }
+    if (targetStep === 2) {
+      const check = addressStep2Schema.safeParse({
+        province: form.province,
+        city: form.city,
+        district: form.district,
+        postalCode: form.postalCode,
+      });
+      if (!check.success) {
+        setValidationError(check.error.issues[0]?.message ?? 'Check area details.');
+        return false;
+      }
+      return true;
+    }
+    const check = addressStep3Schema.safeParse({
+      streetAddress: form.streetAddress,
+      latitude: Number(form.latitude),
+      longitude: Number(form.longitude),
+      courierNotes: form.courierNotes,
+    });
+    if (!check.success) {
+      setValidationError(
+        check.error.issues[0]?.message ??
+          `Coordinates must fall within Indonesia bounds (${INDONESIA_BOUNDS.LAT_MIN}..${INDONESIA_BOUNDS.LAT_MAX}, ${INDONESIA_BOUNDS.LNG_MIN}..${INDONESIA_BOUNDS.LNG_MAX}).`,
+      );
+      return false;
+    }
+    return true;
+  };
+
+  const handleNextStep = () => {
+    if (!validateCurrentStep(step)) return;
+    setStep((prev) => (prev < 3 ? ((prev + 1) as 1 | 2 | 3) : 3));
+  };
+
+  const handleBackStep = () => {
+    setValidationError('');
+    setStep((prev) => (prev > 1 ? ((prev - 1) as 1 | 2 | 3) : 1));
+  };
+
   const handlePrepareSave = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setValidationError('');
+    if (step < 3) {
+      handleNextStep();
+      return;
+    }
     setSuccessMsg('');
-
-    if (!form.label.trim() || form.label.trim().length > 40) {
-      setValidationError('Address label must be between 1 and 40 characters.');
+    if (!validateCurrentStep(1)) {
+      setStep(1);
       return;
     }
-    if (form.recipientName.trim().length < 2) {
-      setValidationError('Recipient name must be at least 2 characters.');
+    if (!validateCurrentStep(2)) {
+      setStep(2);
       return;
     }
-    if (!indonesianPhoneSchema.safeParse(form.recipientPhone).success) {
-      setValidationError('Enter a valid Indonesian recipient phone number (+62 or 08).');
-      return;
-    }
-    if (!/^[0-9]{5}$/.test(form.postalCode.trim())) {
-      setValidationError('Postal code must be exactly 5 digits.');
-      return;
-    }
-    if (form.streetAddress.trim().length < 10 || form.streetAddress.trim().length > 300) {
-      setValidationError('Street address must be between 10 and 300 characters.');
-      return;
-    }
-    if (
-      form.latitude < INDONESIA_BOUNDS.LAT_MIN ||
-      form.latitude > INDONESIA_BOUNDS.LAT_MAX ||
-      form.longitude < INDONESIA_BOUNDS.LNG_MIN ||
-      form.longitude > INDONESIA_BOUNDS.LNG_MAX
-    ) {
-      setValidationError('Coordinates must fall within Indonesia bounds (-11.0..6.2, 95.0..141.0).');
-      return;
-    }
-    if (form.courierNotes.length > 200) {
-      setValidationError('Courier notes must be 200 characters or fewer.');
-      return;
-    }
-
+    if (!validateCurrentStep(3)) return;
     setConfirmSaveOpen(true);
   };
 
   const handleCommitSave = async () => {
     setSaving(true);
-    const phoneParsed = indonesianPhoneSchema.safeParse(form.recipientPhone);
+    const phoneParsed = recipientPhoneStrictSchema.safeParse(form.recipientPhone);
     const payload = {
       label: form.label.trim(),
       recipientName: form.recipientName.trim(),
@@ -199,6 +255,7 @@ export default function AccountAddressesPage() {
 
     setFormOpen(false);
     setEditingId(null);
+    setStep(1);
     setSuccessMsg(editingId ? 'Address updated.' : 'Address saved.');
     await loadAddresses();
   };
@@ -219,21 +276,34 @@ export default function AccountAddressesPage() {
     await loadAddresses();
   };
 
-  const handleCommitPromote = async () => {
-    if (!promoteTarget) return;
-    setSaving(true);
-    const res = await apiRequest(`/api/account/addresses/${promoteTarget.id}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ isPrimary: true }),
-    });
-    setSaving(false);
-    setPromoteTarget(null);
+  const handleSetDefault = async (addr: UserAddressItem) => {
+    setSettingDefaultId(addr.id);
+    setValidationError('');
+    setSuccessMsg('');
+    const res = await apiRequest<{ address: UserAddressItem }>(
+      `/api/account/addresses/${addr.id}/default`,
+      { method: 'PATCH' },
+    );
+    setSettingDefaultId(null);
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not set primary address.');
+      setValidationError(res.message ?? 'Could not update default address.');
       return;
     }
-    setSuccessMsg('Primary delivery address updated.');
-    await loadAddresses();
+    setAddresses((prev) =>
+      prev.map((item) => ({ ...item, isPrimary: item.id === addr.id })),
+    );
+    setSuccessMsg(`"${addr.label}" is now your default delivery address.`);
+  };
+
+  const handleReverseGeocode = (result: ReverseGeocodeResult) => {
+    setForm((prev) => ({
+      ...prev,
+      province: result.province ?? prev.province,
+      city: result.city ?? prev.city,
+      district: result.district ?? prev.district,
+      postalCode: result.postalCode ?? prev.postalCode,
+      streetAddress: result.streetAddress ?? prev.streetAddress,
+    }));
   };
 
   if (loading) {
@@ -270,7 +340,8 @@ export default function AccountAddressesPage() {
         <div>
           <h2 className="font-display text-lg font-bold text-cf-ink">Delivery Addresses</h2>
           <p className="text-xs text-cf-muted">
-            Save primary and secondary Indonesian addresses with map pinpoints and courier notes.
+            Save Indonesian delivery addresses with real OpenStreetMap pinpoints and quick default
+            switching.
           </p>
         </div>
         {!formOpen ? (
@@ -299,216 +370,321 @@ export default function AccountAddressesPage() {
 
       {formOpen ? (
         <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card sm:p-6">
-          <h3 className="font-display text-base font-semibold text-cf-ink">
-            {editingId ? 'Edit Address' : 'New Delivery Address'}
-          </h3>
-          <form className="mt-4 space-y-4" onSubmit={handlePrepareSave} noValidate>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-              <div>
-                <label htmlFor="addr-label" className="block text-xs font-semibold text-cf-ink">
-                  Label
-                </label>
-                <input
-                  id="addr-label"
-                  type="text"
-                  maxLength={40}
-                  value={form.label}
-                  onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
-                  placeholder="Home / Office"
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                />
-              </div>
-              <div>
-                <label htmlFor="addr-recipient" className="block text-xs font-semibold text-cf-ink">
-                  Recipient name
-                </label>
-                <input
-                  id="addr-recipient"
-                  type="text"
-                  value={form.recipientName}
-                  onChange={(e) => setForm((f) => ({ ...f, recipientName: e.target.value }))}
-                  placeholder="Full name"
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                />
-              </div>
-              <div>
-                <label htmlFor="addr-phone" className="block text-xs font-semibold text-cf-ink">
-                  Recipient phone
-                </label>
-                <input
-                  id="addr-phone"
-                  type="tel"
-                  value={form.recipientPhone}
-                  onChange={(e) => setForm((f) => ({ ...f, recipientPhone: e.target.value }))}
-                  placeholder="081234567890"
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                />
-              </div>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-display text-base font-semibold text-cf-ink">
+              {editingId ? 'Edit Address' : 'New Delivery Address'}
+            </h3>
+            <span className="font-mono text-xs font-semibold text-cf-muted tabular-nums">
+              Step {step} of 3
+            </span>
+          </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div>
-                <label htmlFor="addr-province" className="block text-xs font-semibold text-cf-ink">
-                  Province
-                </label>
-                <input
-                  id="addr-province"
-                  type="text"
-                  value={form.province}
-                  onChange={(e) => setForm((f) => ({ ...f, province: e.target.value }))}
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="addr-city" className="block text-xs font-semibold text-cf-ink">
-                  City / Regency
-                </label>
-                <input
-                  id="addr-city"
-                  type="text"
-                  value={form.city}
-                  onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="addr-district" className="block text-xs font-semibold text-cf-ink">
-                  District
-                </label>
-                <input
-                  id="addr-district"
-                  type="text"
-                  value={form.district}
-                  onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))}
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none"
-                />
-              </div>
-              <div>
-                <label htmlFor="addr-postal" className="block text-xs font-semibold text-cf-ink">
-                  Postal code
-                </label>
-                <input
-                  id="addr-postal"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={5}
-                  value={form.postalCode}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      postalCode: e.target.value.replace(/[^0-9]/g, '').slice(0, 5),
-                    }))
-                  }
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none"
-                />
-              </div>
-            </div>
+          {/* 3-stage accessible progress bar */}
+          <ol
+            aria-label="Address form steps"
+            data-testid="address-progress-bar"
+            className="mt-4 grid grid-cols-3 gap-2"
+          >
+            {ADDRESS_STEPS.map((s) => {
+              const done = s.number < step;
+              const current = s.number === step;
+              return (
+                <li
+                  key={s.number}
+                  aria-current={current ? 'step' : undefined}
+                  data-testid={`address-step-${s.number}`}
+                  data-state={current ? 'current' : done ? 'done' : 'upcoming'}
+                  className={`flex items-center gap-2 rounded-md border px-2.5 py-2 text-xs transition-colors duration-micro sm:px-3 ${
+                    current
+                      ? 'border-cf-navy bg-cf-sky text-cf-navy font-semibold'
+                      : done
+                        ? 'border-[#86EFAC] bg-[#DCFCE7] text-[#14532D] font-semibold'
+                        : 'border-cf-border bg-white text-cf-muted'
+                  }`}
+                >
+                  <span
+                    className={`inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full font-mono text-[10px] font-bold ${
+                      current
+                        ? 'bg-cf-navy text-white'
+                        : done
+                          ? 'bg-[#15803D] text-white'
+                          : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {done ? <Check className="h-3 w-3" aria-hidden="true" /> : s.number}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="truncate leading-tight">{s.title}</p>
+                    <p className="hidden truncate text-[10px] font-normal opacity-80 sm:block">
+                      {s.subtitle}
+                    </p>
+                  </div>
+                </li>
+              );
+            })}
+          </ol>
 
-            <div>
-              <label htmlFor="addr-street" className="block text-xs font-semibold text-cf-ink">
-                Full street address
-              </label>
-              <textarea
-                id="addr-street"
-                rows={2}
-                maxLength={300}
-                value={form.streetAddress}
-                onChange={(e) => setForm((f) => ({ ...f, streetAddress: e.target.value }))}
-                placeholder="Street name, house/building number, RT/RW"
-                className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-              />
-            </div>
-
-            <div>
-              <p className="mb-1.5 text-xs font-semibold text-cf-ink">
-                Delivery Pinpoint (OpenStreetMap)
-              </p>
-              <AddressLeafletMap
-                latitude={form.latitude}
-                longitude={form.longitude}
-                onChange={({ latitude, longitude }) =>
-                  setForm((f) => ({ ...f, latitude, longitude }))
-                }
-              />
-            </div>
-
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="addr-lat" className="block text-xs font-semibold text-cf-ink">
-                  Latitude (-11.0 to 6.2)
-                </label>
-                <input
-                  id="addr-lat"
-                  type="number"
-                  step="0.000001"
-                  value={form.latitude}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, latitude: Number(e.target.value) || 0 }))
-                  }
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none"
-                />
+          <form className="mt-5 space-y-4" onSubmit={handlePrepareSave} noValidate>
+            {step === 1 ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="addr-label" className="block text-xs font-semibold text-cf-ink">
+                    Label
+                  </label>
+                  <input
+                    id="addr-label"
+                    type="text"
+                    maxLength={40}
+                    value={form.label}
+                    onChange={(e) => setForm((f) => ({ ...f, label: e.target.value }))}
+                    placeholder="Home / Office"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="addr-recipient" className="block text-xs font-semibold text-cf-ink">
+                    Recipient name
+                  </label>
+                  <input
+                    id="addr-recipient"
+                    type="text"
+                    maxLength={100}
+                    value={form.recipientName}
+                    onChange={(e) => setForm((f) => ({ ...f, recipientName: e.target.value }))}
+                    placeholder="Full name"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="addr-phone" className="block text-xs font-semibold text-cf-ink">
+                    Recipient phone
+                  </label>
+                  <input
+                    id="addr-phone"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={16}
+                    value={form.recipientPhone}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        recipientPhone: e.target.value.replace(/[^0-9]/g, ''),
+                      }))
+                    }
+                    placeholder="081234567890"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
               </div>
-              <div>
-                <label htmlFor="addr-lng" className="block text-xs font-semibold text-cf-ink">
-                  Longitude (95.0 to 141.0)
-                </label>
-                <input
-                  id="addr-lng"
-                  type="number"
-                  step="0.000001"
-                  value={form.longitude}
-                  onChange={(e) =>
-                    setForm((f) => ({ ...f, longitude: Number(e.target.value) || 0 }))
-                  }
-                  className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none"
-                />
+            ) : null}
+
+            {step === 2 ? (
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div>
+                  <label htmlFor="addr-province" className="block text-xs font-semibold text-cf-ink">
+                    Province
+                  </label>
+                  <input
+                    id="addr-province"
+                    type="text"
+                    maxLength={80}
+                    value={form.province}
+                    onChange={(e) => setForm((f) => ({ ...f, province: e.target.value }))}
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="addr-city" className="block text-xs font-semibold text-cf-ink">
+                    City / Regency
+                  </label>
+                  <input
+                    id="addr-city"
+                    type="text"
+                    maxLength={80}
+                    value={form.city}
+                    onChange={(e) => setForm((f) => ({ ...f, city: e.target.value }))}
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="addr-district" className="block text-xs font-semibold text-cf-ink">
+                    District
+                  </label>
+                  <input
+                    id="addr-district"
+                    type="text"
+                    maxLength={80}
+                    value={form.district}
+                    onChange={(e) => setForm((f) => ({ ...f, district: e.target.value }))}
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="addr-postal" className="block text-xs font-semibold text-cf-ink">
+                    Postal code
+                  </label>
+                  <input
+                    id="addr-postal"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={5}
+                    value={form.postalCode}
+                    onChange={(e) =>
+                      setForm((f) => ({
+                        ...f,
+                        postalCode: e.target.value.replace(/[^0-9]/g, '').slice(0, 5),
+                      }))
+                    }
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
               </div>
-            </div>
+            ) : null}
 
-            <div>
-              <label htmlFor="addr-notes" className="block text-xs font-semibold text-cf-ink">
-                Courier notes (gate color, landmark)
-              </label>
-              <input
-                id="addr-notes"
-                type="text"
-                maxLength={200}
-                value={form.courierNotes}
-                onChange={(e) => setForm((f) => ({ ...f, courierNotes: e.target.value }))}
-                placeholder="White gate beside the corner bakery"
-                className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none"
-              />
-            </div>
+            {step === 3 ? (
+              <div className="space-y-4">
+                <div>
+                  <p className="mb-1.5 text-xs font-semibold text-cf-ink">
+                    Delivery Pinpoint (OpenStreetMap)
+                  </p>
+                  <AddressLeafletMap
+                    latitude={form.latitude}
+                    longitude={form.longitude}
+                    onChange={({ latitude, longitude }) =>
+                      setForm((f) => ({ ...f, latitude, longitude }))
+                    }
+                    onReverseGeocode={handleReverseGeocode}
+                  />
+                </div>
 
-            <label className="flex items-center gap-2 text-xs font-medium text-cf-ink">
-              <input
-                id="addr-primary"
-                type="checkbox"
-                checked={form.isPrimary}
-                onChange={(e) => setForm((f) => ({ ...f, isPrimary: e.target.checked }))}
-                className="h-4 w-4 accent-[#0F2942]"
-              />
-              <span>Set as primary delivery address</span>
-            </label>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="addr-lat" className="block text-xs font-semibold text-cf-ink">
+                      Latitude (-11.0 to 6.2)
+                    </label>
+                    <input
+                      id="addr-lat"
+                      type="text"
+                      inputMode="decimal"
+                      value={String(form.latitude)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.-]/g, '');
+                        const parsed = Number(raw);
+                        if (Number.isFinite(parsed)) {
+                          setForm((f) => ({ ...f, latitude: parsed }));
+                        }
+                      }}
+                      className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="addr-lng" className="block text-xs font-semibold text-cf-ink">
+                      Longitude (95.0 to 141.0)
+                    </label>
+                    <input
+                      id="addr-lng"
+                      type="text"
+                      inputMode="decimal"
+                      value={String(form.longitude)}
+                      onChange={(e) => {
+                        const raw = e.target.value.replace(/[^0-9.-]/g, '');
+                        const parsed = Number(raw);
+                        if (Number.isFinite(parsed)) {
+                          setForm((f) => ({ ...f, longitude: parsed }));
+                        }
+                      }}
+                      className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 font-mono text-sm text-cf-ink tabular-nums focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                    />
+                  </div>
+                </div>
 
-            <div className="flex flex-wrap justify-end gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setFormOpen(false);
-                  setEditingId(null);
-                  setValidationError('');
-                }}
-                className="rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-ink hover:bg-cf-cyan/40"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-              >
-                {editingId ? 'Update Address' : 'Save Address'}
-              </button>
+                <div>
+                  <label htmlFor="addr-street" className="block text-xs font-semibold text-cf-ink">
+                    Full street address
+                  </label>
+                  <textarea
+                    id="addr-street"
+                    rows={3}
+                    maxLength={300}
+                    value={form.streetAddress}
+                    onChange={(e) => setForm((f) => ({ ...f, streetAddress: e.target.value }))}
+                    placeholder="Street name, house/building number, RT/RW"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="addr-notes" className="block text-xs font-semibold text-cf-ink">
+                    Courier notes <span className="font-normal text-cf-muted">(optional)</span>
+                  </label>
+                  <input
+                    id="addr-notes"
+                    type="text"
+                    maxLength={200}
+                    value={form.courierNotes}
+                    onChange={(e) => setForm((f) => ({ ...f, courierNotes: e.target.value }))}
+                    placeholder="White gate beside the corner bakery"
+                    className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3 py-2 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                  />
+                </div>
+
+                <label className="flex items-center gap-2 text-xs font-medium text-cf-ink">
+                  <input
+                    id="addr-primary"
+                    type="checkbox"
+                    checked={form.isPrimary}
+                    onChange={(e) => setForm((f) => ({ ...f, isPrimary: e.target.checked }))}
+                    className="h-4 w-4 accent-[#0F2942]"
+                  />
+                  <span>Set as default delivery address</span>
+                </label>
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-cf-border pt-3">
+              <div className="flex items-center gap-2">
+                {step > 1 ? (
+                  <button
+                    type="button"
+                    onClick={handleBackStep}
+                    className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-ink hover:bg-cf-cyan/40"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Back</span>
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormOpen(false);
+                    setEditingId(null);
+                    setStep(1);
+                    setValidationError('');
+                  }}
+                  className="rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-muted hover:text-cf-ink"
+                >
+                  Cancel
+                </button>
+              </div>
+
+              {step < 3 ? (
+                <button
+                  type="button"
+                  data-testid="address-next-btn"
+                  onClick={handleNextStep}
+                  className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                >
+                  <span>Next</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="submit"
+                  className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                >
+                  {editingId ? 'Update Address' : 'Save Address'}
+                </button>
+              )}
             </div>
           </form>
         </section>
@@ -518,7 +694,7 @@ export default function AccountAddressesPage() {
         <EmptyState
           icon={<MapPin className="h-5 w-5" aria-hidden="true" />}
           title="No saved addresses yet"
-          description="Add a primary Indonesian delivery address with a map pinpoint for fast pharmacy checkout."
+          description="Add a default Indonesian delivery address with a map pinpoint for fast pharmacy checkout."
           action={
             <button
               type="button"
@@ -534,6 +710,7 @@ export default function AccountAddressesPage() {
           {addresses.map((addr) => (
             <article
               key={addr.id}
+              data-testid={`address-card-${addr.id}`}
               className={`rounded-lg border p-5 shadow-card ${
                 addr.isPrimary
                   ? 'border-cf-navy/30 bg-cf-cyan/30'
@@ -544,9 +721,12 @@ export default function AccountAddressesPage() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="font-display text-sm font-bold text-cf-ink">{addr.label}</h3>
                   {addr.isPrimary ? (
-                    <span className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-2 py-0.5 text-[11px] font-semibold text-cf-navy">
+                    <span
+                      data-testid="address-default-badge"
+                      className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-2 py-0.5 text-[11px] font-semibold text-cf-navy"
+                    >
                       <Star className="h-3 w-3" aria-hidden="true" />
-                      Primary
+                      Default
                     </span>
                   ) : null}
                 </div>
@@ -589,10 +769,11 @@ export default function AccountAddressesPage() {
               {!addr.isPrimary ? (
                 <button
                   type="button"
-                  onClick={() => setPromoteTarget(addr)}
-                  className="mt-3 rounded-pill border border-cf-border-strong bg-white px-3 py-1 text-[11px] font-semibold text-cf-navy hover:bg-cf-sky/50"
+                  disabled={settingDefaultId === addr.id}
+                  onClick={() => void handleSetDefault(addr)}
+                  className="mt-3 rounded-pill border border-cf-border-strong bg-white px-3 py-1 text-[11px] font-semibold text-cf-navy hover:bg-cf-sky/50 disabled:opacity-60"
                 >
-                  Set as Primary
+                  {settingDefaultId === addr.id ? 'Updating...' : 'Set as default'}
                 </button>
               ) : null}
             </article>
@@ -609,7 +790,7 @@ export default function AccountAddressesPage() {
           `Label: ${form.label.trim()}`,
           `Recipient: ${form.recipientName.trim()} (${form.recipientPhone.trim()})`,
           `Coordinates: ${Number(form.latitude).toFixed(5)}, ${Number(form.longitude).toFixed(5)}`,
-          ...(form.isPrimary ? ['Will become your primary delivery address'] : []),
+          ...(form.isPrimary ? ['Will become your default delivery address'] : []),
         ]}
         confirmLabel={editingId ? 'Update Address' : 'Save Address'}
         loading={saving}
@@ -618,23 +799,12 @@ export default function AccountAddressesPage() {
       />
 
       <CrudConfirmModal
-        open={promoteTarget !== null}
-        mode="routine"
-        title="Change primary address?"
-        description={`"${promoteTarget?.label ?? ''}" will become your primary delivery address and replace the current primary selection.`}
-        confirmLabel="Set Primary"
-        loading={saving}
-        onConfirm={handleCommitPromote}
-        onCancel={() => setPromoteTarget(null)}
-      />
-
-      <CrudConfirmModal
         open={deleteTarget !== null}
         mode="destructive"
         title="Delete this address?"
         description={
           deleteTarget?.isPrimary
-            ? `"${deleteTarget.label}" is your primary address. If deleted, your next saved address will be promoted automatically.`
+            ? `"${deleteTarget.label}" is your default address. If deleted, your next saved address will be promoted automatically.`
             : `Are you sure you want to remove "${deleteTarget?.label ?? ''}"?`
         }
         confirmLabel="Delete Address"

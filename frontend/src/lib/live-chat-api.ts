@@ -20,6 +20,11 @@ export interface LiveChatSessionSummary {
   finalFeeIdr?: string;
   discountSource?: string;
   status: string;
+  unreadCount?: number;
+  readStatus?: 'READ' | 'UNREAD';
+  lastMessageAt?: string | null;
+  lastMessageReadAt?: string | null;
+  lastMessagePreview?: string | null;
   startedAt: string | null;
   consultEndAt: string | null;
   closedAt: string | null;

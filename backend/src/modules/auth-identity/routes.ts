@@ -4,9 +4,11 @@ import {
   POLICY_VERSION_UUPDP,
   WALLET_PROVIDERS,
   indonesianPhoneSchema,
+  indonesianPostalCodeSchema,
   maskIndonesianPhone,
   otpCodeSchema,
   pinSchema,
+  recipientNameSchema,
   strongPasswordSchema,
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -157,12 +159,12 @@ const updateProfileBodySchema = z
 const addressCreateBodySchema = z
   .object({
     label: z.string().trim().min(1).max(40),
-    recipientName: z.string().trim().min(2).max(100),
+    recipientName: recipientNameSchema,
     recipientPhone: indonesianPhoneSchema,
     province: z.string().trim().min(2).max(80),
     city: z.string().trim().min(2).max(80),
     district: z.string().trim().min(2).max(80),
-    postalCode: z.string().trim().regex(/^[0-9]{5}$/, 'Postal code must be 5 digits'),
+    postalCode: indonesianPostalCodeSchema,
     streetAddress: z.string().trim().min(10).max(300),
     latitude: z.number().min(INDONESIA_BOUNDS.LAT_MIN).max(INDONESIA_BOUNDS.LAT_MAX),
     longitude: z.number().min(INDONESIA_BOUNDS.LNG_MIN).max(INDONESIA_BOUNDS.LNG_MAX),
@@ -1561,6 +1563,56 @@ export async function authIdentityRoutes(app: FastifyInstance) {
           d.courierNotes || null,
           d.isPrimary ?? null,
         ],
+      );
+      updatedRow = res.rows[0] ?? null;
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+
+    if (!updatedRow) return sendUniformNotFound(reply);
+    return reply.code(200).send({ address: serializeAddress(updatedRow) });
+  });
+
+  app.patch('/api/account/addresses/:id/default', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    if (!checkCsrf(req, reply)) return;
+    const ctx = await requireAuth(req, reply);
+    if (!ctx) return;
+
+    const parsedId = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!parsedId.success) return sendUniformNotFound(reply);
+
+    const client = await pool.connect();
+    let updatedRow: AddressDbRow | null = null;
+    try {
+      await client.query('BEGIN');
+      // Lock user row first to serialize concurrent default-address swaps per account
+      await client.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [ctx.userId]);
+      const target = await client.query<{ id: string }>(
+        `SELECT id FROM user_addresses WHERE id = $1 AND user_id = $2 LIMIT 1 FOR UPDATE`,
+        [parsedId.data, ctx.userId],
+      );
+      if (!target.rows[0]) {
+        await client.query('ROLLBACK');
+        return sendUniformNotFound(reply);
+      }
+
+      await client.query(
+        `UPDATE user_addresses SET is_primary = false, updated_at = now()
+         WHERE user_id = $1 AND is_primary = true AND id <> $2`,
+        [ctx.userId, parsedId.data],
+      );
+      const res = await client.query<AddressDbRow>(
+        `UPDATE user_addresses SET is_primary = true, updated_at = now()
+         WHERE id = $1 AND user_id = $2
+         RETURNING id, label, recipient_name, recipient_phone, province, city, district,
+                   postal_code, street_address, latitude, longitude, courier_notes,
+                   is_primary, created_at, updated_at`,
+        [parsedId.data, ctx.userId],
       );
       updatedRow = res.rows[0] ?? null;
       await client.query('COMMIT');

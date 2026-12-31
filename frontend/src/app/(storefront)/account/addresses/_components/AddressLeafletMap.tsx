@@ -3,7 +3,7 @@
 import 'leaflet/dist/leaflet.css';
 import L from 'leaflet';
 import { INDONESIA_BOUNDS } from '@clinic-fourteens/shared';
-import { MapPin, WifiOff } from 'lucide-react';
+import { Loader2, LocateFixed, MapPin, WifiOff } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 function clampIndonesia(lat: number, lng: number): { lat: number; lng: number } {
@@ -13,16 +13,26 @@ function clampIndonesia(lat: number, lng: number): { lat: number; lng: number } 
   };
 }
 
+export interface ReverseGeocodeResult {
+  province?: string;
+  city?: string;
+  district?: string;
+  postalCode?: string;
+  streetAddress?: string;
+}
+
 export interface AddressLeafletMapProps {
   latitude: number;
   longitude: number;
   onChange: (coords: { latitude: number; longitude: number }) => void;
+  onReverseGeocode?: (result: ReverseGeocodeResult) => void;
 }
 
 export default function AddressLeafletMap({
   latitude,
   longitude,
   onChange,
+  onReverseGeocode,
 }: AddressLeafletMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -31,6 +41,8 @@ export default function AddressLeafletMap({
   onChangeRef.current = onChange;
 
   const [tilesUnavailable, setTilesUnavailable] = useState(false);
+  const [lookupBusy, setLookupBusy] = useState(false);
+  const [lookupStatus, setLookupStatus] = useState<string | null>(null);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -51,7 +63,7 @@ export default function AddressLeafletMap({
       maxBoundsViscosity: 1.0,
     });
 
-    const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 18,
     });
@@ -124,6 +136,55 @@ export default function AddressLeafletMap({
     }
   }, [latitude, longitude]);
 
+  const handleReverseGeocode = async () => {
+    if (!onReverseGeocode || lookupBusy) return;
+    setLookupBusy(true);
+    setLookupStatus(null);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 4000);
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        latitude.toFixed(6),
+      )}&lon=${encodeURIComponent(longitude.toFixed(6))}&accept-language=id,en`;
+      const res = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!res.ok) {
+        setLookupStatus('Address lookup unavailable right now. Please enter the street address manually.');
+        return;
+      }
+      const data = (await res.json()) as {
+        display_name?: string;
+        address?: Record<string, string | undefined>;
+      };
+      const addr = data.address ?? {};
+      const streetParts = [addr.road, addr.house_number, addr.neighbourhood ?? addr.suburb].filter(
+        Boolean,
+      );
+      const streetAddress =
+        streetParts.length > 0
+          ? streetParts.join(', ').slice(0, 300)
+          : data.display_name
+            ? data.display_name.slice(0, 300)
+            : undefined;
+      const rawPostal = addr.postcode ? addr.postcode.replace(/[^0-9]/g, '').slice(0, 5) : undefined;
+      onReverseGeocode({
+        province: addr.state ?? addr.province,
+        city: addr.city ?? addr.county ?? addr.town,
+        district: addr.city_district ?? addr.suburb ?? addr.village,
+        postalCode: rawPostal && rawPostal.length === 5 ? rawPostal : undefined,
+        streetAddress,
+      });
+      setLookupStatus('Address fields updated from the selected pin. Review before saving.');
+    } catch {
+      setLookupStatus('Address lookup unavailable (offline or blocked). You can type the address manually.');
+    } finally {
+      window.clearTimeout(timer);
+      setLookupBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-2">
       <div className="relative overflow-hidden rounded-lg border border-cf-border-strong bg-cf-cyan/30">
@@ -145,13 +206,37 @@ export default function AddressLeafletMap({
           </div>
         ) : null}
       </div>
-      <p className="flex items-center gap-1.5 font-mono text-[11px] text-cf-muted tabular-nums">
-        <MapPin className="h-3.5 w-3.5 shrink-0 text-cf-navy" aria-hidden="true" />
-        <span>
-          Pin: {latitude.toFixed(6)}, {longitude.toFixed(6)} (Indonesia bounds: lat -11.0..6.2, lng
-          95.0..141.0)
-        </span>
-      </p>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 font-mono text-[11px] text-cf-muted tabular-nums">
+          <MapPin className="h-3.5 w-3.5 shrink-0 text-cf-navy" aria-hidden="true" />
+          <span>
+            Pin: {latitude.toFixed(6)}, {longitude.toFixed(6)} · &copy; OpenStreetMap contributors
+          </span>
+        </p>
+
+        {onReverseGeocode ? (
+          <button
+            type="button"
+            disabled={lookupBusy}
+            onClick={() => void handleReverseGeocode()}
+            className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3 py-1 text-[11px] font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:opacity-60"
+          >
+            {lookupBusy ? (
+              <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+            ) : (
+              <LocateFixed className="h-3 w-3" aria-hidden="true" />
+            )}
+            <span>Use current pin to fill address</span>
+          </button>
+        ) : null}
+      </div>
+
+      {lookupStatus ? (
+        <p role="status" className="text-[11px] font-medium text-cf-navy">
+          {lookupStatus}
+        </p>
+      ) : null}
     </div>
   );
 }

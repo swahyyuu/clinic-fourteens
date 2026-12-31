@@ -2,7 +2,12 @@
 
 import { ArrowRight, Bell, CheckCheck, CheckCircle2, Loader2 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  CompactFilterPanel,
+  type FilterChipItem,
+} from '@/components/ui/CompactFilterPanel';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -23,14 +28,44 @@ export interface NotificationCenterViewProps {
   initialTab?: string;
 }
 
-export function NotificationCenterView({
+interface NotifFilterState {
+  categories: string[];
+  unreadOnly: boolean;
+}
+
+function displayCategoryLabel(tab: string): string {
+  return tab === 'Live Chat' ? 'Live Chat / Live Consultation' : tab;
+}
+
+function NotificationCenterInner({
   title,
   subtitle,
   tabs,
   initialTab,
 }: NotificationCenterViewProps) {
-  const defaultTab = initialTab && tabs.includes(initialTab) ? initialTab : tabs[0]!;
-  const [activeTab, setActiveTab] = useState<string>(defaultTab);
+  const searchParams = useSearchParams();
+
+  const initialFilters = useMemo<NotifFilterState>(() => {
+    const rawCats = searchParams.get('category');
+    const parsedCats = rawCats
+      ? rawCats
+          .split(',')
+          .map((v) => v.trim())
+          .filter((v) => tabs.includes(v))
+      : initialTab && tabs.includes(initialTab)
+        ? [initialTab]
+        : [];
+    const unreadRaw = searchParams.get('unreadOnly');
+    return {
+      categories: Array.from(new Set(parsedCats)),
+      unreadOnly: unreadRaw === 'true' || unreadRaw === '1',
+    };
+  }, []);
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [appliedFilters, setAppliedFilters] = useState<NotifFilterState>(initialFilters);
+  const [draftFilters, setDraftFilters] = useState<NotifFilterState>(initialFilters);
+
   const [items, setItems] = useState<CategorizedNotificationItem[]>([]);
   const [countsByCategory, setCountsByCategory] = useState<Record<string, number>>({});
   const [totalUnread, setTotalUnread] = useState<number>(0);
@@ -38,14 +73,32 @@ export function NotificationCenterView({
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [markingId, setMarkingId] = useState<string | null>(null);
-  const [markingCategory, setMarkingCategory] = useState(false);
+  const [markingAll, setMarkingAll] = useState(false);
 
-  const loadTab = useCallback(async (category: string) => {
+  const loadNotifications = useCallback(async (filters: NotifFilterState) => {
     setLoading(true);
     setError(null);
     setActionError(null);
+    const params = new URLSearchParams({ limit: '30' });
+    if (filters.categories.length > 0) {
+      params.set('category', filters.categories.join(','));
+    }
+    if (filters.unreadOnly) {
+      params.set('unreadOnly', 'true');
+    }
+
+    if (typeof window !== 'undefined') {
+      const urlParams = new URLSearchParams();
+      if (filters.categories.length > 0) urlParams.set('category', filters.categories.join(','));
+      if (filters.unreadOnly) urlParams.set('unreadOnly', 'true');
+      const nextUrl = urlParams.toString()
+        ? `${window.location.pathname}?${urlParams.toString()}`
+        : window.location.pathname;
+      window.history.replaceState(null, '', nextUrl);
+    }
+
     const res = await apiRequest<CategorizedNotificationsResponse>(
-      `/api/notifications?category=${encodeURIComponent(category)}&limit=30`,
+      `/api/notifications?${params.toString()}`,
     );
     setLoading(false);
     if (!res.ok || !res.data) {
@@ -58,8 +111,8 @@ export function NotificationCenterView({
   }, []);
 
   useEffect(() => {
-    void loadTab(activeTab);
-  }, [activeTab, loadTab]);
+    void loadNotifications(appliedFilters);
+  }, [appliedFilters, loadNotifications]);
 
   const emitGlobalCount = (nextTotal: number) => {
     if (typeof window !== 'undefined') {
@@ -87,7 +140,11 @@ export function NotificationCenterView({
       return;
     }
     setItems((prev) =>
-      prev.map((item) => (item.id === id ? { ...item, readAt: new Date().toISOString() } : item)),
+      appliedFilters.unreadOnly
+        ? prev.filter((item) => item.id !== id)
+        : prev.map((item) =>
+            item.id === id ? { ...item, readAt: new Date().toISOString() } : item,
+          ),
     );
     if (res.data.countsByCategory) setCountsByCategory(res.data.countsByCategory);
     if (typeof res.data.totalUnreadCount === 'number') {
@@ -96,23 +153,31 @@ export function NotificationCenterView({
     }
   };
 
-  const handleMarkCategoryRead = async () => {
-    setMarkingCategory(true);
+  const handleMarkScopeRead = async () => {
+    setMarkingAll(true);
     setActionError(null);
+    const body =
+      appliedFilters.categories.length === 1
+        ? { category: appliedFilters.categories[0] }
+        : { markAll: true };
     const res = await apiRequest<{
       totalUnreadCount?: number;
       countsByCategory?: Record<string, number>;
     }>('/api/notifications/read', {
       method: 'PATCH',
-      body: JSON.stringify({ category: activeTab }),
+      body: JSON.stringify(body),
     });
-    setMarkingCategory(false);
+    setMarkingAll(false);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not mark category as read.');
+      setActionError(res.message ?? 'Could not mark notifications as read.');
       return;
     }
     const nowIso = new Date().toISOString();
-    setItems((prev) => prev.map((item) => ({ ...item, readAt: item.readAt ?? nowIso })));
+    setItems((prev) =>
+      appliedFilters.unreadOnly
+        ? []
+        : prev.map((item) => ({ ...item, readAt: item.readAt ?? nowIso })),
+    );
     if (res.data.countsByCategory) setCountsByCategory(res.data.countsByCategory);
     if (typeof res.data.totalUnreadCount === 'number') {
       setTotalUnread(res.data.totalUnreadCount);
@@ -120,7 +185,60 @@ export function NotificationCenterView({
     }
   };
 
-  const currentTabUnread = countsByCategory[activeTab] ?? 0;
+  const toggleDraftCategory = (tab: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      categories: prev.categories.includes(tab)
+        ? prev.categories.filter((c) => c !== tab)
+        : [...prev.categories, tab],
+    }));
+  };
+
+  const handleApplyFilters = () => {
+    setAppliedFilters(draftFilters);
+    setFiltersOpen(false);
+  };
+
+  const handleClearFilters = () => {
+    const empty: NotifFilterState = { categories: [], unreadOnly: false };
+    setDraftFilters(empty);
+    setAppliedFilters(empty);
+    setFiltersOpen(false);
+  };
+
+  const activeChips: FilterChipItem[] = [
+    ...appliedFilters.categories.map((cat) => ({
+      key: `cat-${cat}`,
+      label: displayCategoryLabel(cat),
+      onRemove: () => {
+        const next = {
+          ...appliedFilters,
+          categories: appliedFilters.categories.filter((c) => c !== cat),
+        };
+        setAppliedFilters(next);
+        setDraftFilters(next);
+      },
+    })),
+    ...(appliedFilters.unreadOnly
+      ? [
+          {
+            key: 'unread-only',
+            label: 'Unread only',
+            onRemove: () => {
+              const next = { ...appliedFilters, unreadOnly: false };
+              setAppliedFilters(next);
+              setDraftFilters(next);
+            },
+          },
+        ]
+      : []),
+  ];
+
+  const activeCount = appliedFilters.categories.length + (appliedFilters.unreadOnly ? 1 : 0);
+  const currentScopeUnread =
+    appliedFilters.categories.length === 1
+      ? (countsByCategory[appliedFilters.categories[0]!] ?? 0)
+      : totalUnread;
 
   return (
     <div className="space-y-5">
@@ -142,56 +260,76 @@ export function NotificationCenterView({
 
           <button
             type="button"
-            disabled={markingCategory || currentTabUnread === 0}
+            disabled={markingAll || currentScopeUnread === 0}
             data-testid="mark-category-read-btn"
-            onClick={() => void handleMarkCategoryRead()}
+            onClick={() => void handleMarkScopeRead()}
             className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {markingCategory ? (
+            {markingAll ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
             ) : (
               <CheckCheck className="h-3.5 w-3.5" aria-hidden="true" />
             )}
-            <span>Mark Category Read</span>
+            <span>
+              {appliedFilters.categories.length === 1 ? 'Mark Category Read' : 'Mark All Read'}
+            </span>
           </button>
         </div>
 
-        <div
-          role="tablist"
-          aria-label="Notification categories"
-          className="mt-5 flex gap-1.5 overflow-x-auto pb-1"
-        >
-          {tabs.map((tab) => {
-            const active = activeTab === tab;
-            const unread = countsByCategory[tab] ?? 0;
-            return (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                data-testid={`notif-tab-${tab.toLowerCase().replace(/\s+/g, '-')}`}
-                onClick={() => setActiveTab(tab)}
-                className={`inline-flex shrink-0 items-center gap-2 rounded-pill px-3.5 py-2 text-xs font-semibold whitespace-nowrap transition-colors duration-micro ${
-                  active
-                    ? 'bg-cf-sky text-cf-navy'
-                    : 'border border-cf-border bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
-                }`}
-              >
-                <span>{tab}</span>
-                {unread > 0 ? (
-                  <span
-                    data-testid={`notif-tab-count-${tab.toLowerCase().replace(/\s+/g, '-')}`}
-                    className={`inline-flex h-4 min-w-[1.1rem] items-center justify-center rounded-pill px-1 font-mono text-[10px] font-bold leading-none tabular-nums ${
-                      active ? 'bg-cf-navy text-white' : 'bg-cf-apricot text-cf-umber'
-                    }`}
-                  >
-                    {unread > 99 ? '99+' : unread}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
+        <div className="mt-4">
+          <CompactFilterPanel
+            open={filtersOpen}
+            onToggleOpen={() => {
+              if (!filtersOpen) setDraftFilters(appliedFilters);
+              setFiltersOpen((v) => !v);
+            }}
+            onClose={() => {
+              setDraftFilters(appliedFilters);
+              setFiltersOpen(false);
+            }}
+            onApply={handleApplyFilters}
+            onClearAll={handleClearFilters}
+            activeCount={activeCount}
+            chips={activeChips}
+            ariaLabel="Notification filters"
+            groups={[
+              {
+                id: 'notif-category',
+                legend: 'Notification Area',
+                options: tabs.map((tab) => {
+                  const unread = countsByCategory[tab] ?? 0;
+                  const base = displayCategoryLabel(tab);
+                  return {
+                    value: tab,
+                    label: unread > 0 ? `${base} (${unread})` : base,
+                  };
+                }),
+                selected: draftFilters.categories,
+                onToggle: toggleDraftCategory,
+              },
+            ]}
+            extraContent={
+              <fieldset>
+                <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
+                  Read Status
+                </legend>
+                <label className="mt-2.5 flex cursor-pointer items-center gap-2 rounded-md border border-cf-border bg-white px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/30">
+                  <input
+                    type="checkbox"
+                    checked={draftFilters.unreadOnly}
+                    onChange={(e) =>
+                      setDraftFilters((prev) => ({
+                        ...prev,
+                        unreadOnly: e.target.checked,
+                      }))
+                    }
+                    className="h-4 w-4 rounded border-cf-border-strong accent-[#0F2942]"
+                  />
+                  <span>Unread only</span>
+                </label>
+              </fieldset>
+            }
+          />
         </div>
       </section>
 
@@ -204,11 +342,26 @@ export function NotificationCenterView({
           <LoadingSkeleton heightClass="h-20" label="Loading notifications" />
         </div>
       ) : error ? (
-        <ApiErrorBanner message={error} onRetry={() => void loadTab(activeTab)} />
+        <ApiErrorBanner message={error} onRetry={() => void loadNotifications(appliedFilters)} />
       ) : items.length === 0 ? (
         <EmptyState
           title="All caught up"
-          description={`No notifications in ${activeTab} right now. New updates will appear here automatically.`}
+          description={
+            activeCount > 0
+              ? 'No notifications match your selected area or unread filter.'
+              : 'No notifications right now. New updates will appear here automatically.'
+          }
+          action={
+            activeCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleClearFilters}
+                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Clear Filters
+              </button>
+            ) : undefined
+          }
         />
       ) : (
         <ul className="space-y-3" data-testid="notif-center-list">
@@ -228,7 +381,7 @@ export function NotificationCenterView({
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="rounded-pill bg-cf-cyan px-2.5 py-0.5 text-[11px] font-semibold text-cf-navy">
-                        {item.category}
+                        {displayCategoryLabel(item.category)}
                       </span>
                       <span className="font-mono text-[11px] text-cf-muted tabular-nums">
                         {item.createdAtWib}
@@ -269,7 +422,7 @@ export function NotificationCenterView({
                         onClick={() => {
                           if (!item.readAt) void handleMarkSingleRead(item.id);
                         }}
-                        className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-3 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                        className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:no-underline hover:bg-cf-sky-hover"
                       >
                         <span>View</span>
                         <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
@@ -283,5 +436,20 @@ export function NotificationCenterView({
         </ul>
       )}
     </div>
+  );
+}
+
+export function NotificationCenterView(props: NotificationCenterViewProps) {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-3">
+          <LoadingSkeleton heightClass="h-28" label="Loading notifications header" />
+          <LoadingSkeleton heightClass="h-20" label="Loading notifications" />
+        </div>
+      }
+    >
+      <NotificationCenterInner {...props} />
+    </Suspense>
   );
 }

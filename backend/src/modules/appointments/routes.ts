@@ -1,5 +1,9 @@
 import type { PaymentMethod } from '@clinic-fourteens/shared';
-import { PAYMENT_METHODS, wibDateOnlySchema } from '@clinic-fourteens/shared';
+import {
+  PAYMENT_METHODS,
+  accountAppointmentsQuerySchema,
+  wibDateOnlySchema,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createPaymentGatewayAdapter } from '../../adapters/payment-gateway.adapter.js';
@@ -51,10 +55,6 @@ const payAppointmentBodySchema = z
 
 const slotsQuerySchema = z.object({
   date: wibDateOnlySchema,
-});
-
-const listQuerySchema = z.object({
-  status: z.string().trim().max(40).optional(),
 });
 
 function checkCsrf(req: FastifyRequest, reply: FastifyReply): boolean {
@@ -534,9 +534,12 @@ export async function appointmentsRoutes(app: FastifyInstance) {
     const ctx = await requireAuth(req, reply);
     if (!ctx) return;
 
-    const parsed = listQuerySchema.safeParse(req.query);
+    const parsed = accountAppointmentsQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid query filter.' });
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid query filter.',
+      });
     }
 
     const now = new Date();
@@ -558,32 +561,46 @@ export async function appointmentsRoutes(app: FastifyInstance) {
 
       const conditions = ['a.patient_id = $1'];
       const values: unknown[] = [ctx.userId];
-      if (parsed.data.status && parsed.data.status.toUpperCase() !== 'ALL') {
-        values.push(parsed.data.status.toUpperCase());
-        conditions.push(`a.status::text = $${values.length}`);
+      if (parsed.data.status && parsed.data.status.length > 0) {
+        values.push(parsed.data.status);
+        conditions.push(`a.status::text = ANY($${values.length}::text[])`);
+      }
+      if (parsed.data.specialty && parsed.data.specialty.length > 0) {
+        values.push(parsed.data.specialty);
+        conditions.push(`ds.slug = ANY($${values.length}::text[])`);
+      }
+      if (parsed.data.specialtyIds && parsed.data.specialtyIds.length > 0) {
+        values.push(parsed.data.specialtyIds);
+        conditions.push(`ds.id = ANY($${values.length}::uuid[])`);
       }
 
-      const listRes = await client.query<AppointmentDbRow>(
-        `SELECT a.id, a.appointment_ref, a.patient_id, pu.full_name AS patient_name,
-                a.doctor_id, du.full_name AS doctor_name, ds.name AS specialty_name,
-                a.slot_start_at, a.slot_end_at, a.visit_reason, a.fee_idr::text,
-                a.original_fee_idr::text, a.discount_percent, a.final_fee_idr::text, a.discount_source,
-                a.status, a.decline_note, a.confirmed_at, a.payment_expires_at,
-                a.paid_at, a.created_at, a.updated_at
-         FROM appointments a
-         JOIN users pu ON pu.id = a.patient_id
-         JOIN doctor_profiles dp ON dp.user_id = a.doctor_id
-         JOIN users du ON du.id = dp.user_id
-         JOIN doctor_specializations ds ON ds.id = dp.specialization_id
-         WHERE ${conditions.join(' AND ')}
-         ORDER BY a.slot_start_at DESC, a.created_at DESC
-         LIMIT 100`,
-        values,
-      );
+      const [listRes, specRes] = await Promise.all([
+        client.query<AppointmentDbRow>(
+          `SELECT a.id, a.appointment_ref, a.patient_id, pu.full_name AS patient_name,
+                  a.doctor_id, du.full_name AS doctor_name, ds.name AS specialty_name,
+                  a.slot_start_at, a.slot_end_at, a.visit_reason, a.fee_idr::text,
+                  a.original_fee_idr::text, a.discount_percent, a.final_fee_idr::text, a.discount_source,
+                  a.status, a.decline_note, a.confirmed_at, a.payment_expires_at,
+                  a.paid_at, a.created_at, a.updated_at
+           FROM appointments a
+           JOIN users pu ON pu.id = a.patient_id
+           JOIN doctor_profiles dp ON dp.user_id = a.doctor_id
+           JOIN users du ON du.id = dp.user_id
+           JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+           WHERE ${conditions.join(' AND ')}
+           ORDER BY a.slot_start_at DESC, a.created_at DESC
+           LIMIT 100`,
+          values,
+        ),
+        client.query<{ id: string; slug: string; name: string }>(
+          `SELECT id, slug, name FROM doctor_specializations WHERE is_active = true ORDER BY name ASC`,
+        ),
+      ]);
       await client.query('COMMIT');
 
       return reply.code(200).send({
         items: listRes.rows.map(serializeAppointment),
+        specialties: specRes.rows,
         serverNow: now.toISOString(),
       });
     } catch (err) {

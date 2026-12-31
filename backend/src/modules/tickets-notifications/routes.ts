@@ -1,4 +1,9 @@
-import { MAX_MEDIA_BYTES } from '@clinic-fourteens/shared';
+import {
+  MAX_MEDIA_BYTES,
+  accountNotificationsQuerySchema,
+  accountTicketsQuerySchema,
+  canonicalizeNotificationFilterToken,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
@@ -206,34 +211,44 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
-      const q = (req.query ?? {}) as {
-        status?: string;
-        category?: string;
-        page?: string;
-        limit?: string;
-      };
-      const page = Math.max(1, Number(q.page ?? 1) || 1);
-      const limit = Math.min(24, Math.max(1, Number(q.limit ?? 12) || 12));
+      const parsed = accountTicketsQuerySchema.safeParse(req.query ?? {});
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid ticket filter parameters.',
+        });
+      }
+      const { page, limit, status: statusList, category: categoryList } = parsed.data;
       const offset = (page - 1) * limit;
 
       const conditions = ['st.user_id = $1'];
       const values: unknown[] = [ctx.userId];
 
-      if (q.status && q.status.trim().toUpperCase() !== 'ALL') {
-        const upperStatus = q.status.trim().toUpperCase();
-        if (upperStatus === 'IN_REVIEW') {
-          conditions.push(`st.status::text IN ('IN_REVIEW', 'IN_PROGRESS')`);
-        } else if (upperStatus === 'AWAITING_CUSTOMER') {
-          conditions.push(`st.status::text IN ('AWAITING_CUSTOMER', 'WAITING_USER')`);
-        } else {
-          values.push(upperStatus);
-          conditions.push(`st.status::text = $${values.length}`);
+      if (statusList && statusList.length > 0) {
+        const expandedStatuses = new Set<string>();
+        for (const st of statusList) {
+          expandedStatuses.add(st);
+          if (st === 'IN_REVIEW') expandedStatuses.add('IN_PROGRESS');
+          if (st === 'AWAITING_CUSTOMER') expandedStatuses.add('WAITING_USER');
         }
+        values.push(Array.from(expandedStatuses));
+        conditions.push(`st.status::text = ANY($${values.length}::text[])`);
       }
 
-      if (q.category && q.category.trim().toUpperCase() !== 'ALL') {
-        values.push(q.category.trim().toUpperCase());
-        conditions.push(`st.category::text = $${values.length}`);
+      if (categoryList && categoryList.length > 0) {
+        const expandedCats = new Set<string>();
+        for (const cat of categoryList) {
+          expandedCats.add(cat);
+          if (cat === 'ORDER_DELIVERY') expandedCats.add('ORDER_FULFILLMENT');
+          if (cat === 'PAID_CHAT_APPOINTMENT_ISSUE') {
+            expandedCats.add('LIVE_CHAT_CLINICAL');
+            expandedCats.add('APPOINTMENT');
+          }
+          if (cat === 'OBAT_KERAS_KYC') expandedCats.add('E_PRESCRIPTION_KYC');
+          if (cat === 'OTHER') expandedCats.add('GENERAL');
+        }
+        values.push(Array.from(expandedCats));
+        conditions.push(`st.category::text = ANY($${values.length}::text[])`);
       }
 
       const whereSql = conditions.join(' AND ');
@@ -794,19 +809,29 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
-      const q = (req.query ?? {}) as {
-        category?: string;
-        unreadOnly?: string;
-        page?: string;
-        limit?: string;
-      };
-      const page = Math.max(1, Number(q.page ?? 1) || 1);
-      const limit = Math.min(30, Math.max(1, Number(q.limit ?? 20) || 20));
-      const unreadOnly = q.unreadOnly === 'true' || q.unreadOnly === '1';
-      const requestedCategory =
-        q.category && q.category.trim().toLowerCase() !== 'all'
-          ? normalizeNotificationCategory(q.category, ctx.role)
-          : null;
+      const parsed = accountNotificationsQuerySchema.safeParse(req.query ?? {});
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid notification filters.',
+        });
+      }
+      const { page, limit, unreadOnly, category: rawCategories } = parsed.data;
+      const roleCategories = new Set(getCategoriesForRole(ctx.role));
+      let requestedCategories: Set<string> | null = null;
+      if (rawCategories && rawCategories.length > 0) {
+        requestedCategories = new Set<string>();
+        for (const token of rawCategories) {
+          const canonical = canonicalizeNotificationFilterToken(token);
+          if (!canonical || !roleCategories.has(canonical)) {
+            return reply.code(422).send({
+              error: 'VALIDATION_ERROR',
+              message: `Invalid notification category: ${token}`,
+            });
+          }
+          requestedCategories.add(canonical);
+        }
+      }
 
       const [summary, rawRes] = await Promise.all([
         computeRoleUnreadSummary(ctx.userId, ctx.role),
@@ -840,8 +865,8 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
         createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
       }));
 
-      const filtered = requestedCategory
-        ? normalizedItems.filter((item) => item.category === requestedCategory)
+      const filtered = requestedCategories
+        ? normalizedItems.filter((item) => requestedCategories.has(item.category))
         : normalizedItems;
 
       const total = filtered.length;

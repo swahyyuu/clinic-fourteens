@@ -309,7 +309,7 @@ export default function OrderDetailPage() {
     <div className="space-y-5">
       <Link
         href="/account/orders"
-        className="inline-flex items-center gap-1 text-xs font-semibold text-cf-navy hover:underline"
+        className="inline-flex items-center gap-1 text-xs font-semibold text-cf-navy no-underline hover:no-underline hover:text-cf-ink"
       >
         <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Back to Order History</span>
@@ -446,7 +446,7 @@ export default function OrderDetailPage() {
               <div className="space-y-0.5">
                 <Link
                   href={`/pharmacy/${item.slug}`}
-                  className="font-display text-sm font-semibold text-cf-ink hover:text-cf-navy hover:underline"
+                  className="font-display text-sm font-semibold text-cf-ink no-underline hover:no-underline hover:text-cf-navy"
                 >
                   {item.name}
                 </Link>

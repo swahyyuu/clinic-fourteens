@@ -7,6 +7,7 @@ import {
   MAX_REVIEW_VIDEOS,
   MAX_REVIEW_VIDEO_BYTES,
   PAYMENT_METHODS,
+  accountOrdersQuerySchema,
   reviewTopicSchema,
   type DrugClassification,
   type FulfillmentMode,
@@ -106,12 +107,6 @@ const webhookBodySchema = z
     status: z.enum(['PAID', 'FAILED']),
   })
   .strict();
-
-const ordersListQuerySchema = z.object({
-  status: z.string().trim().max(40).optional(),
-  page: z.coerce.number().int().min(1).max(500).default(1),
-  pageSize: z.coerce.number().int().min(1).max(24).default(12),
-});
 
 const ORDER_HOLD_MS = 24 * 60 * 60 * 1000;
 const REVIEW_MEDIA_KEY_RE = /^[0-9a-f-]+\.(webp|mp4|webm|mov)$/;
@@ -1477,20 +1472,35 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
     const ctx = await requireAuth(req, reply);
     if (!ctx) return;
 
-    const parsed = ordersListQuerySchema.safeParse(req.query);
+    const parsed = accountOrdersQuerySchema.safeParse(req.query);
     if (!parsed.success) {
-      return reply.code(422).send({ error: 'VALIDATION_ERROR', message: 'Invalid query filters.' });
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid query filters.',
+      });
     }
 
     // Lazy-on-read unpaid expiry sweep
     await sweepExpiredUnpaidOrders();
 
-    const { status, page, pageSize } = parsed.data;
+    const { status, classification, page, pageSize } = parsed.data;
     const conditions = ['o.user_id = $1'];
     const values: unknown[] = [ctx.userId];
-    if (status && status !== 'ALL') {
-      values.push(status.toUpperCase());
-      conditions.push(`o.status::text = $${values.length}`);
+    if (status && status.length > 0) {
+      values.push(status);
+      conditions.push(`o.status::text = ANY($${values.length}::text[])`);
+    }
+    if (classification && classification.length > 0) {
+      values.push(classification);
+      conditions.push(
+        `EXISTS (
+           SELECT 1
+           FROM order_items oi_f
+           JOIN products p_f ON p_f.id = oi_f.product_id
+           JOIN drug_classifications dc_f ON dc_f.id = p_f.classification_id
+           WHERE oi_f.order_id = o.id AND dc_f.code::text = ANY($${values.length}::text[])
+         )`,
+      );
     }
 
     const whereClause = conditions.join(' AND ');
@@ -1523,7 +1533,7 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
          (SELECT pt.method FROM payment_transactions pt WHERE pt.target_type = 'ORDER' AND pt.target_id = o.id ORDER BY pt.created_at DESC LIMIT 1) AS payment_method
        FROM orders o
        WHERE ${whereClause}
-       ORDER BY o.created_at DESC
+       ORDER BY o.created_at DESC, o.id DESC
        LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
       [...values, pageSize, offset],
     );
