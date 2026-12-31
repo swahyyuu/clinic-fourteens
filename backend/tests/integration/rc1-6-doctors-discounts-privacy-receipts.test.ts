@@ -43,6 +43,8 @@ function extractCookies(setCookieHeader: string | string[] | undefined): Map<str
   return map;
 }
 
+import { testInject } from './_test-host.js';
+
 function cookieHeader(map: Map<string, string>): string {
   return [...map.entries()].map(([k, v]) => `${k}=${v}`).join('; ');
 }
@@ -79,14 +81,16 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
   const createdSessionTokenHashes: string[] = [];
   let createdNotificationBeforeCount = 0;
 
-  async function loginAs(email: string, password: string) {
-    const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  async function loginAs(email: string, password: string, host = 'shop.localhost') {
+    const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
     const csrfCookies = extractCookies(csrfRes.headers['set-cookie']);
     const csrfToken = csrfCookies.get('cf_csrf') ?? '';
-    const res = await app.inject({
+    const res = await testInject(app, {
       method: 'POST',
       url: '/api/auth/login',
       headers: {
+        host,
+        origin: `http://${host}`,
         cookie: cookieHeader(csrfCookies),
         'x-csrf-token': csrfToken,
         'x-forwarded-for': `10.10.${Math.floor(Math.random() * 200)}.${Math.floor(Math.random() * 200)}`,
@@ -96,7 +100,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(res.statusCode).toBe(200);
     const cookies = extractCookies(res.headers['set-cookie']);
     const csrf = cookies.get('cf_csrf') ?? csrfToken;
-    const me = await app.inject({
+    const me = await testInject(app, {
       method: 'GET',
       url: '/api/auth/me',
       headers: { cookie: cookieHeader(cookies) },
@@ -149,7 +153,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     origAvailability = doc.availability_status;
     origLastAlertAt = doc.last_online_alert_at;
 
-    // Reset doctor password temporarily? No — create clean test users for patient, third party, admin manager, basic admin
+    // Reset doctor password temporarily? No â€” create clean test users for patient, third party, admin manager, basic admin
     // For doctor login, reuse existing doctor via temp session row directly in user_sessions (so we never mutate seeded passwords!)
     const createTempUser = async (role: 'CUSTOMER' | 'BASIC_ADMIN' | 'ADMIN_MANAGER') => {
       const email = `rc16-${role.toLowerCase()}-${crypto.randomUUID().slice(0, 8)}@example.test`;
@@ -160,7 +164,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
         [email, `Test ${role}`, `0812${String(Math.floor(10000000 + Math.random() * 89999999))}`, role, pwHash],
       );
       createdUserIds.push(ins.rows[0]!.id);
-      return loginAs(email, pw);
+      return loginAs(email, pw, role === 'CUSTOMER' ? 'shop.localhost' : 'ops.localhost');
     };
 
     const { hashSessionToken } = await import('../../src/modules/auth-identity/helpers.js');
@@ -175,7 +179,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
       );
       createdSessionTokenHashes.push(tokenHash);
       const cookies = new Map<string, string>([
-        ['cf_session', rawToken],
+        ['cf_doctor_session', rawToken],
         ['cf_csrf', csrf],
       ]);
       return { userId, cookies, csrf };
@@ -251,7 +255,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
   });
 
   it('enforces visitor privacy on GET /api/public/doctors and rejects minFeeIdr > maxFeeIdr with 422', async () => {
-    const visitorRes = await app.inject({
+    const visitorRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/doctors?onlineNow=true',
     });
@@ -275,7 +279,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
       expect(item.notifyEnabled).toBe(false);
     }
 
-    const badBounds = await app.inject({
+    const badBounds = await testInject(app, {
       method: 'GET',
       url: '/api/public/doctors?minFeeIdr=200000&maxFeeIdr=50000',
     });
@@ -284,7 +288,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
 
   it('enforces doctor show_online_indicator=false: hides badge/Notify, blocks follow-online, suppresses fan-out, yet still allows initiating Live Consultation', async () => {
     // 1. Authenticated patient follows doctor while visible
-    const followOk = await app.inject({
+    const followOk = await testInject(app, {
       method: 'POST',
       url: `/api/doctors/${doctorId}/follow-online`,
       headers: {
@@ -301,7 +305,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     createdNotificationBeforeCount = Number(beforeNotifs.rows[0]?.cnt ?? 0);
 
     // 2. Doctor turns OFF online visibility via PATCH /api/doctor/workspace/online-visibility
-    const hideRes = await app.inject({
+    const hideRes = await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/workspace/online-visibility',
       headers: {
@@ -321,7 +325,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(Number(auditRow.rows[0]?.cnt ?? 0)).toBeGreaterThanOrEqual(1);
 
     // 3. Authenticated patient view hides badge & notifyEnabled=false
-    const patDocRes = await app.inject({
+    const patDocRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${doctorId}`,
       headers: { cookie: cookieHeader(patientSession.cookies) },
@@ -337,7 +341,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(patDoc.notifyEnabled).toBe(false);
 
     // 4. New follow-online subscription rejected with 409
-    const followBlocked = await app.inject({
+    const followBlocked = await testInject(app, {
       method: 'POST',
       url: `/api/doctors/${doctorId}/follow-online`,
       headers: {
@@ -348,7 +352,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(followBlocked.statusCode).toBe(409);
 
     // 5. Doctor goes OFFLINE -> ONLINE: fan-out suppressed while show_online_indicator=false
-    await app.inject({
+    await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: {
@@ -357,7 +361,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
       },
       payload: { availabilityStatus: 'OFFLINE' },
     });
-    const backOnline = await app.inject({
+    const backOnline = await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: {
@@ -381,7 +385,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(Number(afterNotifs.rows[0]?.cnt ?? 0)).toBe(createdNotificationBeforeCount);
 
     // 6. CRITICAL Item #19 decision: authenticated patient can STILL start a Live Consultation while badge is hidden!
-    const initRes = await app.inject({
+    const initRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -401,7 +405,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
   });
 
   it('enforces stealth 404 on wrong prefix, RBAC, Admin Work Experience CRUD, and endYear >= startYear validation', async () => {
-    const wrongPrefix = await app.inject({
+    const wrongPrefix = await testInject(app, {
       method: 'GET',
       url: '/api/wrong-prefix-check/discounts',
       headers: { cookie: cookieHeader(adminSession.cookies) },
@@ -409,7 +413,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(wrongPrefix.statusCode).toBe(404);
 
     // Basic admin denied on Manager/Dev endpoints
-    const basicDenied = await app.inject({
+    const basicDenied = await testInject(app, {
       method: 'GET',
       url: `/api/${prefix}/discounts`,
       headers: { cookie: cookieHeader(basicAdminSession.cookies) },
@@ -417,7 +421,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(basicDenied.statusCode).toBe(403);
 
     // Invalid year range rejected with 422
-    const badExp = await app.inject({
+    const badExp = await testInject(app, {
       method: 'POST',
       url: `/api/${prefix}/staff/${doctorId}/experiences`,
       headers: {
@@ -434,7 +438,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(badExp.statusCode).toBe(422);
 
     // Valid CRUD lifecycle
-    const createExp = await app.inject({
+    const createExp = await testInject(app, {
       method: 'POST',
       url: `/api/${prefix}/staff/${doctorId}/experiences`,
       headers: {
@@ -453,14 +457,14 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     const expId = (createExp.json() as { experience: { id: string } }).experience.id;
     createdExpIds.push(expId);
 
-    const detailRes = await app.inject({
+    const detailRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${doctorId}`,
     });
     const detail = detailRes.json() as { experiences: Array<{ id: string; institution: string }> };
     expect(detail.experiences.some((e) => e.id === expId && e.institution === 'RS Harapan Test')).toBe(true);
 
-    const delExp = await app.inject({
+    const delExp = await testInject(app, {
       method: 'DELETE',
       url: `/api/${prefix}/staff/${doctorId}/experiences/${expId}`,
       headers: {
@@ -473,7 +477,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
 
   it('applies non-stackable consultation discount precedence and locks Paid Finality snapshots', async () => {
     // 1. Set Specialty default = 20% for LIVE_CONSULTATION and 10% for APPOINTMENT
-    const specLive = await app.inject({
+    const specLive = await testInject(app, {
       method: 'PUT',
       url: `/api/${prefix}/discounts/specialty/${specialtyId}`,
       headers: {
@@ -484,7 +488,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     });
     expect(specLive.statusCode).toBe(200);
 
-    const specAppt = await app.inject({
+    const specAppt = await testInject(app, {
       method: 'PUT',
       url: `/api/${prefix}/discounts/specialty/${specialtyId}`,
       headers: {
@@ -496,7 +500,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(specAppt.statusCode).toBe(200);
 
     // Bounds check: 95% rejected with 422
-    const badPct = await app.inject({
+    const badPct = await testInject(app, {
       method: 'PUT',
       url: `/api/${prefix}/discounts/doctor/${doctorId}`,
       headers: {
@@ -508,7 +512,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(badPct.statusCode).toBe(422);
 
     // 2. Set Doctor override = 35% for LIVE_CONSULTATION (MUST replace 20%, NEVER stack!)
-    const docLive = await app.inject({
+    const docLive = await testInject(app, {
       method: 'PUT',
       url: `/api/${prefix}/discounts/doctor/${doctorId}`,
       headers: {
@@ -520,7 +524,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(docLive.statusCode).toBe(200);
 
     // Verify tampered discount submitted by client is rejected 422
-    const tamperRes = await app.inject({
+    const tamperRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -538,7 +542,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(tamperRes.statusCode).toBe(422);
 
     // 3. Create live consultation session -> snapshots 35% DOCTOR_OVERRIDE
-    const initRes = await app.inject({
+    const initRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -577,7 +581,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     // 4. Create appointment -> snapshots 10% SPECIALTY_DEFAULT
     const slotDate = addDaysWibIso(5);
     const slotStartIso = `${slotDate}T09:00:00+07:00`;
-    const apptRes = await app.inject({
+    const apptRes = await testInject(app, {
       method: 'POST',
       url: '/api/appointments',
       headers: {
@@ -611,7 +615,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(createdAppt.finalFeeIdr).toBe(expectedApptFinal);
 
     // 5. PAID FINALITY: Admin deletes/changes discounts AFTER creation -> existing snapshots MUST NOT mutate!
-    await app.inject({
+    await testInject(app, {
       method: 'DELETE',
       url: `/api/${prefix}/discounts/doctor/${doctorId}/LIVE_CONSULTATION`,
       headers: {
@@ -619,7 +623,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
         'x-csrf-token': adminSession.csrf,
       },
     });
-    await app.inject({
+    await testInject(app, {
       method: 'PUT',
       url: `/api/${prefix}/discounts/specialty/${specialtyId}`,
       headers: {
@@ -629,7 +633,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
       payload: { consultationType: 'APPOINTMENT', discountPercent: 50, isActive: true },
     });
 
-    const sessAfter = await app.inject({
+    const sessAfter = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${createdSess.id}`,
       headers: { cookie: cookieHeader(patientSession.cookies) },
@@ -644,7 +648,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(sessSnapshot.finalFeeIdr).toBe(expectedFinal);
     expect(sessSnapshot.discountSource).toBe('DOCTOR_OVERRIDE');
 
-    const apptAfter = await app.inject({
+    const apptAfter = await testInject(app, {
       method: 'GET',
       url: `/api/account/appointments/${createdAppt.id}`,
       headers: { cookie: cookieHeader(patientSession.cookies) },
@@ -674,7 +678,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     createdSessionIds.push(sessionId);
 
     // Patient sends a message
-    const patMsgRes = await app.inject({
+    const patMsgRes = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${sessionId}/messages`,
       headers: {
@@ -691,7 +695,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect((patMsgRes.json() as { readAt: string | null }).readAt).toBeNull();
 
     // Third party and Admin Manager BOTH get uniform 404 (Clinical Ops Privacy Wall!)
-    const thirdRead = await app.inject({
+    const thirdRead = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${sessionId}/messages/read`,
       headers: {
@@ -701,7 +705,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     });
     expect(thirdRead.statusCode).toBe(404);
 
-    const adminRead = await app.inject({
+    const adminRead = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${sessionId}/messages/read`,
       headers: {
@@ -712,7 +716,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(adminRead.statusCode).toBe(404);
 
     // Patient calling read does NOT mark their own message read
-    const selfRead = await app.inject({
+    const selfRead = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${sessionId}/messages/read`,
       headers: {
@@ -724,7 +728,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect((selfRead.json() as { updatedCount: number }).updatedCount).toBe(0);
 
     // Doctor calling read marks peer message read even if hypothetical disable flag is passed!
-    const docRead = await app.inject({
+    const docRead = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${sessionId}/messages/read?disableReadReceipts=true`,
       headers: {
@@ -744,7 +748,7 @@ describe('Wave rc1-6 Doctors, Discounts, Online Privacy & Mandatory Read Receipt
     expect(docReadBody.readAt).toBeTruthy();
 
     // Patient fetching message history receives readAt timestamp
-    const histRes = await app.inject({
+    const histRes = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${sessionId}/messages`,
       headers: { cookie: cookieHeader(patientSession.cookies) },

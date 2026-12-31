@@ -300,6 +300,21 @@ export default function CartPage() {
                               {formatIdr(item.unitPriceIdr)} each · {item.availableFefoStock}{' '}
                               unexpired available
                             </p>
+                            {item.isObatTerbatas &&
+                            typeof item.weeklyQuotaLimit === 'number' &&
+                            typeof item.weeklyQuotaRemaining === 'number' ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]">
+                                <span className="rounded-pill bg-[#DBEAFE] px-2 py-0.5 font-semibold text-[#1E3A8A] tabular-nums">
+                                  {item.weeklyQuotaRemaining} of {item.weeklyQuotaLimit} remaining this week
+                                </span>
+                                <Link
+                                  href="/doctors"
+                                  className="font-semibold text-[#15803D] no-underline hover:text-[#14532D] hover:no-underline"
+                                >
+                                  Need more? Book Clinic Visit
+                                </Link>
+                              </div>
+                            ) : null}
                             {item.stockWarning === 'OUT_OF_STOCK' ? (
                               <p className="mt-1 text-xs font-semibold text-cf-danger">
                                 Currently out of unexpired stock. Remove this item to continue.
@@ -338,7 +353,13 @@ export default function CartPage() {
                               <button
                                 type="button"
                                 aria-label={`Increase quantity of ${item.name}`}
-                                disabled={item.isRxLocked || isBusy}
+                                disabled={
+                                  item.isRxLocked ||
+                                  isBusy ||
+                                  (item.isObatTerbatas &&
+                                    typeof item.weeklyQuotaRemaining === 'number' &&
+                                    item.quantity >= item.weeklyQuotaRemaining)
+                                }
                                 onClick={() => void handleUpdateQty(item, item.quantity + 1)}
                                 className="inline-flex h-8 w-8 items-center justify-center rounded-r-pill text-cf-navy hover:bg-cf-cyan/60 disabled:opacity-40"
                               >

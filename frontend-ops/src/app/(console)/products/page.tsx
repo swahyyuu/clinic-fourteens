@@ -1,5 +1,9 @@
 'use client';
 
+import {
+  DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA,
+  weeklyMaxQtyPerAccountSchema,
+} from '@clinic-fourteens/shared';
 import { AlertTriangle, Boxes, Package, Plus, Upload, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
@@ -85,6 +89,9 @@ export default function AdminProductsPage() {
   const [sideEffects, setSideEffects] = useState('');
   const [storageConditions, setStorageConditions] = useState('');
   const [status, setStatus] = useState<'DRAFT' | 'PUBLISHED' | 'ARCHIVED'>('PUBLISHED');
+  const [weeklyMaxQtyPerAccount, setWeeklyMaxQtyPerAccount] = useState(
+    String(DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA),
+  );
   const [photoFiles, setPhotoFiles] = useState<File[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -183,6 +190,7 @@ export default function AdminProductsPage() {
     setSideEffects('');
     setStorageConditions('Store below 30C in a dry place.');
     setStatus('PUBLISHED');
+    setWeeklyMaxQtyPerAccount(String(DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA));
     setPhotoFiles([]);
     setFormError(null);
     setDrawerOpen(true);
@@ -219,11 +227,20 @@ export default function AdminProductsPage() {
       setSideEffects(p.sideEffects);
       setStorageConditions(p.storageConditions);
       setStatus(p.status);
+      setWeeklyMaxQtyPerAccount(
+        p.weeklyMaxQtyPerAccount !== null && p.weeklyMaxQtyPerAccount !== undefined
+          ? String(p.weeklyMaxQtyPerAccount)
+          : String(DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA),
+      );
       setPhotoFiles([]);
       setFormError(null);
       setDrawerOpen(true);
     }
   };
+
+  const selectedClassificationCode =
+    lookups.classifications.find((c) => c.id === classificationId)?.code ?? '';
+  const isObatTerbatasSelected = selectedClassificationCode === 'OBAT_BEBAS_TERBATAS';
 
   const requestSave = () => {
     setFormError(null);
@@ -231,6 +248,16 @@ export default function AdminProductsPage() {
     if (!nieRe.test(bpomNie.trim().toUpperCase())) {
       setFormError('BPOM NIE must match the 15-character pattern (e.g., DBL2514000110A1).');
       return;
+    }
+    if (isObatTerbatasSelected) {
+      const quotaParsed = weeklyMaxQtyPerAccountSchema.safeParse(weeklyMaxQtyPerAccount);
+      if (!quotaParsed.success) {
+        setFormError(
+          quotaParsed.error.issues[0]?.message ??
+            'Weekly buying quota must be a positive whole number (>= 1).',
+        );
+        return;
+      }
     }
     if (photoFiles.length > 5) {
       setFormError('Maximum 5 product photos allowed.');
@@ -264,6 +291,9 @@ export default function AdminProductsPage() {
     fd.set('sideEffects', sideEffects.trim());
     fd.set('storageConditions', storageConditions.trim());
     fd.set('status', status);
+    if (isObatTerbatasSelected) {
+      fd.set('weeklyMaxQtyPerAccount', weeklyMaxQtyPerAccount.trim());
+    }
     for (const file of photoFiles) fd.append('photos', file);
 
     const res = await adminApi<{ product: { id: string } }>(
@@ -486,6 +516,12 @@ export default function AdminProductsPage() {
                             | 'OBAT_KERAS'
                         }
                       />
+                      {p.classification.code === 'OBAT_BEBAS_TERBATAS' &&
+                      p.weeklyMaxQtyPerAccount ? (
+                        <p className="mt-1 font-mono text-[10px] font-medium text-[#1E40AF] tabular-nums">
+                          Cap: {p.weeklyMaxQtyPerAccount}/7d
+                        </p>
+                      ) : null}
                     </td>
                     <td className="px-3 py-3 text-cf-muted">{p.manufacturer.companyName}</td>
                     <td className="px-3 py-3 font-mono font-medium text-cf-ink tabular-nums">
@@ -638,6 +674,29 @@ export default function AdminProductsPage() {
                   <option value="ARCHIVED">ARCHIVED</option>
                 </select>
               </div>
+              {isObatTerbatasSelected ? (
+                <div className="sm:col-span-2 rounded-md border border-[#93C5FD] bg-[#EFF6FF] p-3">
+                  <label
+                    htmlFor="prod-weekly-quota"
+                    className="block text-xs font-semibold text-[#1E3A8A]"
+                  >
+                    Weekly Buying Quota (units / customer / 7 days)
+                  </label>
+                  <input
+                    id="prod-weekly-quota"
+                    type="text"
+                    inputMode="numeric"
+                    value={weeklyMaxQtyPerAccount}
+                    onChange={(e) => setWeeklyMaxQtyPerAccount(e.target.value)}
+                    placeholder="2"
+                    className="mt-1 w-full max-w-[160px] rounded-md border border-[#93C5FD] bg-white px-3 py-2 font-mono text-xs text-cf-ink tabular-nums"
+                  />
+                  <p className="mt-1 text-[11px] text-[#1E3A8A]">
+                    Rolling 7-day unit cap per account across separate orders. E-Prescriptions are
+                    disabled for Obat Bebas Terbatas.
+                  </p>
+                </div>
+              ) : null}
               <fieldset className="sm:col-span-2 rounded-md border border-cf-border bg-white p-3">
                 <legend className="px-1 text-xs font-semibold text-cf-ink">
                   Responsible Specialties (Internal Matching — Hidden from Storefront)

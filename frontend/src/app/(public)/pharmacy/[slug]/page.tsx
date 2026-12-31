@@ -198,6 +198,8 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
             productName={product.name}
             unitPriceIdr={product.priceIdr}
             isObatKeras={product.isObatKeras}
+            isObatTerbatas={product.isObatTerbatas}
+            weeklyQuotaLimit={product.weeklyQuotaLimit ?? null}
             availableStock={product.availableStock}
           />
 

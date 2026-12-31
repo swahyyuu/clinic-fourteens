@@ -9,6 +9,8 @@ import {
   articleDrugTagSchema,
   isValidPublicMediaKey,
   resolvePublicMediaUrl,
+  validateWeeklyQuotaForClassification,
+  weeklyMaxQtyPerAccountSchema,
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -276,6 +278,21 @@ const articlePublishActionSchema = z
 
 const clinicalText = z.string().trim().min(3, 'Clinical field must be at least 3 characters').max(2000);
 
+const optionalQuotaFieldSchema = z
+  .unknown()
+  .optional()
+  .transform((raw): number | null | undefined | typeof Number.NaN => {
+    if (raw === undefined) return undefined;
+    if (raw === null) return null;
+    if (typeof raw === 'string' && raw.trim() === '') return null;
+    const parsed = weeklyMaxQtyPerAccountSchema.safeParse(raw);
+    return parsed.success ? parsed.data : Number.NaN;
+  })
+  .refine(
+    (v) => v === undefined || v === null || (typeof v === 'number' && Number.isInteger(v) && v >= 1),
+    'Weekly buying quota must be a positive whole number (>= 1).',
+  ) as z.ZodType<number | null | undefined>;
+
 const productCreateSchema = z
   .object({
     name: z.string().trim().min(2).max(160),
@@ -290,6 +307,7 @@ const productCreateSchema = z
       .optional()
       .transform((v) => (v ? v : null)),
     responsibleSpecialtyIds: uuidListFieldSchema,
+    weeklyMaxQtyPerAccount: optionalQuotaFieldSchema,
     bpomNie: z
       .string()
       .trim()
@@ -326,6 +344,7 @@ const productPatchSchema = z
       .optional()
       .transform((v) => (v === undefined ? undefined : v || null)),
     responsibleSpecialtyIds: uuidListFieldSchema,
+    weeklyMaxQtyPerAccount: optionalQuotaFieldSchema,
     bpomNie: z
       .string()
       .trim()
@@ -1382,13 +1401,14 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         manufacturer_id: string;
         manufacturer_name: string;
         available_stock: string;
+        weekly_max_qty_per_account: number | null;
         expiring_batch_count: string;
         expired_batch_count: string;
         updated_at: string | Date;
       }>(
         `SELECT
            p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, p.cpob_cert_ref,
-           p.image_media_keys, p.status,
+           p.image_media_keys, p.status, p.weekly_max_qty_per_account,
            p.category_id, c.name AS category_name, c.slug AS category_slug,
            p.classification_id, dc.code AS class_code, dc.display_name AS class_label,
            p.dosage_form_id, df.name AS dosage_form_name,
@@ -1440,6 +1460,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         dosageForm: { id: p.dosage_form_id, name: p.dosage_form_name },
         manufacturer: { id: p.manufacturer_id, companyName: p.manufacturer_name },
         availableFefoStock: Number(p.available_stock),
+        weeklyMaxQtyPerAccount: p.weekly_max_qty_per_account,
         expiringBatchCount: Number(p.expiring_batch_count),
         expiredBatchCount: Number(p.expired_batch_count),
         updatedAt: new Date(p.updated_at).toISOString(),
@@ -1487,6 +1508,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         storage_conditions: string;
         image_media_keys: string[];
         status: string;
+        weekly_max_qty_per_account: number | null;
         updated_at: string | Date;
       }>(
         `SELECT p.*, dc.code AS class_code, dc.display_name AS class_label, m.company_name AS manufacturer_name
@@ -1578,6 +1600,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         imageMediaKeys: Array.isArray(p.image_media_keys) ? p.image_media_keys : [],
         imageUrls: toProductImageUrls(p.image_media_keys),
         status: p.status,
+        weeklyMaxQtyPerAccount: p.weekly_max_qty_per_account,
         availableFefoStock,
         batches,
       },
@@ -1624,7 +1647,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         `SELECT id FROM medicine_categories WHERE id = $1 AND is_active = true`,
         [d.categoryId],
       ),
-      pool.query<{ id: string }>(`SELECT id FROM drug_classifications WHERE id = $1`, [
+      pool.query<{ id: string; code: string }>(`SELECT id, code FROM drug_classifications WHERE id = $1`, [
         d.classificationId,
       ]),
       pool.query<{ id: string }>(
@@ -1649,6 +1672,18 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         message: 'One or more Master Data references are invalid or inactive.',
       });
     }
+
+    const quotaCheck = validateWeeklyQuotaForClassification(
+      clsRes.rows[0].code,
+      d.weeklyMaxQtyPerAccount,
+    );
+    if (!quotaCheck.ok) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: quotaCheck.message,
+      });
+    }
+    const weeklyMaxQtyPerAccount = quotaCheck.value;
 
     const responsibleSpecialtyIds = d.responsibleSpecialtyIds;
     if (responsibleSpecialtyIds && responsibleSpecialtyIds.length > 0) {
@@ -1700,8 +1735,8 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
            manufacturer_id, recommended_spec_id, bpom_nie, bpom_issue_date, bpom_valid_until,
            cpob_cert_ref, active_ingredients, indications, target_symptoms,
            dosage_administration, contraindications, side_effects, storage_conditions,
-           image_media_keys, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21::product_status_enum)
+           image_media_keys, status, weekly_max_qty_per_account
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21::product_status_enum,$22)
          RETURNING id`,
         [
           slug,
@@ -1725,6 +1760,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           d.storageConditions,
           JSON.stringify(uploadedKeys),
           d.status,
+          weeklyMaxQtyPerAccount,
         ],
       );
       const productId = insRes.rows[0]!.id;
@@ -1751,6 +1787,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
             bpomNie: d.bpomNie,
             status: d.status,
             priceIdr: d.priceIdr,
+            weeklyMaxQtyPerAccount,
             responsibleSpecialtyCount: specialtyIdsToPersist.length,
           }),
           JSON.stringify({ uploadedImageCount: uploadedKeys.length }),
@@ -1777,6 +1814,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           cpobCertRef: d.cpobCertRef,
           priceIdr: d.priceIdr,
           status: d.status,
+          weeklyMaxQtyPerAccount,
           responsibleSpecialtyIds: specialtyIdsToPersist,
           imageUrls: toProductImageUrls(uploadedKeys),
         },
@@ -1860,6 +1898,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         storage_conditions: string;
         image_media_keys: string[];
         status: string;
+        weekly_max_qty_per_account: number | null;
       }>(`SELECT * FROM products WHERE id = $1 FOR UPDATE`, [idParsed.data]);
 
       const cur = curRes.rows[0];
@@ -1870,6 +1909,44 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
       }
 
       const d = parsed.data;
+      const targetClassId = d.classificationId ?? cur.classification_id;
+      const targetClassRes = await client.query<{ code: string }>(
+        `SELECT code FROM drug_classifications WHERE id = $1`,
+        [targetClassId],
+      );
+      if (!targetClassRes.rows[0]) {
+        await client.query('ROLLBACK');
+        for (const k of uploadedKeys) await storage.deleteObject(k);
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'Selected drug classification does not exist.',
+        });
+      }
+      const targetClassCode = targetClassRes.rows[0].code;
+      let nextWeeklyQuota: number | null;
+      if (targetClassCode === 'OBAT_BEBAS_TERBATAS') {
+        const candidateQuota =
+          d.weeklyMaxQtyPerAccount !== undefined
+            ? d.weeklyMaxQtyPerAccount
+            : cur.weekly_max_qty_per_account;
+        const quotaCheck = validateWeeklyQuotaForClassification(targetClassCode, candidateQuota);
+        if (!quotaCheck.ok) {
+          await client.query('ROLLBACK');
+          for (const k of uploadedKeys) await storage.deleteObject(k);
+          return reply.code(422).send({ error: 'VALIDATION_ERROR', message: quotaCheck.message });
+        }
+        nextWeeklyQuota = quotaCheck.value;
+      } else {
+        if (d.weeklyMaxQtyPerAccount !== undefined && d.weeklyMaxQtyPerAccount !== null) {
+          await client.query('ROLLBACK');
+          for (const k of uploadedKeys) await storage.deleteObject(k);
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Weekly buying quota applies only to Obat Bebas Terbatas products.',
+          });
+        }
+        nextWeeklyQuota = null;
+      }
       if (d.responsibleSpecialtyIds !== undefined && d.responsibleSpecialtyIds.length > 0) {
         const checkSpecs = await client.query<{ id: string }>(
           `SELECT id FROM doctor_specializations WHERE id = ANY($1::uuid[]) AND is_active = true`,
@@ -1911,6 +1988,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         sideEffects: d.sideEffects ?? cur.side_effects,
         storageConditions: d.storageConditions ?? cur.storage_conditions,
         status: d.status ?? cur.status,
+        weeklyMaxQtyPerAccount: nextWeeklyQuota,
       };
 
       if (next.bpomValidUntil < next.bpomIssueDate) {
@@ -1958,6 +2036,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
              indications = $15, target_symptoms = $16, dosage_administration = $17,
              contraindications = $18, side_effects = $19, storage_conditions = $20,
              image_media_keys = $21::jsonb, status = $22::product_status_enum,
+             weekly_max_qty_per_account = $23,
              updated_at = now()
          WHERE id = $1`,
         [
@@ -1983,6 +2062,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           next.storageConditions,
           JSON.stringify(finalKeys),
           next.status,
+          next.weeklyMaxQtyPerAccount,
         ],
       );
 
@@ -2015,12 +2095,19 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           ctx.userId,
           ctx.role,
           cur.id,
-          JSON.stringify({ name: cur.name, bpomNie: cur.bpom_nie.trim(), priceIdr: Number(cur.price_idr), status: cur.status }),
+          JSON.stringify({
+            name: cur.name,
+            bpomNie: cur.bpom_nie.trim(),
+            priceIdr: Number(cur.price_idr),
+            status: cur.status,
+            weeklyMaxQtyPerAccount: cur.weekly_max_qty_per_account,
+          }),
           JSON.stringify({
             name: next.name,
             bpomNie: next.bpomNie,
             priceIdr: next.priceIdr,
             status: next.status,
+            weeklyMaxQtyPerAccount: next.weeklyMaxQtyPerAccount,
             ...(d.responsibleSpecialtyIds !== undefined
               ? { responsibleSpecialtyCount: d.responsibleSpecialtyIds.length }
               : {}),
@@ -2048,6 +2135,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
           bpomNie: next.bpomNie,
           priceIdr: next.priceIdr,
           status: next.status,
+          weeklyMaxQtyPerAccount: next.weeklyMaxQtyPerAccount,
           responsibleSpecialtyIds: finalSpecsRes.rows.map((r) => r.specialty_id),
           imageUrls: toProductImageUrls(finalKeys),
         },

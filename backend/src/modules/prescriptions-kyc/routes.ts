@@ -1054,10 +1054,12 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           prescribed_qty: number;
           name: string;
           status: string;
+          class_code: string;
         }>(
-          `SELECT epi.product_id, epi.prescribed_qty, p.name, p.status
+          `SELECT epi.product_id, epi.prescribed_qty, p.name, p.status, dc.code AS class_code
            FROM e_prescription_items epi
            JOIN products p ON p.id = epi.product_id
+           JOIN drug_classifications dc ON dc.id = p.classification_id
            WHERE epi.prescription_id = $1
            ORDER BY epi.product_id ASC`,
           [rx.id],
@@ -1067,6 +1069,16 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           return reply.code(422).send({
             error: 'VALIDATION_ERROR',
             message: 'This E-Prescription contains no dispensable items.',
+          });
+        }
+
+        if (rxItemsRes.rows.some((item) => item.class_code === 'OBAT_BEBAS_TERBATAS')) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'E_RX_NOT_ALLOWED_FOR_OBAT_TERBATAS',
+            code: 'E_RX_NOT_ALLOWED_FOR_OBAT_TERBATAS',
+            message:
+              'E-Prescriptions cannot be redeemed for Obat Bebas Terbatas medicines. Weekly buying quota applies directly without E-Rx.',
           });
         }
 

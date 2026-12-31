@@ -54,16 +54,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -125,7 +128,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
   });
 
   it('GET /api/public/nav-taxonomy returns live DB drug categories, specialties, article categories, and tags', async () => {
-    const res = await app.inject({ method: 'GET', url: '/api/public/nav-taxonomy' });
+    const res = await testInject(app, { method: 'GET', url: '/api/public/nav-taxonomy' });
     expect(res.statusCode).toBe(200);
     const data = res.json();
     expect(data.drugCategories.length).toBeGreaterThanOrEqual(6);
@@ -136,12 +139,12 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
   });
 
   it('GET /api/public/articles/writers searches distinct published article writers', async () => {
-    const allRes = await app.inject({ method: 'GET', url: '/api/public/articles/writers' });
+    const allRes = await testInject(app, { method: 'GET', url: '/api/public/articles/writers' });
     expect(allRes.statusCode).toBe(200);
     const allData = allRes.json();
     expect(allData.items.length).toBeGreaterThanOrEqual(1);
 
-    const searchRes = await app.inject({
+    const searchRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/articles/writers?q=Nadia',
     });
@@ -154,7 +157,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
   });
 
   it('GET /api/public/articles supports multi-value drugCategory, tag, and writer filtering and rejects invalid Zod inputs', async () => {
-    const multiRes = await app.inject({
+    const multiRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/articles?drugCategory=demam-nyeri&drugCategory=batuk-flu&tag=FACT_CHECK',
     });
@@ -173,7 +176,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
       ).toBe(true);
     }
 
-    const writerRes = await app.inject({
+    const writerRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/articles?writer=${encodeURIComponent(managerAuthorId)}`,
     });
@@ -181,19 +184,19 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
     const writerData = writerRes.json();
     expect(writerData.items.length).toBeGreaterThanOrEqual(1);
 
-    const badSlugRes = await app.inject({
+    const badSlugRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/articles?drugCategory=INVALID%20SLUG!!',
     });
     expect(badSlugRes.statusCode).toBe(422);
 
-    const badTagRes = await app.inject({
+    const badTagRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/articles?tag=NOT_A_TAG',
     });
     expect(badTagRes.statusCode).toBe(422);
 
-    const badWriterRes = await app.inject({
+    const badWriterRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/articles?writer=not-a-uuid',
     });
@@ -202,7 +205,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
 
   it('Admin SEO Editorial POST/PATCH persists article_drug_categories and enforces RBAC & stealth 404 parity', async () => {
     // Stealth 404 parity for wrong prefix
-    const stealthRes = await app.inject({
+    const stealthRes = await testInject(app, {
       method: 'POST',
       url: '/api/wrong-prefix-rc13/articles',
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -211,7 +214,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
     expect(stealthRes.statusCode).toBe(404);
 
     // Customer forbidden
-    const custRes = await app.inject({
+    const custRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles`,
       headers: { cookie: cookieHeader(customer.cookies), 'x-csrf-token': customer.csrf },
@@ -224,7 +227,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
     expect([403, 404]).toContain(custRes.statusCode);
 
     // Basic admin creates draft with drugCategoryIds + articleTag
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -247,7 +250,7 @@ describe('Wave rc1-3 nav taxonomy, public articles multi-filter, and admin drug-
     expect(created.drugCategories[0].articleTag).toBe('FACT_CHECK');
 
     // Patch replaces drug categories & tag
-    const patchRes = await app.inject({
+    const patchRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/articles/${createdArticleId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },

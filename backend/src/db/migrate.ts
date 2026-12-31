@@ -768,10 +768,16 @@ async function migrate() {
       '../../drizzle/0001_iteration2_additive.sql',
     );
     const iter2AdditiveSql = await fs.readFile(migrationSqlPath, 'utf8');
+    const iter3QuotaSqlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../drizzle/0002_iteration3_weekly_quota.sql',
+    );
+    const iter3QuotaSql = await fs.readFile(iter3QuotaSqlPath, 'utf8');
 
     await client.query('BEGIN');
     await client.query(SCHEMA_SQL);
     await client.query(iter2AdditiveSql);
+    await client.query(iter3QuotaSql);
 
     if (appPassword) {
       const escapedPassword = appPassword.replace(/'/g, "''");

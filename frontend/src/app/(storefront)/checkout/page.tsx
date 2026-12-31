@@ -579,7 +579,22 @@ export default function CheckoutPage() {
                                 Rx
                               </span>
                             ) : null}
+                            {item.isObatTerbatas &&
+                            typeof item.weeklyQuotaLimit === 'number' &&
+                            typeof item.weeklyQuotaRemaining === 'number' ? (
+                              <span className="rounded-pill bg-[#DBEAFE] px-1.5 py-0.5 text-[10px] font-semibold text-[#1E3A8A] tabular-nums">
+                                {item.weeklyQuotaRemaining}/{item.weeklyQuotaLimit} left (7d)
+                              </span>
+                            ) : null}
                           </div>
+                          {item.isObatTerbatas ? (
+                            <Link
+                              href="/doctors"
+                              className="mt-1 inline-block text-[10px] font-semibold text-[#15803D] no-underline hover:text-[#14532D] hover:no-underline"
+                            >
+                              Need more? Book Clinic Visit
+                            </Link>
+                          ) : null}
                         </div>
                         <span className="shrink-0 font-mono font-semibold text-cf-ink tabular-nums">
                           {formatIdr(item.lineTotalIdr)}

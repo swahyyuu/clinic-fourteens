@@ -1,13 +1,66 @@
+import crypto from 'node:crypto';
 import dotenv from 'dotenv';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import pg from 'pg';
 import { hashPassword } from '../security/password.js';
+import { encryptAead, signPrescriptionEd25519 } from '../security/crypto.js';
+import { buildChatMessageAad } from '../modules/live-chat/helpers.js';
 
 dotenv.config({ path: '../.env' });
 dotenv.config();
 
 const { Client } = pg;
+
+function detUuid(key: string): string {
+  const hash = crypto.createHash('sha256').update(`cf-seed-v3:${key}`).digest();
+  const b = Buffer.from(hash.subarray(0, 16));
+  b[6] = (b[6]! & 0x0f) | 0x40;
+  b[8] = (b[8]! & 0x3f) | 0x80;
+  const h = b.toString('hex');
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20, 32)}`;
+}
+
+function getSeedCryptoKeys(): { aeadKey: string; rxPrivateKeyPem: string } {
+  let aeadKey = process.env.AEAD_MASTER_KEY_V1;
+  if (!aeadKey || Buffer.from(aeadKey, 'base64').length !== 32) {
+    aeadKey = crypto.createHash('sha256').update('cf-dev-seed-aead-fallback-v1').digest('base64');
+  }
+  let rxPrivateKeyPem = process.env.RX_SIGNING_PRIVATE_KEY_V1;
+  if (!rxPrivateKeyPem) {
+    const pair = crypto.generateKeyPairSync('ed25519');
+    rxPrivateKeyPem = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
+  }
+  return { aeadKey, rxPrivateKeyPem };
+}
+
+function daysFromNowIso(days: number, hourUtc = 3, minuteUtc = 0): string {
+  const d = new Date();
+  d.setUTCDate(d.getUTCDate() + days);
+  d.setUTCHours(hourUtc, minuteUtc, 0, 0);
+  return d.toISOString();
+}
+
+const DEFAULT_MEDICINE_OBJECT_KEYS: Record<string, string> = {
+  'paracetamol-500mg': 'medicine-image/paracetamol-500mg.webp',
+  'ibuprofen-200mg': 'medicine-image/ibuprofen-200mg.webp',
+  'antacid-mint-chewable': 'medicine-image/antacid-mint-chewable.webp',
+  'vitamin-c-500mg': 'medicine-image/vitamin-c-500mg.webp',
+  'cough-relief-syrup': 'medicine-image/cough-relief-syrup-60ml.webp',
+  'oral-rehydration-salt': 'medicine-image/oral-rehydration-salt.webp',
+  'cetirizine-10mg': 'medicine-image/cetirizine-10mg.webp',
+  'zinc-sulfate-20mg': 'medicine-image/zinc-sulfate-20mg.webp',
+  'amoxicillin-500mg': 'medicine-image/amoxicillin-500mg.webp',
+  'azithromycin-500mg': 'medicine-image/azithromycin-500mg.webp',
+  'mometasone-cream': 'medicine-image/mometasone-furoate-cream-10g.webp',
+  'omeprazole-20mg': 'medicine-image/omeprazole-20mg.webp',
+};
+
+const SEED_WEEKLY_QUOTAS: Record<string, number | null> = {
+  'ibuprofen-200mg': 2,
+  'cough-relief-syrup': 2,
+  'cetirizine-10mg': 3,
+};
 
 function buildMinimalPdf(title: string): Buffer {
   const safe = title.replace(/[()\\]/g, ' ');
@@ -177,6 +230,8 @@ async function seed() {
       ['admin@clinicfourteens.local', 'Dimas Hidayat', '081200000003', 'BASIC_ADMIN'],
       ['budi.santoso@clinicfourteens.local', 'Budi Santoso', '081200000101', 'CUSTOMER'],
       ['siti.rahma@clinicfourteens.local', 'Siti Rahma', '081200000102', 'CUSTOMER'],
+      ['dewi.lestari@clinicfourteens.local', 'Dewi Lestari', '081200000103', 'CUSTOMER'],
+      ['ahmad.fauzi@clinicfourteens.local', 'Ahmad Fauzi', '081200000104', 'CUSTOMER'],
     ] as const;
 
     for (const [email, fullName, phone, role] of accounts) {
@@ -323,14 +378,28 @@ async function seed() {
       const p = products[i];
       if (!p) continue;
       const [slug, name, priceIdr, cat, cls, form, mfg, spec, bpomNie, ingredient] = p;
+      const weeklyQuota = cls === 'OBAT_BEBAS_TERBATAS' ? (SEED_WEEKLY_QUOTAS[slug] ?? 2) : null;
+      const defaultImageKey = DEFAULT_MEDICINE_OBJECT_KEYS[slug];
+      const defaultImagesJson = JSON.stringify(defaultImageKey ? [defaultImageKey] : []);
+
       const prodRes = await client.query<{ id: string }>(
         `INSERT INTO products (
            slug, name, price_idr, category_id, classification_id, dosage_form_id, manufacturer_id,
            recommended_spec_id, bpom_nie, bpom_issue_date, bpom_valid_until, cpob_cert_ref,
            active_ingredients, indications, target_symptoms, dosage_administration,
-           contraindications, side_effects, storage_conditions, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,'PUBLISHED')
-         ON CONFLICT (slug) DO UPDATE SET name = EXCLUDED.name
+           contraindications, side_effects, storage_conditions, image_media_keys,
+           weekly_max_qty_per_account, status
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20::jsonb,$21,'PUBLISHED')
+         ON CONFLICT (slug) DO UPDATE SET
+           name = EXCLUDED.name,
+           weekly_max_qty_per_account = CASE
+             WHEN EXCLUDED.weekly_max_qty_per_account IS NOT NULL THEN COALESCE(products.weekly_max_qty_per_account, EXCLUDED.weekly_max_qty_per_account)
+             ELSE NULL
+           END,
+           image_media_keys = CASE
+             WHEN jsonb_array_length(products.image_media_keys) = 0 THEN EXCLUDED.image_media_keys
+             ELSE products.image_media_keys
+           END
          RETURNING id`,
         [
           slug,
@@ -352,10 +421,21 @@ async function seed() {
           'Hypersensitivity to active ingredients.',
           'Mild gastrointestinal discomfort in sensitive individuals.',
           'Store below 30C in a dry place away from direct sunlight.',
+          defaultImagesJson,
+          weeklyQuota,
         ],
       );
       const productId = prodRes.rows[0]?.id;
       if (!productId) continue;
+
+      const recommendedSpecId = specMap.get(spec);
+      if (recommendedSpecId) {
+        await client.query(
+          `INSERT INTO product_specialties (product_id, specialty_id)
+           VALUES ($1, $2) ON CONFLICT (product_id, specialty_id) DO NOTHING`,
+          [productId, recommendedSpecId],
+        );
+      }
 
       // Batch 1 intentionally within <= 90 days of expiry for Paracetamol to test 90d Admin alert KPI
       const isNearExpiry = i === 0;
@@ -437,14 +517,23 @@ async function seed() {
       }
     }
 
-    // 9. 1 Active OTC_ONLY Coupon
-    await client.query(
-      `INSERT INTO coupons (
-         code, scope, discount_type, discount_value, max_discount_idr, min_otc_spend_idr,
-         max_uses, per_user_limit, starts_at, ends_at, is_active
-       ) VALUES ('SEHATOTC10', 'OTC_ONLY', 'PERCENTAGE', 10, 50000, 50000, 500, 1, now() - INTERVAL '1 day', now() + INTERVAL '90 days', true)
-       ON CONFLICT (code) DO NOTHING`,
-    );
+    // 9. Active OTC_ONLY Coupons (idempotent)
+    const activeCoupons = [
+      ['SEHATOTC10', 'PERCENTAGE', 10, 50000, 50000, 500, 1, -1, 90],
+      ['HEMAT25K', 'FIXED_IDR', 25000, 25000, 100000, 300, 1, -1, 120],
+      ['SEHAT15OTC', 'PERCENTAGE', 15, 75000, 150000, 200, 1, -1, 60],
+      ['IMUNITAS20', 'PERCENTAGE', 20, 40000, 75000, 250, 1, -1, 45],
+    ] as const;
+    for (const [code, discountType, discountValue, maxDiscountIdr, minOtcSpendIdr, maxUses, perUserLimit, startDays, endDays] of activeCoupons) {
+      await client.query(
+        `INSERT INTO coupons (
+           code, scope, discount_type, discount_value, max_discount_idr, min_otc_spend_idr,
+           max_uses, per_user_limit, starts_at, ends_at, is_active
+         ) VALUES ($1, 'OTC_ONLY', $2::discount_enum, $3, $4, $5, $6, $7, now() + ($8 || ' days')::interval, now() + ($9 || ' days')::interval, true)
+         ON CONFLICT (code) DO NOTHING`,
+        [code, discountType, discountValue, maxDiscountIdr, minOtcSpendIdr, maxUses, perUserLimit, startDays, endDays],
+      );
+    }
 
     // 9b. Default Courier Services configuration (idempotent, preserves admin edits)
     const courierServices = [
@@ -479,6 +568,464 @@ async function seed() {
          VALUES ($1,$2,$3,$4,$5) ON CONFLICT (slug) DO UPDATE SET answer = EXCLUDED.answer`,
         [slug, topic, question, answer, sortOrder],
       );
+    }
+
+    // -----------------------------------------------------------------------
+    // 11. Iteration 3 Comprehensive Idempotent Operational Seeds (Item #32)
+    //     Covers EVERY enum status for Appointments, Live Consultations,
+    //     E-Prescriptions, Orders (all 3 drug labels), Tickets & Notifications.
+    // -----------------------------------------------------------------------
+    const { aeadKey, rxPrivateKeyPem } = getSeedCryptoKeys();
+
+    const userRows = await client.query<{ id: string; email: string; full_name: string }>(
+      `SELECT id, email, full_name FROM users`,
+    );
+    const userByEmail = new Map(userRows.rows.map((u) => [u.email, u]));
+
+    const budi = userByEmail.get('budi.santoso@clinicfourteens.local');
+    const siti = userByEmail.get('siti.rahma@clinicfourteens.local');
+    const dewi = userByEmail.get('dewi.lestari@clinicfourteens.local');
+    const ahmad = userByEmail.get('ahmad.fauzi@clinicfourteens.local');
+
+    const drAndi = userByEmail.get('dr.andi@clinicfourteens.local');
+    const drLaras = userByEmail.get('dr.laras@clinicfourteens.local');
+    const drFajar = userByEmail.get('dr.fajar@clinicfourteens.local');
+    const drMaya = userByEmail.get('dr.maya@clinicfourteens.local');
+    const drHendra = userByEmail.get('dr.hendra@clinicfourteens.local');
+
+    const prodRows = await client.query<{
+      id: string;
+      slug: string;
+      name: string;
+      price_idr: string;
+      bpom_nie: string;
+      class_code: string;
+      batch_id: string | null;
+    }>(
+      `SELECT p.id, p.slug, p.name, p.price_idr::text, p.bpom_nie, dc.code AS class_code,
+              (SELECT b.id FROM product_batches b WHERE b.product_id = p.id ORDER BY b.expiry_date ASC LIMIT 1) AS batch_id
+       FROM products p
+       JOIN drug_classifications dc ON dc.id = p.classification_id`,
+    );
+    const prodBySlug = new Map(prodRows.rows.map((p) => [p.slug, p]));
+
+    const docProfRows = await client.query<{
+      user_id: string;
+      str_number: string;
+      sip_number: string;
+      sip_expiry_date: string | Date;
+      specialty_name: string;
+    }>(
+      `SELECT dp.user_id, dp.str_number, dp.sip_number, dp.sip_expiry_date, ds.name AS specialty_name
+       FROM doctor_profiles dp
+       JOIN doctor_specializations ds ON ds.id = dp.specialization_id`,
+    );
+    const docProfById = new Map(docProfRows.rows.map((d) => [d.user_id, d]));
+
+    if (budi && siti && dewi && ahmad && drAndi && drLaras && drFajar && drMaya && drHendra) {
+      // 11a. Seeded customer addresses (primary address guarded by partial unique index)
+      const addrSeeds = [
+        [detUuid('addr-budi-home'), budi.id, 'Home', 'Budi Santoso', '081200000101', 'DKI Jakarta', 'Jakarta Selatan', 'Kebayoran Baru', '12110', 'Jl. Senopati No. 14, Kebayoran Baru', -6.2297, 106.8095, 'Leave at front security desk', true],
+        [detUuid('addr-siti-home'), siti.id, 'Home', 'Siti Rahma', '081200000102', 'DKI Jakarta', 'Jakarta Pusat', 'Menteng', '10310', 'Jl. Diponegoro No. 28, Menteng', -6.1984, 106.8358, 'Ring lobby bell', true],
+        [detUuid('addr-dewi-office'), dewi.id, 'Office', 'Dewi Lestari', '081200000103', 'DKI Jakarta', 'Jakarta Selatan', 'Setiabudi', '12920', 'Jl. Jend. Sudirman Kav. 52, SCBD', -6.2253, 106.8098, 'Lobby Tower B reception', true],
+      ] as const;
+      for (const [id, userId, label, recName, recPhone, prov, city, dist, zip, street, lat, lng, notes, isPrimary] of addrSeeds) {
+        await client.query(
+          `INSERT INTO user_addresses (
+             id, user_id, label, recipient_name, recipient_phone, province, city, district,
+             postal_code, street_address, latitude, longitude, courier_notes, is_primary
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+           ON CONFLICT DO NOTHING`,
+          [id, userId, label, recName, recPhone, prov, city, dist, zip, street, lat, lng, notes, isPrimary],
+        );
+      }
+
+      // 11b. Appointments — ALL 10 appt_status_enum statuses
+      const apptSeeds = [
+        ['APT-SEED-001', budi.id, drAndi.id, 3, 2, 'Routine general health checkup', 120000n, 10, 'SPECIALTY_DEFAULT', 'PENDING_DOCTOR_CONFIRM'],
+        ['APT-SEED-002', siti.id, drLaras.id, 4, 3, 'Follow-up blood pressure review', 220000n, 0, 'NONE', 'DECLINED_BY_DOCTOR'],
+        ['APT-SEED-003', budi.id, drFajar.id, 5, 2, 'Pediatric fever & immunity consult', 200000n, 15, 'DOCTOR_OVERRIDE', 'AWAITING_PAYMENT_24H'],
+        ['APT-SEED-004', dewi.id, drMaya.id, 6, 4, 'Sensitive skin rash evaluation', 240000n, 0, 'NONE', 'EXPIRED_UNPAID'],
+        ['APT-SEED-005', ahmad.id, drHendra.id, 7, 3, 'Chronic sinus congestion visit', 215000n, 0, 'NONE', 'CANCELLED_UNPAID'],
+        ['APT-SEED-006', siti.id, drAndi.id, 8, 5, 'Annual preventive screening', 120000n, 0, 'NONE', 'CANCELLED_SYSTEM'],
+        ['APT-SEED-007', budi.id, drLaras.id, 9, 2, 'Digestive wellness consultation', 220000n, 10, 'SPECIALTY_DEFAULT', 'CONFIRMED_PAID'],
+        ['APT-SEED-008', dewi.id, drAndi.id, 1, 3, 'Headache and hydration review', 120000n, 0, 'NONE', 'CHECKED_IN'],
+        ['APT-SEED-009', budi.id, drMaya.id, -14, 2, 'Seasonal eczema follow-up', 240000n, 0, 'NONE', 'COMPLETED'],
+        ['APT-SEED-010', ahmad.id, drFajar.id, -10, 4, 'Childhood nutrition consult', 200000n, 0, 'NONE', 'NO_SHOW'],
+      ] as const;
+
+      for (const [ref, patId, docId, dayOffset, hourUtc, reason, origFee, discPct, discSrc, status] of apptSeeds) {
+        const startIso = daysFromNowIso(dayOffset, hourUtc, 0);
+        const endIso = new Date(new Date(startIso).getTime() + 30 * 60 * 1000).toISOString();
+        const finalFee = discPct > 0 ? (origFee * BigInt(100 - discPct) + 50n) / 100n : origFee;
+        const isPaid = ['CONFIRMED_PAID', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW'].includes(status);
+        const confirmedAt = ['AWAITING_PAYMENT_24H', 'EXPIRED_UNPAID', 'CANCELLED_UNPAID', ...['CONFIRMED_PAID', 'CHECKED_IN', 'COMPLETED', 'NO_SHOW']].includes(status)
+          ? startIso
+          : null;
+        await client.query(
+          `INSERT INTO appointments (
+             id, appointment_ref, patient_id, doctor_id, slot_start_at, slot_end_at,
+             visit_reason, fee_idr, original_fee_idr, discount_percent, final_fee_idr,
+             discount_source, status, decline_note, confirmed_at, payment_expires_at, paid_at
+           ) VALUES (
+             $1,$2,$3,$4,$5::timestamptz,$6::timestamptz,
+             $7,$8,$9,$10,$11,
+             $12,$13::appt_status_enum,$14,$15::timestamptz,$16::timestamptz,$17::timestamptz
+           ) ON CONFLICT (appointment_ref) DO NOTHING`,
+          [
+            detUuid(`appt:${ref}`),
+            ref,
+            patId,
+            docId,
+            startIso,
+            endIso,
+            reason,
+            finalFee.toString(),
+            origFee.toString(),
+            discPct,
+            finalFee.toString(),
+            discSrc,
+            status,
+            status === 'DECLINED_BY_DOCTOR' ? 'Slot unavailable due to ward round; please choose afternoon slot.' : null,
+            confirmedAt,
+            status === 'AWAITING_PAYMENT_24H' ? daysFromNowIso(1, hourUtc, 0) : null,
+            isPaid ? new Date(new Date(startIso).getTime() - 24 * 60 * 60 * 1000).toISOString() : null,
+          ],
+        );
+      }
+
+      // 11c. Live Consultations — ALL 11 chat_status_enum statuses (with AEAD messages & read/unread mix)
+      const amox = prodBySlug.get('amoxicillin-500mg');
+      const azith = prodBySlug.get('azithromycin-500mg');
+      const momet = prodBySlug.get('mometasone-cream');
+      const omep = prodBySlug.get('omeprazole-20mg');
+      const para = prodBySlug.get('paracetamol-500mg');
+      const ibu = prodBySlug.get('ibuprofen-200mg');
+      const cough = prodBySlug.get('cough-relief-syrup');
+      const cet = prodBySlug.get('cetirizine-10mg');
+
+      const chatSeeds = [
+        ['CHAT-01', budi.id, drAndi.id, 'GENERAL', para?.id ?? null, 50000n, 'PENDING_PAYMENT', -1],
+        ['CHAT-02', siti.id, drLaras.id, 'GENERAL', null, 85000n, 'EXPIRED_UNPAID', -5],
+        ['CHAT-03', dewi.id, drMaya.id, 'OBAT_KERAS_DISCOUNTED', momet?.id ?? null, 65000n, 'CANCELLED_UNPAID', -4],
+        ['CHAT-04', ahmad.id, drHendra.id, 'GENERAL', null, 85000n, 'PAYMENT_FAILED', -3],
+        ['CHAT-05', budi.id, drAndi.id, 'OBAT_KERAS_DISCOUNTED', amox?.id ?? null, 35000n, 'WAITING_DOCTOR', -1],
+        ['CHAT-06', siti.id, drLaras.id, 'OBAT_KERAS_DISCOUNTED', omep?.id ?? null, 60000n, 'ACTIVE', 0],
+        ['CHAT-07', dewi.id, drFajar.id, 'GENERAL', null, 80000n, 'WRAP_UP', 0],
+        ['CHAT-08', ahmad.id, drMaya.id, 'OBAT_KERAS_DISCOUNTED', momet?.id ?? null, 65000n, 'DOCTOR_CLOSE_PENDING', -2],
+        ['CHAT-09', budi.id, drHendra.id, 'GENERAL', null, 85000n, 'PATIENT_CLOSE_PENDING', -2],
+        ['CHAT-10', budi.id, drLaras.id, 'OBAT_KERAS_DISCOUNTED', azith?.id ?? null, 60000n, 'CLOSED_DUAL', -15],
+        ['CHAT-11', siti.id, drAndi.id, 'OBAT_KERAS_DISCOUNTED', amox?.id ?? null, 35000n, 'CLOSED_AUTO_24H', -18],
+      ] as const;
+
+      for (const [key, patId, docId, cType, triggerProdId, fee, status, dayOffset] of chatSeeds) {
+        const sessionId = detUuid(`chat:${key}`);
+        const createdIso = daysFromNowIso(dayOffset, 4, 0);
+        const isStarted = ['ACTIVE', 'WRAP_UP', 'DOCTOR_CLOSE_PENDING', 'PATIENT_CLOSE_PENDING', 'CLOSED_DUAL', 'CLOSED_AUTO_24H'].includes(status);
+        const isClosed = ['CLOSED_DUAL', 'CLOSED_AUTO_24H'].includes(status);
+        const hasRx = ['CHAT-08', 'CHAT-10', 'CHAT-11'].includes(key);
+        await client.query(
+          `INSERT INTO consultation_sessions (
+             id, patient_id, doctor_id, consultation_type, trigger_product_id, fee_idr,
+             original_fee_idr, discount_percent, final_fee_idr, discount_source,
+             status, started_at, consult_end_at, wrap_up_at, doctor_closed_at,
+             patient_closed_at, closed_at, closure_reason, has_e_prescription, created_at
+           ) VALUES (
+             $1,$2,$3,$4::consult_type_enum,$5,$6,
+             $6,0,$6,'NONE',
+             $7::chat_status_enum,$8::timestamptz,$9::timestamptz,$10::timestamptz,$11::timestamptz,
+             $12::timestamptz,$13::timestamptz,$14,$15,$16::timestamptz
+           ) ON CONFLICT (id) DO NOTHING`,
+          [
+            sessionId,
+            patId,
+            docId,
+            cType,
+            triggerProdId,
+            fee.toString(),
+            status,
+            isStarted ? createdIso : null,
+            isStarted ? new Date(new Date(createdIso).getTime() + 15 * 60 * 1000).toISOString() : null,
+            ['WRAP_UP', 'DOCTOR_CLOSE_PENDING', 'PATIENT_CLOSE_PENDING', 'CLOSED_DUAL', 'CLOSED_AUTO_24H'].includes(status) ? createdIso : null,
+            ['DOCTOR_CLOSE_PENDING', 'CLOSED_DUAL'].includes(status) ? createdIso : null,
+            ['PATIENT_CLOSE_PENDING', 'CLOSED_DUAL'].includes(status) ? createdIso : null,
+            isClosed ? createdIso : null,
+            status === 'CLOSED_DUAL' ? 'DUAL_AGREEMENT' : status === 'CLOSED_AUTO_24H' ? 'AUTO_24H' : null,
+            hasRx,
+            createdIso,
+          ],
+        );
+
+        // Seed AEAD-encrypted messages on active/waiting/closed chats (mixed read/unread)
+        if (isStarted || status === 'WAITING_DOCTOR') {
+          const msg1Id = detUuid(`chat-msg:${key}:1`);
+          const msg1Text = 'Hello Doctor, I have been experiencing symptoms for two days and would like advice.';
+          const enc1 = encryptAead(msg1Text, aeadKey, buildChatMessageAad(sessionId, msg1Id, patId), 'v1');
+          const msg1ReadAt = status === 'WAITING_DOCTOR' ? null : createdIso;
+          await client.query(
+            `INSERT INTO consultation_messages (
+               id, session_id, sender_id, client_message_id, body_ciphertext, key_version, read_at, created_at
+             ) VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz)
+             ON CONFLICT (session_id, client_message_id) DO NOTHING`,
+            [msg1Id, sessionId, patId, detUuid(`chat-cmsg:${key}:1`), enc1.ciphertext, enc1.keyVersion, msg1ReadAt, createdIso],
+          );
+
+          if (isStarted) {
+            const msg2Id = detUuid(`chat-msg:${key}:2`);
+            const msg2Text = 'Thank you for reaching out. Let us review your history, allergies, and current fever before deciding on medication.';
+            const enc2 = encryptAead(msg2Text, aeadKey, buildChatMessageAad(sessionId, msg2Id, docId), 'v1');
+            const msg2Created = new Date(new Date(createdIso).getTime() + 2 * 60 * 1000).toISOString();
+            const msg2ReadAt = ['ACTIVE', 'WRAP_UP'].includes(status) ? null : msg2Created; // intentionally unread on active/wrap_up!
+            await client.query(
+              `INSERT INTO consultation_messages (
+                 id, session_id, sender_id, client_message_id, body_ciphertext, key_version, read_at, created_at
+               ) VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz,$8::timestamptz)
+               ON CONFLICT (session_id, client_message_id) DO NOTHING`,
+              [msg2Id, sessionId, docId, detUuid(`chat-cmsg:${key}:2`), enc2.ciphertext, enc2.keyVersion, msg2ReadAt, msg2Created],
+            );
+          }
+        }
+      }
+
+      // 11d. E-Prescriptions — ALL 11 rx_status_enum statuses (strictly OBAT_KERAS only — never OBAT_BEBAS_TERBATAS!)
+      const rxProductList = [amox, azith, momet, omep].filter(Boolean);
+      const rxSeeds = [
+        ['RX-SEED-001', 'CHAT-10', budi.id, drLaras.id, azith, 'DRAFT', 0, 7],
+        ['RX-SEED-002', 'CHAT-10', budi.id, drLaras.id, amox, 'ISSUED_SIGNED', -1, 6],
+        ['RX-SEED-003', 'CHAT-11', siti.id, drAndi.id, omep, 'PENDING_KYC', -1, 6],
+        ['RX-SEED-004', 'CHAT-11', siti.id, drAndi.id, momet, 'KYC_BLOCKED', -2, 5],
+        ['RX-SEED-005', 'CHAT-08', ahmad.id, drMaya.id, momet, 'IN_CART_HOLD', -1, 6],
+        ['RX-SEED-006', 'CHAT-10', budi.id, drLaras.id, omep, 'PENDING_PAYMENT', -1, 6],
+        ['RX-SEED-007', 'CHAT-10', budi.id, drLaras.id, azith, 'CONSUMED_ONLINE', -15, -8],
+        ['RX-SEED-008', 'CHAT-08', ahmad.id, drMaya.id, momet, 'ACTIVE_PICKUP', -1, 6],
+        ['RX-SEED-009', 'CHAT-11', siti.id, drAndi.id, amox, 'REDEEMED_OFFLINE', -18, -11],
+        ['RX-SEED-010', 'CHAT-10', dewi.id, drLaras.id, amox, 'EXPIRED_7D', -16, -9],
+        ['RX-SEED-011', 'CHAT-10', budi.id, drAndi.id, omep, 'VOIDED', -10, -3],
+      ] as const;
+
+      for (const [pickupRef, chatKey, patId, docId, prodOpt, status, issuedOffset, expiresOffset] of rxSeeds) {
+        const prod = prodOpt ?? rxProductList[0];
+        if (!prod) continue;
+        const rxId = detUuid(`rx:${pickupRef}`);
+        const docProf = docProfById.get(docId);
+        const docUser = [...userByEmail.values()].find((u) => u.id === docId);
+        const issuedAt = daysFromNowIso(issuedOffset, 5, 0);
+        const expiresAt = daysFromNowIso(expiresOffset, 5, 0);
+        const canonicalSnapshot: Record<string, unknown> = {
+          prescription_id: rxId,
+          pickup_ref_id: pickupRef,
+          consultation_session_id: detUuid(`chat:${chatKey}`),
+          patient_user_id: patId,
+          doctor_user_id: docId,
+          doctor: {
+            fullName: docUser?.full_name ?? 'Clinic Fourteens Doctor',
+            specialty: docProf?.specialty_name ?? 'Dokter Umum',
+            strNumber: docProf?.str_number ?? '3111100123456701',
+            sipNumber: docProf?.sip_number ?? 'SIP/C14/DU/2026/001',
+          },
+          items: [
+            {
+              productId: prod.id,
+              name: prod.name,
+              bpomNie: prod.bpom_nie.trim(),
+              classificationCode: prod.class_code,
+              prescribedQty: 1,
+              dosageInstructions: 'Take as directed by prescribing physician after meals.',
+            },
+          ],
+          issued_at: issuedAt,
+          expires_at: expiresAt,
+        };
+        const signed = signPrescriptionEd25519(canonicalSnapshot, rxPrivateKeyPem, 'rx-v1');
+        const kycVerifiedAt = ['CONSUMED_ONLINE', 'ACTIVE_PICKUP', 'REDEEMED_OFFLINE', 'IN_CART_HOLD', 'PENDING_PAYMENT'].includes(status)
+          ? issuedAt
+          : null;
+        const redeemedAt = ['CONSUMED_ONLINE', 'REDEEMED_OFFLINE'].includes(status) ? issuedAt : null;
+
+        await client.query(
+          `INSERT INTO e_prescriptions (
+             id, pickup_ref_id, consultation_session_id, doctor_id, patient_id,
+             has_obat_keras, clinical_notes, canonical_snapshot, signature_ed25519,
+             signing_key_id, status, issued_at, expires_at, kyc_verified_at, redeemed_at, void_reason
+           ) VALUES (
+             $1,$2,$3,$4,$5,
+             true,$6,$7::jsonb,$8,
+             $9,$10::rx_status_enum,$11::timestamptz,$12::timestamptz,$13::timestamptz,$14::timestamptz,$15
+           ) ON CONFLICT (pickup_ref_id) DO NOTHING`,
+          [
+            rxId,
+            pickupRef,
+            detUuid(`chat:${chatKey}`),
+            docId,
+            patId,
+            'Follow prescribed duration strictly and complete full course if antibiotic.',
+            JSON.stringify(canonicalSnapshot),
+            signed.signatureBase64,
+            signed.keyId,
+            status,
+            issuedAt,
+            expiresAt,
+            kycVerifiedAt,
+            redeemedAt,
+            status === 'VOIDED' ? 'Superseded by updated clinical assessment.' : null,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO e_prescription_items (
+             id, prescription_id, product_id, prescribed_qty, dosage_instructions, reserved_allocations
+           ) VALUES ($1,$2,$3,1,$4,'[]'::jsonb)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            detUuid(`rx-item:${pickupRef}:1`),
+            rxId,
+            prod.id,
+            'Take as directed by prescribing physician after meals.',
+          ],
+        );
+      }
+
+      // 11e. Orders — ALL 11 order_status_enum statuses + ALL 3 drug classifications
+      //      IMPORTANT: budi.santoso gets >=2 confirmed/paid orders for Item #25 testing,
+      //      AND all OBAT_BEBAS_TERBATAS orders are dated >7 days ago so fresh weekly quota room remains!
+      const orderSeeds = [
+        ['ORD-SEED-001', budi.id, para, 1, 'REGULAR', 'PENDING_PAYMENT', null, -1],
+        ['ORD-SEED-002', siti.id, para, 2, 'INSTANT', 'PAYMENT_EXPIRED', null, -10],
+        ['ORD-SEED-003', dewi.id, ibu, 1, 'SAME_DAY', 'CANCELLED_UNPAID', null, -12],
+        ['ORD-SEED-004', budi.id, para, 2, 'REGULAR', 'PAID_PROCESSING', null, -1],
+        ['ORD-SEED-005', budi.id, azith, 1, 'CLINIC_SELF_PICKUP', 'COMPLETED', 'RX-SEED-007', -15],
+        ['ORD-SEED-006', budi.id, ibu, 1, 'REGULAR', 'DELIVERED', null, -14],
+        ['ORD-SEED-007', siti.id, cough, 1, 'INSTANT', 'PACKING', null, -16],
+        ['ORD-SEED-008', dewi.id, cet, 1, 'SAME_DAY', 'SHIPPED', null, -17],
+        ['ORD-SEED-009', ahmad.id, para, 1, 'CLINIC_SELF_PICKUP', 'READY_FOR_PICKUP', null, -2],
+        ['ORD-SEED-010', siti.id, amox, 1, 'CLINIC_SELF_PICKUP', 'COLLECTED', 'RX-SEED-009', -18],
+        ['ORD-SEED-011', ahmad.id, cough, 1, 'REGULAR', 'DISPUTED', null, -20],
+      ] as const;
+
+      for (const [orderRef, userId, prodOpt, qty, fulMode, status, rxRef, dayOffset] of orderSeeds) {
+        if (!prodOpt?.batch_id) continue;
+        const orderId = detUuid(`order:${orderRef}`);
+        const createdIso = daysFromNowIso(dayOffset, 6, 0);
+        const unitPrice = BigInt(prodOpt.price_idr);
+        const lineTotal = unitPrice * BigInt(qty);
+        const isKeras = prodOpt.class_code === 'OBAT_KERAS';
+        const shippingFee = fulMode === 'CLINIC_SELF_PICKUP' ? 0n : 18000n;
+        const grandTotal = lineTotal + shippingFee;
+        const isPaid = !['PENDING_PAYMENT', 'PAYMENT_EXPIRED', 'CANCELLED_UNPAID'].includes(status);
+
+        await client.query(
+          `INSERT INTO orders (
+             id, order_ref, user_id, prescription_id, fulfillment_mode, courier_code, tracking_number,
+             shipping_address_snapshot, otc_subtotal_idr, rx_subtotal_idr, coupon_discount_idr,
+             shipping_fee_idr, grand_total_idr, status, payment_expires_at, paid_at, completed_at, created_at
+           ) VALUES (
+             $1,$2,$3,$4,$5::fulfillment_enum,$6,$7,
+             $8::jsonb,$9,$10,0,
+             $11,$12,$13::order_status_enum,$14::timestamptz,$15::timestamptz,$16::timestamptz,$17::timestamptz
+           ) ON CONFLICT (order_ref) DO NOTHING`,
+          [
+            orderId,
+            orderRef,
+            userId,
+            rxRef ? detUuid(`rx:${rxRef}`) : null,
+            fulMode,
+            fulMode === 'CLINIC_SELF_PICKUP' ? 'CF-PICKUP' : 'CF-REG',
+            `TRK-${orderRef}`,
+            JSON.stringify({ label: 'Seeded Address', city: 'Jakarta Selatan', streetSummary: 'Clinic Fourteens Coverage Area' }),
+            isKeras ? '0' : lineTotal.toString(),
+            isKeras ? lineTotal.toString() : '0',
+            shippingFee.toString(),
+            grandTotal.toString(),
+            status,
+            status === 'PENDING_PAYMENT' ? daysFromNowIso(1, 6, 0) : null,
+            isPaid ? createdIso : null,
+            ['COMPLETED', 'COLLECTED', 'DELIVERED'].includes(status) ? createdIso : null,
+            createdIso,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO order_items (
+             id, order_id, product_id, batch_id, quantity, unit_price_idr, line_total_idr, is_obat_keras
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            detUuid(`order-item:${orderRef}:1`),
+            orderId,
+            prodOpt.id,
+            prodOpt.batch_id,
+            qty,
+            unitPrice.toString(),
+            lineTotal.toString(),
+            isKeras,
+          ],
+        );
+
+        await client.query(
+          `INSERT INTO payment_transactions (
+             id, target_type, target_id, user_id, method, amount_idr, status, provider_event_id, paid_at, created_at
+           ) VALUES ($1,'ORDER',$2,$3,'QRIS',$4,$5::payment_status_enum,$6,$7::timestamptz,$8::timestamptz)
+           ON CONFLICT (id) DO NOTHING`,
+          [
+            detUuid(`pay:${orderRef}`),
+            orderId,
+            userId,
+            grandTotal.toString(),
+            isPaid ? 'PAID' : status === 'PENDING_PAYMENT' ? 'PENDING' : 'EXPIRED',
+            `seed-evt-${orderRef}`,
+            isPaid ? createdIso : null,
+            createdIso,
+          ],
+        );
+      }
+
+      // 11f. Support Tickets spanning categories & statuses
+      const ticketSeeds = [
+        ['TKT-SEED-001', budi.id, 'ORDER_DELIVERY', 'NORMAL', 'OPEN', 'ORD-SEED-004', 'Delivery ETA question for my confirmed order'],
+        ['TKT-SEED-002', budi.id, 'PAID_CHAT_APPOINTMENT_ISSUE', 'HIGH', 'IN_REVIEW', 'APT-SEED-007', 'Clinic arrival checklist question'],
+        ['TKT-SEED-003', siti.id, 'OBAT_KERAS_KYC', 'NORMAL', 'AWAITING_CUSTOMER', 'RX-SEED-003', 'Camera confirmation prompt on mobile browser'],
+        ['TKT-SEED-004', dewi.id, 'ACCOUNT_SECURITY', 'LOW', 'RESOLVED', null, 'Question about updating notification preferences'],
+        ['TKT-SEED-005', ahmad.id, 'PRIVACY_DATA_RIGHTS_UUPDP', 'NORMAL', 'CLOSED', null, 'UU PDP personal data retention inquiry'],
+        ['TKT-SEED-006', siti.id, 'OTHER', 'LOW', 'OPEN', null, 'Clinic operating hours during holiday'],
+      ] as const;
+
+      for (const [ref, userId, cat, prio, status, linkedRef, subject] of ticketSeeds) {
+        const ticketId = detUuid(`ticket:${ref}`);
+        await client.query(
+          `INSERT INTO support_tickets (
+             id, ticket_ref, user_id, category, priority, status, linked_ref_id, subject, sla_due_at
+           ) VALUES ($1,$2,$3,$4::ticket_cat_enum,$5::ticket_prio_enum,$6::ticket_status_enum,$7,$8,now() + INTERVAL '48 hours')
+           ON CONFLICT (ticket_ref) DO NOTHING`,
+          [ticketId, ref, userId, cat, prio, status, linkedRef, subject],
+        );
+        await client.query(
+          `INSERT INTO support_ticket_messages (id, ticket_id, sender_id, body, is_internal)
+           VALUES ($1,$2,$3,$4,false)
+           ON CONFLICT (id) DO NOTHING`,
+          [detUuid(`ticket-msg:${ref}:1`), ticketId, userId, `Seeded inquiry: ${subject}`],
+        );
+      }
+
+      // 11g. Notifications spanning categories (mixed read & unread)
+      const notifSeeds = [
+        ['NTF-01', budi.id, 'Orders', 'Order ORD-SEED-004 Confirmed', 'Your pharmacy order is being prepared for dispatch.', `/account/orders/${detUuid('order:ORD-SEED-004')}`, false],
+        ['NTF-02', budi.id, 'Orders', 'Order ORD-SEED-005 Completed', 'Thank you for collecting your order at Clinic Fourteens.', `/account/orders/${detUuid('order:ORD-SEED-005')}`, true],
+        ['NTF-03', budi.id, 'Appointments', 'Appointment APT-SEED-007 Confirmed', 'Your 30-minute WIB clinic slot with dr. Larasati Putri is confirmed.', `/account/appointments/${detUuid('appt:APT-SEED-007')}`, false],
+        ['NTF-04', budi.id, 'Live Chat', 'Consultation waiting for doctor', 'Your specialist consultation is queued and ready.', `/account/chats/${detUuid('chat:CHAT-05')}`, false],
+        ['NTF-05', budi.id, 'E-Prescriptions', 'New signed E-Prescription ready', 'E-Prescription RX-SEED-002 is valid for 7 days.', `/account/prescriptions/${detUuid('rx:RX-SEED-002')}`, false],
+        ['NTF-06', budi.id, 'Tickets', 'Support ticket TKT-SEED-002 updated', 'Our care team is reviewing your appointment checklist inquiry.', `/account/tickets/${detUuid('ticket:TKT-SEED-002')}`, true],
+        ['NTF-07', budi.id, 'System', 'Weekly quota policy reminder', 'Obat Bebas Terbatas medicines enforce a rolling 7-day unit allowance per account.', '/pharmacy', true],
+        ['NTF-08', siti.id, 'Orders', 'Order ORD-SEED-007 Packing', 'Your medicine package is being sealed with FEFO verification.', `/account/orders/${detUuid('order:ORD-SEED-007')}`, false],
+      ] as const;
+
+      for (const [key, userId, category, title, body, targetUrl, isRead] of notifSeeds) {
+        await client.query(
+          `INSERT INTO notifications (id, user_id, category, title, body, target_url, read_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7::timestamptz)
+           ON CONFLICT (id) DO NOTHING`,
+          [detUuid(`notif:${key}`), userId, category, title, body, targetUrl, isRead ? daysFromNowIso(-1, 8, 0) : null],
+        );
+      }
     }
 
     await client.query('COMMIT');
