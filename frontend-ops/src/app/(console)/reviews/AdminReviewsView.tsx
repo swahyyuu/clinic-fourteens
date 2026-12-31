@@ -12,7 +12,6 @@ import {
   Filter,
   Image as ImageIcon,
   MoreHorizontal,
-  Search,
   ShieldCheck,
   Star,
   Video,
@@ -21,6 +20,7 @@ import {
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -448,23 +448,22 @@ export function AdminReviewsView({ adminPrefixOverride }: AdminReviewsViewProps)
 
       {/* Search & Compact Multi-Select Filters Grid */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative min-w-[220px] flex-1 max-w-md">
-          <Search
-            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => {
-              setSearchQuery(e.target.value);
-              setPage(1);
-            }}
-            placeholder="Search product name, comment, or ID..."
-            aria-label="Search reviews"
-            className="w-full rounded-pill border border-cf-border-strong bg-white py-2 pl-9 pr-4 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-          />
-        </div>
+        <SearchAutocomplete
+          value={searchQuery}
+          onChange={(val) => {
+            setSearchQuery(val);
+            setPage(1);
+          }}
+          endpoint="/api/ops/search/suggest?scope=reviews"
+          placeholder="Search product name, comment, or ID..."
+          ariaLabel="Search reviews"
+          containerClassName="min-w-[220px] flex-1 max-w-md"
+          inputClassName="w-full rounded-pill border border-cf-border-strong bg-white py-2 pl-9 pr-4 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+          onSelectSuggestion={(item) => {
+            setSearchQuery(item.value);
+            setPage(1);
+          }}
+        />
 
         <div ref={filtersRef} className="relative">
           <button

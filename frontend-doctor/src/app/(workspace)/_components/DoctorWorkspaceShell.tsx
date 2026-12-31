@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useState, type ReactNode } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { DoctorGroupedNotificationBell } from '@/components/notifications/GroupedNotificationBell';
 import { LoadingSkeleton, PermissionGuardState } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 
@@ -97,6 +98,7 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {authChecked && user?.role === 'DOCTOR' ? <DoctorGroupedNotificationBell /> : null}
             {user?.doctorBadge ? (
               <span className="rounded-pill bg-cf-cyan px-2.5 py-1 text-[11px] font-semibold text-cf-navy">
                 Doctor

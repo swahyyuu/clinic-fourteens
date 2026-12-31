@@ -1,7 +1,8 @@
 'use client';
 
-import { ChevronDown, Search } from 'lucide-react';
+import { ChevronDown } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -67,22 +68,17 @@ export function FaqAccordionClient({
         <label htmlFor="faq-search" className="block text-sm font-semibold text-cf-ink">
           Search questions
         </label>
-        <div className="relative mt-2">
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-            aria-hidden="true"
-          />
-          <input
-            id="faq-search"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search BPOM, Obat Keras, live consultation, Paid Finality, UU PDP..."
-            aria-invalid={Boolean(validationError)}
-            aria-describedby={validationError ? 'faq-search-error' : undefined}
-            className="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-          />
-        </div>
+        <SearchAutocomplete
+          id="faq-search"
+          value={query}
+          onChange={setQuery}
+          endpoint="/api/public/search/suggest?scope=faqs"
+          placeholder="Search BPOM, Obat Keras, live consultation, Paid Finality, UU PDP..."
+          ariaLabel="Search questions"
+          containerClassName="mt-2"
+          inputClassName="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+          onSelectSuggestion={(item) => setQuery(item.value)}
+        />
         {validationError ? (
           <ValidationErrorBanner id="faq-search-error" message={validationError} className="mt-3" />
         ) : null}

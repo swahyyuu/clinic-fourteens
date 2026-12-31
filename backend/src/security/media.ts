@@ -83,6 +83,154 @@ export async function sanitizeAndConvertToWebp(
   return output;
 }
 
+const NEAR_WHITE_THRESHOLD = 242;
+
+function isNearWhitePixel(data: Buffer, idx: number): boolean {
+  const r = data[idx] ?? 0;
+  const g = data[idx + 1] ?? 0;
+  const b = data[idx + 2] ?? 0;
+  const a = data[idx + 3] ?? 0;
+  return a >= 200 && r >= NEAR_WHITE_THRESHOLD && g >= NEAR_WHITE_THRESHOLD && b >= NEAR_WHITE_THRESHOLD;
+}
+
+/**
+ * Converts a clinic/brand/courier logo raster image into an alpha-transparent,
+ * edge-trimmed, EXIF-free WebP object.
+ * - If outer corners are already transparent, preserves existing alpha.
+ * - If outer corners are opaque near-white (RGB >= 242), applies an outer-border
+ *   BFS floodfill so interior white emblem/text pixels remain untouched.
+ */
+export async function convertLogoToTransparentWebp(
+  input: Buffer,
+  options: WebpConvertOptions = {},
+): Promise<Buffer> {
+  const maxInputBytes = options.maxInputBytes ?? MAX_MEDIA_BYTES;
+  if (input.length === 0 || input.length > maxInputBytes) {
+    throw new Error(`Image must be non-empty and at most ${Math.round(maxInputBytes / (1024 * 1024))} MB`);
+  }
+
+  const format = detectImageMagicBytes(input);
+  if (!format) {
+    throw new Error('INVALID_MEDIA: Only valid JPEG, PNG, or WebP images are permitted');
+  }
+
+  let pipeline = sharp(input, { failOn: 'error' }).rotate();
+  if (options.maxWidth) {
+    pipeline = pipeline.resize({ width: options.maxWidth, withoutEnlargement: true });
+  }
+  const { data, info } = await pipeline
+    .ensureAlpha()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+
+  const width = info.width;
+  const height = info.height;
+  const channels = info.channels; // 4 (RGBA)
+
+  const cornerCoords: Array<[number, number]> = [
+    [0, 0],
+    [width - 1, 0],
+    [0, height - 1],
+    [width - 1, height - 1],
+  ];
+  const cornerPixels = cornerCoords.map(([cx, cy]) => (cy * width + cx) * channels);
+  const hasTransparentCorners = cornerPixels.every((idx) => (data[idx + 3] ?? 255) < 25);
+  const opaqueCornerPixels = cornerPixels.filter((idx) => (data[idx + 3] ?? 255) >= 200);
+  const shouldStripWhiteBg =
+    !hasTransparentCorners &&
+    opaqueCornerPixels.length > 0 &&
+    opaqueCornerPixels.every((idx) => isNearWhitePixel(data, idx));
+
+  if (shouldStripWhiteBg && width > 0 && height > 0) {
+    const visited = new Uint8Array(width * height);
+    const queue = new Int32Array(width * height);
+    let head = 0;
+    let tail = 0;
+
+    const tryEnqueue = (x: number, y: number) => {
+      const pos = y * width + x;
+      if (visited[pos]) return;
+      const idx = pos * channels;
+      const a = data[idx + 3] ?? 255;
+      if (a < 25 || isNearWhitePixel(data, idx)) {
+        visited[pos] = 1;
+        queue[tail] = pos;
+        tail += 1;
+      }
+    };
+
+    for (let x = 0; x < width; x += 1) {
+      tryEnqueue(x, 0);
+      tryEnqueue(x, height - 1);
+    }
+    for (let y = 1; y < height - 1; y += 1) {
+      tryEnqueue(0, y);
+      tryEnqueue(width - 1, y);
+    }
+
+    while (head < tail) {
+      const pos = queue[head]!;
+      head += 1;
+      const x = pos % width;
+      const y = (pos - x) / width;
+      data[pos * channels + 3] = 0;
+
+      if (x > 0) tryEnqueue(x - 1, y);
+      if (x < width - 1) tryEnqueue(x + 1, y);
+      if (y > 0) tryEnqueue(x, y - 1);
+      if (y < height - 1) tryEnqueue(x, y + 1);
+    }
+
+    // Soften 1px anti-aliased neutral near-white fringe adjacent to stripped border pixels
+    for (let y = 0; y < height; y += 1) {
+      for (let x = 0; x < width; x += 1) {
+        const pos = y * width + x;
+        if (visited[pos]) continue;
+        const touchesRemoved =
+          (x > 0 && visited[pos - 1] === 1) ||
+          (x < width - 1 && visited[pos + 1] === 1) ||
+          (y > 0 && visited[pos - width] === 1) ||
+          (y < height - 1 && visited[pos + width] === 1);
+        if (!touchesRemoved) continue;
+        const idx = pos * channels;
+        const r = data[idx] ?? 0;
+        const g = data[idx + 1] ?? 0;
+        const b = data[idx + 2] ?? 0;
+        const a = data[idx + 3] ?? 255;
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        if (a > 0 && minC >= 225 && maxC - minC <= 18) {
+          const factor = Math.max(0, Math.min(1, (245 - minC) / 25));
+          data[idx + 3] = Math.round(a * factor);
+        }
+      }
+    }
+  }
+
+  let outPipeline = sharp(data, { raw: { width, height, channels } });
+  try {
+    const trimmed = await outPipeline
+      .trim({ background: { r: 0, g: 0, b: 0, alpha: 0 }, threshold: 10 })
+      .webp({ alphaQuality: 95, quality: options.quality ?? 92 })
+      .toBuffer();
+    if (trimmed.length > 0 && trimmed.length <= MAX_MEDIA_BYTES) {
+      return trimmed;
+    }
+  } catch {
+    // Fallback without trim when image is uniform or empty after trim
+    outPipeline = sharp(data, { raw: { width, height, channels } });
+  }
+
+  const output = await outPipeline
+    .webp({ alphaQuality: 95, quality: options.quality ?? 92 })
+    .toBuffer();
+
+  if (output.length > MAX_MEDIA_BYTES) {
+    throw new Error('Converted logo WebP exceeds 5 MB limit');
+  }
+  return output;
+}
+
 const MAX_STATIC_SVG_BYTES = 512 * 1024;
 
 /**

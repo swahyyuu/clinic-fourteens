@@ -436,7 +436,7 @@ export default function OrderDetailPage() {
             Items &amp; BPOM / Batch Receipt
           </h3>
           {order.payment ? (
-            <ProviderLogoSlot provider={order.payment.method} width={48} height={22} showLabel />
+            <ProviderLogoSlot provider={order.payment.method} width={64} height={28} showLabel />
           ) : null}
         </div>
 

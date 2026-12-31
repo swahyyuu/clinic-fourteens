@@ -6,9 +6,10 @@ import {
   formatIdr,
   type ConsultationDiscountType,
 } from '@clinic-fourteens/shared';
-import { MoreVertical, Percent, Search, Trash2 } from 'lucide-react';
+import { MoreVertical, Percent, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   LoadingSkeleton,
@@ -323,19 +324,15 @@ export default function AdminConsultationDiscountsPage() {
         </div>
 
         {tab === 'doctor' ? (
-          <div className="relative w-full sm:w-72">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cf-muted"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter doctor or specialty..."
-              className="w-full rounded-pill border border-cf-border-strong bg-white py-1.5 pl-9 pr-3 text-xs text-cf-ink"
-            />
-          </div>
+          <SearchAutocomplete
+            value={search}
+            onChange={setSearch}
+            endpoint="/api/ops/search/suggest?scope=discounts"
+            placeholder="Filter doctor or specialty..."
+            ariaLabel="Filter doctor or specialty"
+            containerClassName="w-full sm:w-72"
+            onSelectSuggestion={(item) => setSearch(item.value)}
+          />
         ) : null}
       </div>
 

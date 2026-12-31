@@ -7,6 +7,7 @@ import {
   type ActiveFilterChip,
 } from '@/components/ui/AdminTableFilterExportPanel';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -186,13 +187,14 @@ export default function AdminOrdersPage() {
 
       <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <input
-            type="search"
+          <SearchAutocomplete
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={setSearchQuery}
+            endpoint="/api/ops/search/suggest?scope=orders"
             placeholder="Search order ref (e.g. ORD-...)"
-            aria-label="Search orders by reference"
-            className="w-full max-w-xs rounded-pill border border-cf-border-strong bg-white px-4 py-2 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+            ariaLabel="Search orders by reference"
+            containerClassName="w-full max-w-xs"
+            onSelectSuggestion={(item) => setSearchQuery(item.value)}
           />
 
           <AdminTableFilterExportPanel

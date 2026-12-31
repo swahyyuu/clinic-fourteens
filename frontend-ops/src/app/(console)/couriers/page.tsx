@@ -153,7 +153,7 @@ export default function AdminCouriersPage() {
               >
                 <div>
                   <div className="flex items-center justify-between gap-2">
-                    <ProviderLogoSlot provider={svc.logoSlot} width={56} height={28} />
+                    <ProviderLogoSlot provider={svc.logoSlot} width={72} height={32} />
                     <span
                       className={`rounded-pill px-2.5 py-0.5 text-[11px] font-semibold ${
                         svc.isActive

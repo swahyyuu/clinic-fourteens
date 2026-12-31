@@ -1,12 +1,13 @@
 'use client';
 
-import { Lock, Plus, Search, TicketPercent, X } from 'lucide-react';
+import { Lock, Plus, TicketPercent, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import {
   AdminTableFilterExportPanel,
   type ActiveFilterChip,
 } from '@/components/ui/AdminTableFilterExportPanel';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -259,20 +260,15 @@ export default function AdminCouponsPage() {
 
       <div className="rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative w-full max-w-xs">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search coupon code..."
-              aria-label="Search coupon code"
-              className="w-full rounded-pill border border-cf-border-strong bg-white py-1.5 pl-9 pr-3 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none"
-            />
-          </div>
+          <SearchAutocomplete
+            value={searchQuery}
+            onChange={setSearchQuery}
+            endpoint="/api/ops/search/suggest?scope=coupons"
+            placeholder="Search coupon code..."
+            ariaLabel="Search coupon code"
+            containerClassName="w-full max-w-xs"
+            onSelectSuggestion={(item) => setSearchQuery(item.value)}
+          />
           <span className="inline-flex items-center gap-1 rounded-pill bg-cf-cyan px-2.5 py-0.5 text-[11px] font-semibold text-cf-navy">
             <Lock className="h-3 w-3" aria-hidden="true" />
             OTC Only

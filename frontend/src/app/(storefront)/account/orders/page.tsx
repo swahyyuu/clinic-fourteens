@@ -146,7 +146,7 @@ export default function OrdersHistoryPage() {
                   </p>
                   {order.paymentMethod ? (
                     <div className="pt-0.5">
-                      <ProviderLogoSlot provider={order.paymentMethod} width={44} height={20} showLabel />
+                      <ProviderLogoSlot provider={order.paymentMethod} width={60} height={26} showLabel />
                     </div>
                   ) : null}
                 </div>

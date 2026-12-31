@@ -22,6 +22,7 @@ import { checkoutOrdersRoutes } from './modules/pharmacy-orders/checkout-routes.
 import { pharmacyOrdersRoutes } from './modules/pharmacy-orders/routes.js';
 import { prescriptionsKycRoutes } from './modules/prescriptions-kyc/routes.js';
 import { publicSeoRoutes } from './modules/public-seo/routes.js';
+import { searchSuggestRoutes } from './modules/search-suggest/routes.js';
 import { adminGovernanceRoutes } from './modules/admin-governance/routes.js';
 import { ticketsNotificationsRoutes } from './modules/tickets-notifications/routes.js';
 import { startPeriodicExpirySweeps } from './jobs/expiry-sweeps.js';
@@ -178,6 +179,7 @@ export async function buildServer() {
   app.addHook('onRequest', createHostGuardHook());
 
   await app.register(publicSeoRoutes);
+  await app.register(searchSuggestRoutes);
   await app.register(authIdentityRoutes);
   await app.register(pharmacyOrdersRoutes);
   await app.register(checkoutOrdersRoutes);

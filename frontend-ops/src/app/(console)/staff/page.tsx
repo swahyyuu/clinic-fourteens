@@ -7,7 +7,6 @@ import {
   FileUp,
   Pencil,
   Plus,
-  Search,
   ShieldAlert,
   UserMinus,
   UserCheck,
@@ -19,6 +18,7 @@ import {
   type ActiveFilterChip,
 } from '@/components/ui/AdminTableFilterExportPanel';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -479,20 +479,15 @@ export default function AdminStaffPage() {
 
       <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[220px] flex-1 max-w-sm">
-            <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              aria-label="Search staff by name, email, STR, or SIP"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search name, email, STR, SIP..."
-              className="w-full rounded-pill border border-cf-border-strong bg-white py-2 pl-9 pr-3 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-            />
-          </div>
+          <SearchAutocomplete
+            value={search}
+            onChange={setSearch}
+            endpoint="/api/ops/search/suggest?scope=staff"
+            placeholder="Search name, email, STR, SIP..."
+            ariaLabel="Search staff by name, email, STR, or SIP"
+            containerClassName="min-w-[220px] flex-1 max-w-sm"
+            onSelectSuggestion={(item) => setSearch(item.value)}
+          />
 
           <AdminTableFilterExportPanel
             moduleSlug="staff"

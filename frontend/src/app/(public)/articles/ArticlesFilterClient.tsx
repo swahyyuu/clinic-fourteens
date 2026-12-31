@@ -4,13 +4,13 @@ import {
   BookOpen,
   ChevronLeft,
   ChevronRight,
-  Search,
   SlidersHorizontal,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -227,22 +227,17 @@ export function ArticlesFilterClient({
               Search health articles
             </label>
             <div className="mt-2 flex items-center gap-2">
-              <div className="relative flex-1">
-                <Search
-                  className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-                  aria-hidden="true"
-                />
-                <input
-                  id="article-search"
-                  type="search"
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search BPOM, medication safety, telemedicine..."
-                  aria-invalid={Boolean(validationError)}
-                  aria-describedby={validationError ? 'article-search-error' : undefined}
-                  className="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                />
-              </div>
+              <SearchAutocomplete
+                id="article-search"
+                value={query}
+                onChange={setQuery}
+                endpoint="/api/public/search/suggest?scope=articles"
+                placeholder="Search BPOM, medication safety, telemedicine..."
+                ariaLabel="Search health articles"
+                containerClassName="flex-1"
+                inputClassName="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                onSelectSuggestion={(item) => setQuery(item.value)}
+              />
               <button
                 type="submit"
                 className="shrink-0 rounded-pill bg-cf-sky px-4 py-2.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy"
@@ -373,20 +368,16 @@ export function ArticlesFilterClient({
                       <legend className="mb-2 text-xs font-semibold text-cf-ink">
                         Article Writers
                       </legend>
-                      <div className="relative mb-2">
-                        <Search
-                          className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cf-muted"
-                          aria-hidden="true"
-                        />
-                        <input
-                          type="search"
-                          value={writerSearch}
-                          onChange={(e) => setWriterSearch(e.target.value)}
-                          placeholder="Search writers..."
-                          aria-label="Search writers"
-                          className="w-full rounded-pill border border-cf-border-strong bg-white py-1.5 pl-8 pr-3 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none"
-                        />
-                      </div>
+                      <SearchAutocomplete
+                        value={writerSearch}
+                        onChange={setWriterSearch}
+                        endpoint="/api/public/search/suggest?scope=writers"
+                        placeholder="Search writers..."
+                        ariaLabel="Search writers"
+                        containerClassName="mb-2"
+                        inputClassName="w-full rounded-pill border border-cf-border-strong bg-white py-1.5 pl-8 pr-3 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none"
+                        onSelectSuggestion={(item) => setWriterSearch(item.value)}
+                      />
                       {filteredWriters.length === 0 ? (
                         <p className="text-xs text-cf-muted">No writers match your search.</p>
                       ) : (

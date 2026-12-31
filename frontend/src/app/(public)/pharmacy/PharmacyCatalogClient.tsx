@@ -11,7 +11,6 @@ import {
   Heart,
   Loader2,
   Pill,
-  Search,
   ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
@@ -21,6 +20,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   useCallback,
   useEffect,
@@ -480,34 +480,34 @@ export function PharmacyCatalogClient({
       {/* Full-width Search Bar spanning cleanly up to Sort by */}
       <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center">
         <form onSubmit={handleSearchSubmit} className="flex flex-1 items-center gap-2 min-w-0">
-          <div className="relative flex-1 min-w-0">
-            <Search
-              className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-              aria-hidden="true"
-            />
-            <input
-              type="search"
-              maxLength={100}
-              value={searchInput}
-              onChange={(event) => setSearchInput(event.target.value)}
-              placeholder="Search medicine, symptom, or BPOM NIE..."
-              aria-label="Search medicine, active ingredient, symptom, or BPOM NIE"
-              className="w-full rounded-pill border border-cf-border-strong bg-cf-surface py-2.5 pl-10 pr-9 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-            />
-            {searchInput ? (
-              <button
-                type="button"
-                aria-label="Clear search"
-                onClick={() => {
-                  setSearchInput('');
-                  commitQuery({ q: '', page: 1 });
-                }}
-                className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-cf-muted hover:text-cf-navy"
-              >
-                <X className="h-4 w-4" aria-hidden="true" />
-              </button>
-            ) : null}
-          </div>
+          <SearchAutocomplete
+            value={searchInput}
+            onChange={setSearchInput}
+            endpoint="/api/public/search/suggest?scope=drugs"
+            placeholder="Search medicine, symptom, or BPOM NIE..."
+            ariaLabel="Search medicine, active ingredient, symptom, or BPOM NIE"
+            containerClassName="flex-1 min-w-0"
+            inputClassName="w-full rounded-pill border border-cf-border-strong bg-cf-surface py-2.5 pl-10 pr-9 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+            onSelectSuggestion={(item) => {
+              setSearchInput(item.value);
+              commitQuery({ q: item.value, page: 1 });
+            }}
+            rightSlot={
+              searchInput ? (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setSearchInput('');
+                    commitQuery({ q: '', page: 1 });
+                  }}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 rounded-full p-0.5 text-cf-muted hover:text-cf-navy"
+                >
+                  <X className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : null
+            }
+          />
           <button
             type="submit"
             className="shrink-0 rounded-pill bg-cf-sky px-5 py-2.5 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"

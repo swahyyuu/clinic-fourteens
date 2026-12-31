@@ -80,8 +80,8 @@ export function ProductFlowsSection() {
                 Ship fast with GoSend / GrabExpress
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <ProviderLogoSlot provider="brand-logo/gosend.webp" width={64} height={28} showLabel />
-                <ProviderLogoSlot provider="brand-logo/grab-express.webp" width={64} height={28} showLabel />
+                <ProviderLogoSlot provider="brand-logo/gosend.webp" width={88} height={36} showLabel />
+                <ProviderLogoSlot provider="brand-logo/grab-express.webp" width={88} height={36} showLabel />
               </div>
             </div>
           </div>

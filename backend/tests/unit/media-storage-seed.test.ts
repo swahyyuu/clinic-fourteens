@@ -4,6 +4,7 @@ import path from 'node:path';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import {
+  convertLogoToTransparentWebp,
   sanitizeAndConvertToWebp,
   sanitizeStaticLogoSvg,
 } from '../../src/security/media.js';
@@ -137,5 +138,77 @@ describe('Media pipeline, SVG sanitization, and storage:seed idempotency', () =>
     } finally {
       await fs.rm(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('strips opaque white outer background to alpha=0 while preserving interior white emblem details', async () => {
+    // 40x40 image: solid white background, dark navy square [8..32), solid white inner dot [16..24)
+    const width = 40;
+    const height = 40;
+    const raw = Buffer.alloc(width * height * 4, 255);
+    for (let y = 8; y < 32; y += 1) {
+      for (let x = 8; x < 32; x += 1) {
+        const isInnerWhite = x >= 16 && x < 24 && y >= 16 && y < 24;
+        const idx = (y * width + x) * 4;
+        if (!isInnerWhite) {
+          raw[idx] = 15;
+          raw[idx + 1] = 41;
+          raw[idx + 2] = 66;
+          raw[idx + 3] = 255;
+        }
+      }
+    }
+    const pngWithWhiteBg = await sharp(raw, { raw: { width, height, channels: 4 } })
+      .withMetadata({ exif: { IFD0: { Artist: 'StripMe' } } })
+      .png()
+      .toBuffer();
+
+    const converted = await convertLogoToTransparentWebp(pngWithWhiteBg, { maxWidth: 512 });
+    const meta = await sharp(converted).metadata();
+    expect(meta.format).toBe('webp');
+    expect(meta.exif).toBeUndefined();
+    // Trimmed outer padding so logo fills frame (~24x24, not 40x40)
+    expect(meta.width!).toBeLessThan(36);
+    expect(meta.height!).toBeLessThan(36);
+
+    const decoded = await sharp(converted).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    const cx = Math.floor(decoded.info.width / 2);
+    const cy = Math.floor(decoded.info.height / 2);
+    const centerIdx = (cy * decoded.info.width + cx) * 4;
+    // Center white emblem detail MUST stay opaque white
+    expect(decoded.data[centerIdx + 3]).toBeGreaterThanOrEqual(240);
+    expect(decoded.data[centerIdx]).toBeGreaterThanOrEqual(240);
+
+    // Verify a diagonal-corner white pixel outside a circle becomes alpha=0
+    const circleSvg = Buffer.from(
+      '<svg width="64" height="64" xmlns="http://www.w3.org/2000/svg"><rect width="64" height="64" fill="#ffffff"/><circle cx="32" cy="32" r="24" fill="#0f2942"/><circle cx="32" cy="32" r="8" fill="#ffffff"/></svg>',
+    );
+    const circlePng = await sharp(circleSvg).png().toBuffer();
+    const circleWebp = await convertLogoToTransparentWebp(circlePng, { maxWidth: 512 });
+    const circleMeta = await sharp(circleWebp).metadata();
+    expect(circleMeta.hasAlpha).toBe(true);
+    const circleRaw = await sharp(circleWebp).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    // Top-left corner of circle bounding box must be transparent (alpha=0)
+    expect(circleRaw.data[3]).toBe(0);
+    // Center white inner circle must remain opaque
+    const ccIdx =
+      (Math.floor(circleRaw.info.height / 2) * circleRaw.info.width +
+        Math.floor(circleRaw.info.width / 2)) *
+      4;
+    expect(circleRaw.data[ccIdx + 3]).toBeGreaterThanOrEqual(240);
+  });
+
+  it('preserves existing alpha channel when corners are already transparent', async () => {
+    const svg = Buffer.from(
+      '<svg width="48" height="48" xmlns="http://www.w3.org/2000/svg"><circle cx="24" cy="24" r="18" fill="#0f2942"/><circle cx="24" cy="24" r="6" fill="#ffffff"/></svg>',
+    );
+    const transparentPng = await sharp(svg).png().toBuffer();
+    const out = await convertLogoToTransparentWebp(transparentPng, { maxWidth: 512 });
+    const decoded = await sharp(out).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+    expect(decoded.data[3]).toBe(0);
+    const cIdx =
+      (Math.floor(decoded.info.height / 2) * decoded.info.width +
+        Math.floor(decoded.info.width / 2)) *
+      4;
+    expect(decoded.data[cIdx + 3]).toBeGreaterThanOrEqual(240);
   });
 });

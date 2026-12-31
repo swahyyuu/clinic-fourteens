@@ -91,7 +91,7 @@ export function PaymentSettlementPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-cf-border pb-3">
         <div className="flex items-center gap-2.5">
-          <ProviderLogoSlot provider={instruction.method} width={56} height={28} />
+          <ProviderLogoSlot provider={instruction.method} width={76} height={34} />
           <div>
             <h2 className="font-display text-base font-bold text-cf-ink">
               {instruction.providerLabel}

@@ -561,12 +561,12 @@ export default async function LandingPage() {
           <div className="space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               {PAYMENT_SLOTS.map((provider) => (
-                <ProviderLogoSlot key={provider} provider={provider} width={52} height={26} />
+                <ProviderLogoSlot key={provider} provider={provider} width={68} height={32} />
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               {COURIER_SLOTS.map((courier) => (
-                <ProviderLogoSlot key={courier} provider={courier} width={58} height={26} showLabel />
+                <ProviderLogoSlot key={courier} provider={courier} width={74} height={32} showLabel />
               ))}
             </div>
           </div>
