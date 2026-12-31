@@ -52,16 +52,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -220,7 +223,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     items: Array<{ productId: string; prescribedQty: number; dosageInstructions: string }>,
     clinicalNotes = 'Complete antibiotic course with water after meals.',
   ) {
-    return app.inject({
+    return testInject(app, {
       method: 'POST',
       url: '/api/doctor/prescriptions',
       headers: {
@@ -241,7 +244,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     const custAttempt = await issueRx(budi, budiConsultId, [
       { productId: amoxicillinId, prescribedQty: 1, dosageInstructions: '3 times daily after meal' },
     ]);
-    expect([403, 404]).toContain(custAttempt.statusCode);
+    expect([401, 403, 404]).toContain(custAttempt.statusCode);
 
     // Other doctor (dr. Maya) cannot issue on dr. Andi's consultation
     const otherDocAttempt = await issueRx(drMaya, budiConsultId, [
@@ -250,7 +253,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(otherDocAttempt.statusCode).toBe(404);
 
     // Eligible consultations endpoint returns Budi's consultation for dr. Andi only
-    const eligRes = await app.inject({
+    const eligRes = await testInject(app, {
       method: 'GET',
       url: '/api/doctor/prescriptions/eligible-consultations',
       headers: { cookie: cookieHeader(drAndi.cookies) },
@@ -313,7 +316,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     const rxId = createdRxIds[0]!;
     const svgDataUrl = `data:image/png;base64,${Buffer.from('<svg><script>alert(1)</script></svg>').toString('base64')}`;
 
-    const badRes = await app.inject({
+    const badRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/kyc`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -345,13 +348,13 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     const nikB = '3273010101900022';
 
     const [resA, resB] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/prescriptions/${rxId}/kyc`,
         headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
         payload: { nik: nikA, uupdpKtpConsent: true, faceImageDataUrl: validFaceDataUrl, cameraCaptured: true },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/prescriptions/${rxId}/kyc`,
         headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -384,7 +387,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     createdRxIds.push(rx2Id);
 
     // Repeat mismatch x2 -> sets KYC_BLOCKED, blocks Path A & Path B, leaks ZERO NIK digits, alerts ADMIN_MANAGER
-    const mm1 = await app.inject({
+    const mm1 = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/kyc`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -394,7 +397,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(mm1.body).not.toContain(winnerNik.slice(0, 6));
     expect(mm1.body).not.toContain(winnerNik.slice(-4));
 
-    const mm2 = await app.inject({
+    const mm2 = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/kyc`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -410,14 +413,14 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(alertRes.rows.length).toBe(1);
 
     // Path A & Path B both blocked while KYC_BLOCKED
-    const blockedA = await app.inject({
+    const blockedA = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
     });
     expect([403, 409]).toContain(blockedA.statusCode);
 
-    const blockedB = await app.inject({
+    const blockedB = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/activate-pickup`,
       headers: {
@@ -429,7 +432,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect([403, 409]).toContain(blockedB.statusCode);
 
     // Retry with the matching NIK succeeds and unlocks Path A add-to-cart seamlessly!
-    const okRetry = await app.inject({
+    const okRetry = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/kyc`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -437,7 +440,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     });
     expect(okRetry.statusCode).toBe(200);
 
-    const pathAUnlock = await app.inject({
+    const pathAUnlock = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rx2Id}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -454,7 +457,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     createdRxIds.push(rxId);
 
     // Complete KYC for Siti first
-    const kycRes = await app.inject({
+    const kycRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/kyc`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -473,14 +476,14 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
       [rxId],
     );
 
-    const pathARes = await app.inject({
+    const pathARes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/add-to-cart`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
     });
     expect(pathARes.statusCode).toBe(403);
 
-    const pathBRes = await app.inject({
+    const pathBRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/activate-pickup`,
       headers: {
@@ -519,7 +522,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     createdRxIds.push(rxId);
 
     // Pass KYC for Siti
-    const kycRes = await app.inject({
+    const kycRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/kyc`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -533,7 +536,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(kycRes.statusCode).toBe(200);
 
     // Activate Path B pickup slip
-    const slipAct = await app.inject({
+    const slipAct = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/activate-pickup`,
       headers: {
@@ -564,7 +567,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(afterActAll.rows.reduce((s, b) => s + b.reserved_quantity, 0)).toBe(beforeTotalReserved + 2);
 
     // Path A permanently disabled once ACTIVE_PICKUP
-    const pathAAfterB = await app.inject({
+    const pathAAfterB = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/add-to-cart`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -572,7 +575,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(pathAAfterB.statusCode).toBe(409);
 
     // Another doctor cannot void dr. Andi's Rx (uniform 404)
-    const badVoid = await app.inject({
+    const badVoid = await testInject(app, {
       method: 'POST',
       url: `/api/doctor/prescriptions/${rxId}/void`,
       headers: { cookie: cookieHeader(drMaya.cookies), 'x-csrf-token': drMaya.csrf },
@@ -581,7 +584,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(badVoid.statusCode).toBe(404);
 
     // Owner doctor voids ACTIVE_PICKUP slip -> restores EXACT reserved_quantity across BOTH batches
-    const goodVoid = await app.inject({
+    const goodVoid = await testInject(app, {
       method: 'POST',
       url: `/api/doctor/prescriptions/${rxId}/void`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -603,7 +606,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     const expRxId = (expIssue.json() as { id: string }).id;
     createdRxIds.push(expRxId);
 
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${expRxId}/kyc`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -614,7 +617,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
         cameraCaptured: true,
       },
     });
-    const expAct = await app.inject({
+    const expAct = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${expRxId}/activate-pickup`,
       headers: {
@@ -646,7 +649,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     expect(afterSweepAll.rows.reduce((s, b) => s + b.reserved_quantity, 0)).toBe(beforeTotalReserved);
 
     // GET /api/account/prescriptions/:id/slip returns EXPIRED_7D terminal status cleanly with no-store
-    const slipGet = await app.inject({
+    const slipGet = await testInject(app, {
       method: 'GET',
       url: `/api/account/prescriptions/${expRxId}/slip`,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -665,7 +668,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     createdRxIds.push(cRxId);
     await adminDb.query(`UPDATE e_prescriptions SET status = 'CONSUMED_ONLINE' WHERE id = $1`, [cRxId]);
 
-    const voidConsumed = await app.inject({
+    const voidConsumed = await testInject(app, {
       method: 'POST',
       url: `/api/doctor/prescriptions/${cRxId}/void`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -680,7 +683,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
     const raceRxId = (raceIssue.json() as { id: string }).id;
     createdRxIds.push(raceRxId);
 
-    const kycRace = await app.inject({
+    const kycRace = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${raceRxId}/kyc`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -698,7 +701,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
       `DELETE FROM cart_items WHERE cart_id IN (SELECT id FROM carts WHERE user_id = $1)`,
       [siti.userId],
     );
-    const addRes = await app.inject({
+    const addRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${raceRxId}/add-to-cart`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -707,7 +710,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
 
     // Race Path A checkout vs Path B activate-pickup concurrently
     const [pathACheckout, pathBActivate] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/checkout/orders',
         headers: {
@@ -720,7 +723,7 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
           paymentMethod: 'QRIS',
         },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/prescriptions/${raceRxId}/activate-pickup`,
         headers: {

@@ -583,3 +583,63 @@ export interface SearchSuggestionResponse {
   query: string;
   items: SearchSuggestionItem[];
 }
+
+// ---------------------------------------------------------------------------
+// Iteration 3 (Wave rc2-3) — Obat Bebas Terbatas Weekly Buying Quota
+// ---------------------------------------------------------------------------
+export const WEEKLY_QUOTA_WINDOW_DAYS = 7;
+export const DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA = 2;
+
+export const WEEKLY_QUOTA_CONSUMING_ORDER_STATUSES = [
+  'PENDING_PAYMENT',
+  'PAID_PROCESSING',
+  'PACKING',
+  'SHIPPED',
+  'READY_FOR_PICKUP',
+  'DELIVERED',
+  'COLLECTED',
+  'COMPLETED',
+  'DISPUTED',
+] as const;
+
+export const weeklyMaxQtyPerAccountSchema = z
+  .union([z.number(), z.string()])
+  .transform((val) => {
+    if (typeof val === 'number') {
+      return Number.isInteger(val) && Number.isFinite(val) ? val : Number.NaN;
+    }
+    const trimmed = val.trim();
+    if (!/^[0-9]+$/.test(trimmed)) return Number.NaN;
+    return Number(trimmed);
+  })
+  .refine(
+    (num) => Number.isInteger(num) && num >= 1,
+    'Weekly buying quota must be a positive whole number (>= 1).',
+  );
+
+export function validateWeeklyQuotaForClassification(
+  classCode: string,
+  rawQuota: number | null | undefined,
+): { ok: true; value: number | null } | { ok: false; message: string } {
+  if (classCode === 'OBAT_BEBAS_TERBATAS') {
+    if (rawQuota === null || rawQuota === undefined) {
+      return { ok: true, value: DEFAULT_OBAT_TERBATAS_WEEKLY_QUOTA };
+    }
+    const parsed = weeklyMaxQtyPerAccountSchema.safeParse(rawQuota);
+    if (!parsed.success) {
+      return {
+        ok: false,
+        message: parsed.error.issues[0]?.message ?? 'Weekly buying quota must be a positive whole number (>= 1).',
+      };
+    }
+    return { ok: true, value: parsed.data };
+  }
+
+  if (rawQuota !== null && rawQuota !== undefined) {
+    return {
+      ok: false,
+      message: 'Weekly buying quota applies only to Obat Bebas Terbatas products.',
+    };
+  }
+  return { ok: true, value: null };
+}

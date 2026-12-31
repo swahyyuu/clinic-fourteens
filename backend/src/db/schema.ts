@@ -432,6 +432,7 @@ export const products = pgTable(
     storageConditions: text('storage_conditions').notNull(),
     imageMediaKeys: jsonb('image_media_keys').$type<string[]>().notNull().default([]),
     status: productStatusEnum('status').notNull().default('DRAFT'),
+    weeklyMaxQtyPerAccount: integer('weekly_max_qty_per_account'),
     avgRating: numeric('avg_rating', { precision: 3, scale: 2 }).notNull().default('0'),
     reviewCount: integer('review_count').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -442,6 +443,10 @@ export const products = pgTable(
     check(
       'chk_products_bpom_nie',
       sql`${t.bpomNie} ~ '^[DG][BTK][LI][0-9]{2}[0-9]{3}[0-9]{3}[0-9]{2}[A-Z][1-9]$'`,
+    ),
+    check(
+      'chk_products_weekly_quota_positive',
+      sql`${t.weeklyMaxQtyPerAccount} IS NULL OR ${t.weeklyMaxQtyPerAccount} >= 1`,
     ),
   ],
 );
@@ -752,30 +757,34 @@ export const appointments = pgTable(
 // ---------------------------------------------------------------------------
 // 2.3 Orders, Payments & Verified Reviews
 // ---------------------------------------------------------------------------
-export const orders = pgTable('orders', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  orderRef: text('order_ref').notNull().unique(),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
-  prescriptionId: uuid('prescription_id').references(() => ePrescriptions.id),
-  fulfillmentMode: fulfillmentEnum('fulfillment_mode').notNull(),
-  courierCode: text('courier_code'),
-  trackingNumber: text('tracking_number'),
-  shippingAddressSnapshot: jsonb('shipping_address_snapshot'),
-  otcSubtotalIdr: bigint('otc_subtotal_idr', { mode: 'bigint' }).notNull(),
-  rxSubtotalIdr: bigint('rx_subtotal_idr', { mode: 'bigint' }).notNull().default(0n),
-  couponId: uuid('coupon_id').references(() => coupons.id),
-  couponDiscountIdr: bigint('coupon_discount_idr', { mode: 'bigint' }).notNull().default(0n),
-  shippingFeeIdr: bigint('shipping_fee_idr', { mode: 'bigint' }).notNull().default(0n),
-  grandTotalIdr: bigint('grand_total_idr', { mode: 'bigint' }).notNull(),
-  status: orderStatusEnum('status').notNull().default('PENDING_PAYMENT'),
-  paymentExpiresAt: timestamp('payment_expires_at', { withTimezone: true }),
-  paidAt: timestamp('paid_at', { withTimezone: true }),
-  completedAt: timestamp('completed_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+export const orders = pgTable(
+  'orders',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    orderRef: text('order_ref').notNull().unique(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    prescriptionId: uuid('prescription_id').references(() => ePrescriptions.id),
+    fulfillmentMode: fulfillmentEnum('fulfillment_mode').notNull(),
+    courierCode: text('courier_code'),
+    trackingNumber: text('tracking_number'),
+    shippingAddressSnapshot: jsonb('shipping_address_snapshot'),
+    otcSubtotalIdr: bigint('otc_subtotal_idr', { mode: 'bigint' }).notNull(),
+    rxSubtotalIdr: bigint('rx_subtotal_idr', { mode: 'bigint' }).notNull().default(0n),
+    couponId: uuid('coupon_id').references(() => coupons.id),
+    couponDiscountIdr: bigint('coupon_discount_idr', { mode: 'bigint' }).notNull().default(0n),
+    shippingFeeIdr: bigint('shipping_fee_idr', { mode: 'bigint' }).notNull().default(0n),
+    grandTotalIdr: bigint('grand_total_idr', { mode: 'bigint' }).notNull(),
+    status: orderStatusEnum('status').notNull().default('PENDING_PAYMENT'),
+    paymentExpiresAt: timestamp('payment_expires_at', { withTimezone: true }),
+    paidAt: timestamp('paid_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('idx_orders_user_created_status').on(t.userId, t.createdAt, t.status)],
+);
 
 export const orderItems = pgTable(
   'order_items',
@@ -795,7 +804,10 @@ export const orderItems = pgTable(
     lineTotalIdr: bigint('line_total_idr', { mode: 'bigint' }).notNull(),
     isObatKeras: boolean('is_obat_keras').notNull(),
   },
-  (t) => [check('chk_order_items_qty_positive', sql`${t.quantity} > 0`)],
+  (t) => [
+    check('chk_order_items_qty_positive', sql`${t.quantity} > 0`),
+    index('idx_order_items_order_product').on(t.orderId, t.productId),
+  ],
 );
 
 export const couponRedemptions = pgTable('coupon_redemptions', {

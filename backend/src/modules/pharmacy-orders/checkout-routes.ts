@@ -58,6 +58,13 @@ import {
   formatDateOnly,
   type CouponEvaluationInput,
 } from './helpers.js';
+import {
+  bodyAttemptsPrescriptionAttachment,
+  buildObatTerbatasERxBlockedPayload,
+  buildQuotaExceededPayload,
+  computeWeeklyQuotaUsage,
+  lockUserForQuota,
+} from './quota.js';
 
 const uuidSchema = z.string().uuid();
 const fulfillmentOptionSchema = z.enum([
@@ -586,15 +593,37 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
       const idemp = await requireIdempotencyKey(req, reply, ctx.userId);
       if (!idemp) return;
 
+      const attemptsRx = bodyAttemptsPrescriptionAttachment(req.body);
       const parsed = createOrderBodySchema.safeParse(req.body);
-      if (!parsed.success) {
+      if (!parsed.success && !attemptsRx) {
         return reply.code(422).send({
           error: 'VALIDATION_ERROR',
           message: parsed.error.issues[0]?.message ?? 'Invalid checkout payload.',
         });
       }
 
-      const { fulfillmentMode, addressId, paymentMethod } = parsed.data;
+      // If caller tried passing prescriptionId in checkout body and cart has Obat Bebas Terbatas, return 422 anti-bypass
+      if (attemptsRx) {
+        const hasTerbatasRes = await pool.query<{ id: string }>(
+          `SELECT ci.id
+           FROM cart_items ci
+           JOIN carts c ON c.id = ci.cart_id
+           JOIN products p ON p.id = ci.product_id
+           JOIN drug_classifications dc ON dc.id = p.classification_id
+           WHERE c.user_id = $1 AND dc.code = 'OBAT_BEBAS_TERBATAS'
+           LIMIT 1`,
+          [ctx.userId],
+        );
+        if (hasTerbatasRes.rows.length > 0) {
+          return reply.code(422).send(buildObatTerbatasERxBlockedPayload());
+        }
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error?.issues[0]?.message ?? 'Invalid checkout payload.',
+        });
+      }
+
+      const { fulfillmentMode, addressId, paymentMethod } = parsed.data!;
       if (fulfillmentMode !== 'CLINIC_SELF_PICKUP' && !addressId) {
         return reply.code(422).send({
           error: 'VALIDATION_ERROR',
@@ -684,11 +713,12 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           is_rx_locked: boolean;
           product_status: string;
           class_code: DrugClassification;
+          weekly_max_qty_per_account: number | null;
         }>(
           `SELECT
              ci.id, ci.product_id, p.name AS product_name, p.price_idr::text, ci.quantity,
              ci.prescription_id, ci.is_rx_locked, p.status AS product_status,
-             dc.code AS class_code
+             dc.code AS class_code, p.weekly_max_qty_per_account
            FROM cart_items ci
            JOIN products p ON p.id = ci.product_id
            JOIN drug_classifications dc ON dc.id = p.classification_id
@@ -713,6 +743,10 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
               error: 'CONFLICT',
               message: `${row.product_name} is no longer available.`,
             });
+          }
+          if (row.class_code === 'OBAT_BEBAS_TERBATAS' && row.prescription_id) {
+            await client.query('ROLLBACK');
+            return reply.code(422).send(buildObatTerbatasERxBlockedPayload());
           }
           if (row.class_code === 'OBAT_KERAS' && !row.prescription_id) {
             await client.query('ROLLBACK');
@@ -788,6 +822,19 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
               message:
                 'Fresh 16-digit KTP NIK re-entry and Face Confirmation are required before Obat Keras checkout.',
             });
+          }
+          const rxTerbatasRes = await client.query<{ id: string }>(
+            `SELECT epi.id
+             FROM e_prescription_items epi
+             JOIN products p ON p.id = epi.product_id
+             JOIN drug_classifications dc ON dc.id = p.classification_id
+             WHERE epi.prescription_id = $1 AND dc.code = 'OBAT_BEBAS_TERBATAS'
+             LIMIT 1`,
+            [rx.id],
+          );
+          if (rxTerbatasRes.rows.length > 0) {
+            await client.query('ROLLBACK');
+            return reply.code(422).send(buildObatTerbatasERxBlockedPayload());
           }
         }
 
@@ -881,6 +928,23 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         for (const productId of sortedProductIds) {
           const needed = requestedByProduct.get(productId)!;
           const meta = productMeta.get(productId)!;
+
+          // Enforce rolling 7-day per-account unit quota for OBAT_BEBAS_TERBATAS under FOR UPDATE lock
+          if (meta.class_code === 'OBAT_BEBAS_TERBATAS' && meta.weekly_max_qty_per_account !== null) {
+            await lockUserForQuota(client, ctx.userId, productId);
+            const quota = await computeWeeklyQuotaUsage(client, {
+              userId: ctx.userId,
+              productId,
+              limit: meta.weekly_max_qty_per_account,
+              now,
+              requestedQty: needed,
+            });
+            if (quota.used + needed > quota.limit) {
+              await client.query('ROLLBACK');
+              return reply.code(409).send(buildQuotaExceededPayload(meta.product_name, quota));
+            }
+          }
+
           const batchesRes = await client.query<{
             id: string;
             quantity: number;

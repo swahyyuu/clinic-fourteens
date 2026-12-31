@@ -54,16 +54,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -258,11 +261,11 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
       { method: 'GET' as const, url: `${adminPrefix}/breach-incidents` },
     ];
     for (const probe of guestProbes) {
-      const rGuest = await app.inject(probe);
+      const rGuest = await testInject(app, probe);
       expect(rGuest.statusCode).toBe(404);
       expect(rGuest.headers['referrer-policy']).toBe('no-referrer');
 
-      const rCust = await app.inject({
+      const rCust = await testInject(app, {
         ...probe,
         headers: { cookie: cookieHeader(customer.cookies) },
       });
@@ -273,11 +276,11 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
   it('blocks BASIC_ADMIN with 403 on analytics, reports, all 7 audits, developer-access, and breach-incidents', async () => {
     const hdr = { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf };
 
-    expect((await app.inject({ method: 'GET', url: `${adminPrefix}/analytics`, headers: hdr })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'GET', url: `${adminPrefix}/reports/summary`, headers: hdr })).statusCode).toBe(403);
+    expect((await testInject(app, { method: 'GET', url: `${adminPrefix}/analytics`, headers: hdr })).statusCode).toBe(403);
+    expect((await testInject(app, { method: 'GET', url: `${adminPrefix}/reports/summary`, headers: hdr })).statusCode).toBe(403);
     expect(
       (
-        await app.inject({
+        await testInject(app, {
           method: 'POST',
           url: `${adminPrefix}/reports/export`,
           headers: hdr,
@@ -287,7 +290,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     ).toBe(403);
 
     for (const domain of AUDIT_DOMAINS) {
-      const res = await app.inject({
+      const res = await testInject(app, {
         method: 'GET',
         url: `${adminPrefix}/audit/${domain}`,
         headers: hdr,
@@ -295,19 +298,19 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
       expect(res.statusCode, `Expected 403 for BASIC_ADMIN on /audit/${domain}`).toBe(403);
     }
 
-    expect((await app.inject({ method: 'GET', url: `${adminPrefix}/audit/developer-access`, headers: hdr })).statusCode).toBe(403);
-    expect((await app.inject({ method: 'GET', url: `${adminPrefix}/breach-incidents`, headers: hdr })).statusCode).toBe(403);
+    expect((await testInject(app, { method: 'GET', url: `${adminPrefix}/audit/developer-access`, headers: hdr })).statusCode).toBe(403);
+    expect((await testInject(app, { method: 'GET', url: `${adminPrefix}/breach-incidents`, headers: hdr })).statusCode).toBe(403);
   });
 
   it('restricts /audit/developer-access strictly to DEVELOPER (ADMIN_MANAGER gets 403)', async () => {
-    const mgrRes = await app.inject({
+    const mgrRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/audit/developer-access`,
       headers: { cookie: cookieHeader(manager.cookies) },
     });
     expect(mgrRes.statusCode).toBe(403);
 
-    const devRes = await app.inject({
+    const devRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/audit/developer-access`,
       headers: { cookie: cookieHeader(developer.cookies) },
@@ -318,7 +321,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
   });
 
   it('returns analytics KPIs, exact IDR trend, and 3 OKR funnels with zero PII', async () => {
-    const res = await app.inject({
+    const res = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/analytics?range=30d`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -343,7 +346,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
   it('neutralizes =CMD() in CSV exports and sends sandboxed escaped HTML exports', async () => {
     const hdr = { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf };
 
-    const csvRes = await app.inject({
+    const csvRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/reports/export`,
       headers: hdr,
@@ -356,7 +359,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(csvRes.body).toContain("'=CMD()");
     expect(csvRes.body).not.toContain(`formula-${runTag}@clinicfourteens.local`);
 
-    const htmlRes = await app.inject({
+    const htmlRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/reports/export`,
       headers: hdr,
@@ -380,7 +383,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
   it('filters audit logs by status, inclusive UTC date range, and opaque actorId/SYSTEM, and strips chat text on live-chats', async () => {
     const hdr = { cookie: cookieHeader(manager.cookies) };
 
-    const sysRes = await app.inject({
+    const sysRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/audit/orders?status=DENIED&from=2026-12-21&to=2026-12-21&actorId=SYSTEM`,
       headers: hdr,
@@ -390,7 +393,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(sysBody.items.some((r) => r.action === 'W112_SYS_DENIED' && r.actorId === 'SYSTEM')).toBe(true);
     expect(sysBody.items.every((r) => r.status === 'DENIED')).toBe(true);
 
-    const mgrRes = await app.inject({
+    const mgrRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/audit/orders?status=SUCCESS&from=2026-12-20&to=2026-12-20&actorId=${manager.userId}`,
       headers: hdr,
@@ -400,7 +403,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(mgrBody.items.some((r) => r.action === 'W112_MGR_OK')).toBe(true);
 
     // live-chats audit MUST strip message body, symptom URL, and raw NIK
-    const chatAuditRes = await app.inject({
+    const chatAuditRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/audit/live-chats`,
       headers: hdr,
@@ -431,7 +434,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     const hdr = { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf };
 
     // Missing field rejected 422
-    const badRes = await app.inject({
+    const badRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/breach-incidents`,
       headers: hdr,
@@ -440,7 +443,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(badRes.statusCode).toBe(422);
 
     // Raw 16-digit NIK blocked 422
-    const nikRes = await app.inject({
+    const nikRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/breach-incidents`,
       headers: hdr,
@@ -453,7 +456,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(nikRes.statusCode).toBe(422);
 
     // Valid incident auto-sets 72h SLA due timestamp
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/breach-incidents`,
       headers: hdr,
@@ -474,7 +477,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(Math.round(diffHours)).toBe(72);
 
     // OPEN -> RESOLVED skipped fails 409
-    const skipRes = await app.inject({
+    const skipRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/breach-incidents/${created.id}`,
       headers: hdr,
@@ -483,7 +486,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(skipRes.statusCode).toBe(409);
 
     // OPEN -> NOTIFIED -> RESOLVED succeeds
-    const notifyRes = await app.inject({
+    const notifyRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/breach-incidents/${created.id}`,
       headers: hdr,
@@ -492,7 +495,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect(notifyRes.statusCode).toBe(200);
     expect((notifyRes.json() as { incident: { status: string } }).incident.status).toBe('NOTIFIED');
 
-    const resolveRes = await app.inject({
+    const resolveRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/breach-incidents/${created.id}`,
       headers: hdr,
@@ -502,7 +505,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
     expect((resolveRes.json() as { incident: { status: string } }).incident.status).toBe('RESOLVED');
 
     // Zero DELETE route exists
-    const delRes = await app.inject({
+    const delRes = await testInject(app, {
       method: 'DELETE',
       url: `${adminPrefix}/breach-incidents/${created.id}`,
       headers: hdr,

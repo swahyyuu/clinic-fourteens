@@ -35,6 +35,13 @@ import {
   parseCsvParam,
   type CouponEvaluationInput,
 } from './helpers.js';
+import {
+  bodyAttemptsPrescriptionAttachment,
+  buildObatTerbatasERxBlockedPayload,
+  buildQuotaExceededPayload,
+  computeWeeklyQuotaUsage,
+  lockUserForQuota,
+} from './quota.js';
 import { fetchProductReviewsPayload } from './reviews-helper.js';
 
 const uuidSchema = z.string().uuid();
@@ -158,6 +165,7 @@ interface CartRow {
   earliest_lot: string | null;
   earliest_expiry: string | Date | null;
   product_status: string;
+  weekly_max_qty_per_account: number | null;
 }
 
 interface CouponDbRow {
@@ -196,18 +204,6 @@ function toCouponInput(row: CouponDbRow): CouponEvaluationInput {
   };
 }
 
-async function fetchLiveAvailableStock(productId: string, todayWib: string): Promise<number> {
-  const stockRes = await pool.query<{ available: string }>(
-    `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
-     FROM product_batches
-     WHERE product_id = $1
-       AND expiry_date > $2::date
-       AND (quantity - reserved_quantity) > 0`,
-    [productId, todayWib],
-  );
-  return Number(stockRes.rows[0]?.available ?? 0);
-}
-
 async function buildCartPayload(userId: string) {
   const now = new Date();
   const todayWib = getWibClock(now).dateIso;
@@ -243,6 +239,7 @@ async function buildCartPayload(userId: string) {
        ci.is_rx_locked,
        p.bpom_nie,
        p.status AS product_status,
+       p.weekly_max_qty_per_account,
        dc.code AS class_code,
        dc.display_name AS class_label,
        df.name AS dosage_form,
@@ -289,45 +286,62 @@ async function buildCartPayload(userId: string) {
   }
 
   let hasStockWarning = false;
-  const serializedItems = itemsRes.rows.map((row) => {
-    const unitPrice = BigInt(row.price_idr);
-    const availableFefoStock = Number(row.available_stock ?? 0);
-    const isObatKeras = row.class_code === 'OBAT_KERAS';
-    const isObatTerbatas = row.class_code === 'OBAT_BEBAS_TERBATAS';
-    let stockWarning: 'UNAVAILABLE' | 'OUT_OF_STOCK' | 'EXCEEDS_AVAILABLE' | null = null;
-    if (row.product_status !== 'PUBLISHED') {
-      stockWarning = 'UNAVAILABLE';
-      hasStockWarning = true;
-    } else if (availableFefoStock <= 0) {
-      stockWarning = 'OUT_OF_STOCK';
-      hasStockWarning = true;
-    } else if (row.quantity > availableFefoStock) {
-      stockWarning = 'EXCEEDS_AVAILABLE';
-      hasStockWarning = true;
-    }
+  const serializedItems = await Promise.all(
+    itemsRes.rows.map(async (row) => {
+      const unitPrice = BigInt(row.price_idr);
+      const availableFefoStock = Number(row.available_stock ?? 0);
+      const isObatKeras = row.class_code === 'OBAT_KERAS';
+      const isObatTerbatas = row.class_code === 'OBAT_BEBAS_TERBATAS';
+      let stockWarning: 'UNAVAILABLE' | 'OUT_OF_STOCK' | 'EXCEEDS_AVAILABLE' | null = null;
+      if (row.product_status !== 'PUBLISHED') {
+        stockWarning = 'UNAVAILABLE';
+        hasStockWarning = true;
+      } else if (availableFefoStock <= 0) {
+        stockWarning = 'OUT_OF_STOCK';
+        hasStockWarning = true;
+      } else if (row.quantity > availableFefoStock) {
+        stockWarning = 'EXCEEDS_AVAILABLE';
+        hasStockWarning = true;
+      }
 
-    return {
-      itemId: row.item_id,
-      productId: row.product_id,
-      slug: row.slug,
-      name: row.name,
-      unitPriceIdr: unitPrice.toString(),
-      lineTotalIdr: (unitPrice * BigInt(row.quantity)).toString(),
-      quantity: row.quantity,
-      availableFefoStock,
-      isObatKeras,
-      isObatTerbatas,
-      isRxLocked: row.is_rx_locked,
-      prescriptionId: row.prescription_id,
-      bpomNie: row.bpom_nie.trim(),
-      classification: { code: row.class_code, label: row.class_label },
-      dosageForm: row.dosage_form,
-      manufacturerName: row.manufacturer_name,
-      earliestLotCode: row.earliest_lot,
-      earliestExpiryDate: row.earliest_expiry ? formatDateOnly(row.earliest_expiry) : null,
-      stockWarning,
-    };
-  });
+      const weeklyQuota =
+        isObatTerbatas && row.weekly_max_qty_per_account !== null
+          ? await computeWeeklyQuotaUsage(pool, {
+              userId,
+              productId: row.product_id,
+              limit: row.weekly_max_qty_per_account,
+              now,
+              requestedQty: row.quantity,
+            })
+          : null;
+
+      return {
+        itemId: row.item_id,
+        productId: row.product_id,
+        slug: row.slug,
+        name: row.name,
+        unitPriceIdr: unitPrice.toString(),
+        lineTotalIdr: (unitPrice * BigInt(row.quantity)).toString(),
+        quantity: row.quantity,
+        availableFefoStock,
+        isObatKeras,
+        isObatTerbatas,
+        isRxLocked: row.is_rx_locked,
+        prescriptionId: row.prescription_id,
+        bpomNie: row.bpom_nie.trim(),
+        classification: { code: row.class_code, label: row.class_label },
+        dosageForm: row.dosage_form,
+        manufacturerName: row.manufacturer_name,
+        earliestLotCode: row.earliest_lot,
+        earliestExpiryDate: row.earliest_expiry ? formatDateOnly(row.earliest_expiry) : null,
+        stockWarning,
+        weeklyQuotaLimit: weeklyQuota?.limit ?? null,
+        weeklyQuotaUsed: weeklyQuota?.used ?? null,
+        weeklyQuotaRemaining: weeklyQuota?.remaining ?? null,
+        weeklyQuotaNextAvailableAt: weeklyQuota?.nextAvailableAt ?? null,
+      };
+    }),
+  );
 
   const totals = calculateCartTotalsAndCoupon(
     itemsRes.rows.map((row) => ({
@@ -750,6 +764,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       image_media_keys: string[];
       avg_rating: string;
       review_count: number;
+      weekly_max_qty_per_account: number | null;
       category_slug: string;
       category_name: string;
       class_code: DrugClassification;
@@ -766,7 +781,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
          p.bpom_nie, p.bpom_issue_date, p.bpom_valid_until, p.cpob_cert_ref,
          p.active_ingredients, p.indications, p.target_symptoms,
          p.dosage_administration, p.contraindications, p.side_effects, p.storage_conditions, p.image_media_keys,
-         p.avg_rating::text, p.review_count,
+         p.avg_rating::text, p.review_count, p.weekly_max_qty_per_account,
          c.slug AS category_slug, c.name AS category_name,
          dc.code AS class_code, dc.display_name AS class_label,
          df.bpom_code AS dosage_form_code, df.name AS dosage_form_name,
@@ -788,6 +803,9 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     }
 
     const viewerCtx = await loadSessionContext(req);
+    if (viewerCtx) {
+      setNoStoreHeaders(reply);
+    }
     const [stockRes, earliestBatchRes, reviewsPayload, relatedArticlesRes, doctorsResult] =
       await Promise.all([
         pool.query<{ available: string }>(
@@ -858,6 +876,16 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     const isObatKeras = p.class_code === 'OBAT_KERAS';
     const isObatTerbatas = p.class_code === 'OBAT_BEBAS_TERBATAS';
     const earliest = earliestBatchRes.rows[0] ?? null;
+    const weeklyQuotaLimit = isObatTerbatas ? p.weekly_max_qty_per_account : null;
+    const viewerQuota =
+      viewerCtx && isObatTerbatas && weeklyQuotaLimit !== null
+        ? await computeWeeklyQuotaUsage(pool, {
+            userId: viewerCtx.userId,
+            productId: p.id,
+            limit: weeklyQuotaLimit,
+            now,
+          })
+        : null;
 
     return reply.code(200).send({
       id: p.id,
@@ -901,6 +929,14 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       stockAvailable: availableStock > 0,
       isObatTerbatas,
       isObatKeras,
+      weeklyQuotaLimit,
+      ...(viewerQuota
+        ? {
+            weeklyQuotaUsed: viewerQuota.used,
+            weeklyQuotaRemaining: viewerQuota.remaining,
+            weeklyQuotaNextAvailableAt: viewerQuota.nextAvailableAt,
+          }
+        : {}),
       recommendedSpecialists: doctorsResult.items,
       recommendedSpecialistsPagination: doctorsResult.pagination,
       relatedArticles: relatedArticlesRes.rows.map((a) => ({
@@ -1220,17 +1256,33 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
+      const attemptsRx = bodyAttemptsPrescriptionAttachment(req.body);
       const parsed = cartAddBodySchema.safeParse(req.body);
-      if (!parsed.success) {
+      if (!parsed.success && !attemptsRx) {
         return reply.code(422).send({
           error: 'VALIDATION_ERROR',
           message: 'Invalid cart item payload.',
         });
       }
 
-      const { productId, quantity } = parsed.data;
-      const prodRes = await pool.query<{ id: string; name: string; class_code: DrugClassification }>(
-        `SELECT p.id, p.name, dc.code AS class_code
+      const rawBody = (req.body ?? {}) as Record<string, unknown>;
+      const productIdCandidate = parsed.success ? parsed.data.productId : String(rawBody.productId ?? '');
+      const quantity = parsed.success ? parsed.data.quantity : Number(rawBody.quantity ?? 1);
+      if (!uuidSchema.safeParse(productIdCandidate).success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid cart item payload.',
+        });
+      }
+      const productId = productIdCandidate;
+
+      const prodRes = await pool.query<{
+        id: string;
+        name: string;
+        class_code: DrugClassification;
+        weekly_max_qty_per_account: number | null;
+      }>(
+        `SELECT p.id, p.name, dc.code AS class_code, p.weekly_max_qty_per_account
          FROM products p
          JOIN drug_classifications dc ON dc.id = p.classification_id
          WHERE p.id = $1 AND p.status = 'PUBLISHED'
@@ -1242,6 +1294,16 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         return sendUniformNotFound(reply);
       }
 
+      if (product.class_code === 'OBAT_BEBAS_TERBATAS' && attemptsRx) {
+        return reply.code(422).send(buildObatTerbatasERxBlockedPayload());
+      }
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'Invalid cart item payload.',
+        });
+      }
+
       if (product.class_code === 'OBAT_KERAS') {
         return reply.code(403).send({
           error: 'OBAT_KERAS_REQUIRES_RX',
@@ -1250,41 +1312,89 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         });
       }
 
-      const todayWib = getWibClock().dateIso;
-      const available = await fetchLiveAvailableStock(productId, todayWib);
-      if (available <= 0) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: 'This medicine is currently out of unexpired stock.',
-        });
-      }
+      const now = new Date();
+      const todayWib = getWibClock(now).dateIso;
 
-      const cartId = await getOrCreateCartId(ctx.userId);
-      const existingRes = await pool.query<{ id: string; quantity: number }>(
-        `SELECT id, quantity FROM cart_items
-         WHERE cart_id = $1 AND product_id = $2 AND is_rx_locked = false
-         LIMIT 1`,
-        [cartId, productId],
-      );
-      const existing = existingRes.rows[0];
-      const nextQty = (existing?.quantity ?? 0) + quantity;
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
 
-      if (nextQty > available) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: `Only ${available} unit(s) currently available in unexpired stock.`,
-        });
-      }
+        if (product.class_code === 'OBAT_BEBAS_TERBATAS' && product.weekly_max_qty_per_account !== null) {
+          await lockUserForQuota(client, ctx.userId, productId);
+        }
 
-      if (existing) {
-        await pool.query(`UPDATE cart_items SET quantity = $2 WHERE id = $1`, [existing.id, nextQty]);
-      } else {
-        await pool.query(
-          `INSERT INTO cart_items (cart_id, product_id, quantity, is_rx_locked) VALUES ($1, $2, $3, false)`,
-          [cartId, productId, nextQty],
+        const stockRes = await client.query<{ available: string }>(
+          `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
+           FROM product_batches
+           WHERE product_id = $1
+             AND expiry_date > $2::date
+             AND (quantity - reserved_quantity) > 0`,
+          [productId, todayWib],
         );
+        const available = Number(stockRes.rows[0]?.available ?? 0);
+        if (available <= 0) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'This medicine is currently out of unexpired stock.',
+          });
+        }
+
+        const cartInsertRes = await client.query<{ id: string }>(
+          `INSERT INTO carts (user_id) VALUES ($1)
+           ON CONFLICT (user_id) DO UPDATE SET updated_at = carts.updated_at
+           RETURNING id`,
+          [ctx.userId],
+        );
+        const cartId = cartInsertRes.rows[0]!.id;
+
+        const existingRes = await client.query<{ id: string; quantity: number }>(
+          `SELECT id, quantity FROM cart_items
+           WHERE cart_id = $1 AND product_id = $2 AND is_rx_locked = false
+           LIMIT 1`,
+          [cartId, productId],
+        );
+        const existing = existingRes.rows[0];
+        const nextQty = (existing?.quantity ?? 0) + quantity;
+
+        if (nextQty > available) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: `Only ${available} unit(s) currently available in unexpired stock.`,
+          });
+        }
+
+        if (product.class_code === 'OBAT_BEBAS_TERBATAS' && product.weekly_max_qty_per_account !== null) {
+          const quota = await computeWeeklyQuotaUsage(client, {
+            userId: ctx.userId,
+            productId,
+            limit: product.weekly_max_qty_per_account,
+            now,
+            requestedQty: nextQty,
+          });
+          if (quota.used + nextQty > quota.limit) {
+            await client.query('ROLLBACK');
+            return reply.code(409).send(buildQuotaExceededPayload(product.name, quota));
+          }
+        }
+
+        if (existing) {
+          await client.query(`UPDATE cart_items SET quantity = $2 WHERE id = $1`, [existing.id, nextQty]);
+        } else {
+          await client.query(
+            `INSERT INTO cart_items (cart_id, product_id, quantity, is_rx_locked) VALUES ($1, $2, $3, false)`,
+            [cartId, productId, nextQty],
+          );
+        }
+        await client.query(`UPDATE carts SET updated_at = now() WHERE id = $1`, [cartId]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
       }
-      await pool.query(`UPDATE carts SET updated_at = now() WHERE id = $1`, [cartId]);
 
       const payload = await buildCartPayload(ctx.userId);
       return reply.code(200).send(payload);
@@ -1306,51 +1416,114 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
         return sendUniformNotFound(reply);
       }
 
+      const attemptsRx = bodyAttemptsPrescriptionAttachment(req.body);
       const parsed = cartPatchBodySchema.safeParse(req.body);
-      if (!parsed.success) {
+      if (!parsed.success && !attemptsRx) {
         return reply.code(422).send({
           error: 'VALIDATION_ERROR',
           message: 'Quantity must be a whole number between 1 and 99.',
         });
       }
 
-      const itemRes = await pool.query<{
-        id: string;
-        cart_id: string;
-        product_id: string;
-        quantity: number;
-        is_rx_locked: boolean;
-      }>(
-        `SELECT ci.id, ci.cart_id, ci.product_id, ci.quantity, ci.is_rx_locked
-         FROM cart_items ci
-         JOIN carts c ON c.id = ci.cart_id
-         WHERE ci.id = $1 AND c.user_id = $2
-         LIMIT 1`,
-        [parsedId.data, ctx.userId],
-      );
-      const item = itemRes.rows[0];
-      if (!item) {
-        return sendUniformNotFound(reply);
-      }
+      const now = new Date();
+      const todayWib = getWibClock(now).dateIso;
 
-      if (item.is_rx_locked && parsed.data.quantity > item.quantity) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: 'Prescribed Obat Keras quantities cannot be increased beyond the signed E-Prescription.',
-        });
-      }
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
 
-      const todayWib = getWibClock().dateIso;
-      const available = await fetchLiveAvailableStock(item.product_id, todayWib);
-      if (parsed.data.quantity > available) {
-        return reply.code(422).send({
-          error: 'VALIDATION_ERROR',
-          message: `Only ${available} unit(s) currently available in unexpired stock.`,
-        });
-      }
+        const itemRes = await client.query<{
+          id: string;
+          cart_id: string;
+          product_id: string;
+          product_name: string;
+          quantity: number;
+          is_rx_locked: boolean;
+          prescription_id: string | null;
+          class_code: DrugClassification;
+          weekly_max_qty_per_account: number | null;
+        }>(
+          `SELECT ci.id, ci.cart_id, ci.product_id, p.name AS product_name,
+                  ci.quantity, ci.is_rx_locked, ci.prescription_id,
+                  dc.code AS class_code, p.weekly_max_qty_per_account
+           FROM cart_items ci
+           JOIN carts c ON c.id = ci.cart_id
+           JOIN products p ON p.id = ci.product_id
+           JOIN drug_classifications dc ON dc.id = p.classification_id
+           WHERE ci.id = $1 AND c.user_id = $2
+           FOR UPDATE OF ci`,
+          [parsedId.data, ctx.userId],
+        );
+        const item = itemRes.rows[0];
+        if (!item) {
+          await client.query('ROLLBACK');
+          return sendUniformNotFound(reply);
+        }
 
-      await pool.query(`UPDATE cart_items SET quantity = $2 WHERE id = $1`, [item.id, parsed.data.quantity]);
-      await pool.query(`UPDATE carts SET updated_at = now() WHERE id = $1`, [item.cart_id]);
+        if (item.class_code === 'OBAT_BEBAS_TERBATAS' && (attemptsRx || item.prescription_id)) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send(buildObatTerbatasERxBlockedPayload());
+        }
+        if (!parsed.success) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Quantity must be a whole number between 1 and 99.',
+          });
+        }
+
+        if (item.is_rx_locked && parsed.data.quantity > item.quantity) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Prescribed Obat Keras quantities cannot be increased beyond the signed E-Prescription.',
+          });
+        }
+
+        if (item.class_code === 'OBAT_BEBAS_TERBATAS' && item.weekly_max_qty_per_account !== null) {
+          await lockUserForQuota(client, ctx.userId, item.product_id);
+        }
+
+        const stockRes = await client.query<{ available: string }>(
+          `SELECT COALESCE(SUM(quantity - reserved_quantity), 0)::text AS available
+           FROM product_batches
+           WHERE product_id = $1
+             AND expiry_date > $2::date
+             AND (quantity - reserved_quantity) > 0`,
+          [item.product_id, todayWib],
+        );
+        const available = Number(stockRes.rows[0]?.available ?? 0);
+        if (parsed.data.quantity > available) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: `Only ${available} unit(s) currently available in unexpired stock.`,
+          });
+        }
+
+        if (item.class_code === 'OBAT_BEBAS_TERBATAS' && item.weekly_max_qty_per_account !== null) {
+          const quota = await computeWeeklyQuotaUsage(client, {
+            userId: ctx.userId,
+            productId: item.product_id,
+            limit: item.weekly_max_qty_per_account,
+            now,
+            requestedQty: parsed.data.quantity,
+          });
+          if (quota.used + parsed.data.quantity > quota.limit) {
+            await client.query('ROLLBACK');
+            return reply.code(409).send(buildQuotaExceededPayload(item.product_name, quota));
+          }
+        }
+
+        await client.query(`UPDATE cart_items SET quantity = $2 WHERE id = $1`, [item.id, parsed.data.quantity]);
+        await client.query(`UPDATE carts SET updated_at = now() WHERE id = $1`, [item.cart_id]);
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
 
       const payload = await buildCartPayload(ctx.userId);
       return reply.code(200).send(payload);

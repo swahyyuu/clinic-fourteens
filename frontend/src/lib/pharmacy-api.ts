@@ -327,6 +327,10 @@ export interface PharmacyProductDetail {
   stockAvailable?: boolean;
   isObatTerbatas: boolean;
   isObatKeras: boolean;
+  weeklyQuotaLimit?: number | null;
+  weeklyQuotaUsed?: number | null;
+  weeklyQuotaRemaining?: number | null;
+  weeklyQuotaNextAvailableAt?: string | null;
   recommendedSpecialists: RecommendedSpecialist[];
   recommendedSpecialistsPagination?: RecommendedSpecialistPagination;
   relatedArticles?: RelatedHealthArticle[];
@@ -383,6 +387,10 @@ export interface CartLineItem {
   earliestLotCode: string | null;
   earliestExpiryDate: string | null;
   stockWarning: 'UNAVAILABLE' | 'OUT_OF_STOCK' | 'EXCEEDS_AVAILABLE' | null;
+  weeklyQuotaLimit?: number | null;
+  weeklyQuotaUsed?: number | null;
+  weeklyQuotaRemaining?: number | null;
+  weeklyQuotaNextAvailableAt?: string | null;
 }
 
 export interface AppliedCouponInfo {

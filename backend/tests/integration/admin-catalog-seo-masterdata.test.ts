@@ -55,16 +55,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -218,19 +221,19 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     ];
 
     for (const url of routes) {
-      const guestRes = await app.inject({ method: 'GET', url });
+      const guestRes = await testInject(app, { method: 'GET', url });
       expect(guestRes.statusCode).toBe(404);
       expect(guestRes.headers['cache-control']).toContain('no-store');
       expect(guestRes.headers['referrer-policy']).toBe('no-referrer');
 
-      const custRes = await app.inject({
+      const custRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(customer.cookies) },
       });
       expect(custRes.statusCode).toBe(404);
 
-      const docRes = await app.inject({
+      const docRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(doctor.cookies) },
@@ -241,7 +244,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
   it('enforces 2B SEO editorial workflow, BOPLA status blocking, SVG rejection, HTML XSS sanitization, public visibility & seo_articles_audit', async () => {
     // 1. BOPLA: BASIC_ADMIN cannot create article directly as PUBLISHED
-    const boplaRes = await app.inject({
+    const boplaRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -265,7 +268,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
       },
       { fieldName: 'cover', filename: 'evil.png', contentType: 'image/png', data: svgBuffer },
     );
-    const svgRes = await app.inject({
+    const svgRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles`,
       headers: {
@@ -289,7 +292,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
       },
       { fieldName: 'cover', filename: 'cover.png', contentType: 'image/png', data: pngBuffer },
     );
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles`,
       headers: {
@@ -313,16 +316,16 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     if (artKeyRes.rows[0]?.cover_webp_key) uploadedMediaKeys.push(artKeyRes.rows[0].cover_webp_key);
 
     // Draft is hidden publicly (404)
-    const draftPublicRes = await app.inject({
+    const draftPublicRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/articles/${createdArticleSlug}`,
     });
     expect(draftPublicRes.statusCode).toBe(404);
-    const draftImgRes = await app.inject({ method: 'GET', url: created.coverImageUrl! });
+    const draftImgRes = await testInject(app, { method: 'GET', url: created.coverImageUrl! });
     expect(draftImgRes.statusCode).toBe(404);
 
     // BASIC_ADMIN submits PENDING_REVIEW
-    const submitRes = await app.inject({
+    const submitRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles/${createdArticleId}/publish-action`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -332,7 +335,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect((submitRes.json() as { article: { status: string } }).article.status).toBe('PENDING_REVIEW');
 
     // BASIC_ADMIN gets 403 on PATCH status=PUBLISHED and on APPROVE_PUBLISH
-    const patchPubRes = await app.inject({
+    const patchPubRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/articles/${createdArticleId}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -340,7 +343,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     });
     expect(patchPubRes.statusCode).toBe(403);
 
-    const selfApproveRes = await app.inject({
+    const selfApproveRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles/${createdArticleId}/publish-action`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -349,7 +352,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(selfApproveRes.statusCode).toBe(403);
 
     // ADMIN_MANAGER approves & publishes
-    const publishRes = await app.inject({
+    const publishRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles/${createdArticleId}/publish-action`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -358,16 +361,16 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(publishRes.statusCode).toBe(200);
 
     // Now visible publicly + in sitemap + cover streams as image/webp
-    const pubRes = await app.inject({
+    const pubRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/articles/${createdArticleSlug}`,
     });
     expect(pubRes.statusCode).toBe(200);
-    const sitemapRes = await app.inject({ method: 'GET', url: '/api/public/sitemap-data' });
+    const sitemapRes = await testInject(app, { method: 'GET', url: '/api/public/sitemap-data' });
     expect(sitemapRes.statusCode).toBe(200);
     expect(sitemapRes.body).toContain(createdArticleSlug);
 
-    const imgRes = await app.inject({ method: 'GET', url: created.coverImageUrl! });
+    const imgRes = await testInject(app, { method: 'GET', url: created.coverImageUrl! });
     expect(imgRes.statusCode).toBe(200);
     expect(imgRes.headers['content-type']).toBe('image/webp');
     expect(imgRes.headers['x-content-type-options']).toBe('nosniff');
@@ -384,14 +387,14 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(auditRes.rows.every((r) => r.status === 'SUCCESS')).toBe(true);
 
     // Unpublish hides back to 404
-    const unpubRes = await app.inject({
+    const unpubRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/articles/${createdArticleId}/publish-action`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
       payload: { action: 'UNPUBLISH' },
     });
     expect(unpubRes.statusCode).toBe(200);
-    const afterUnpubRes = await app.inject({
+    const afterUnpubRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/articles/${createdArticleSlug}`,
     });
@@ -400,14 +403,14 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
   it('enforces 5 Master Data screens RBAC, 409 In Use delete guard & system-locked Golongan Obat', async () => {
     // BASIC_ADMIN read-only 200, mutation 403
-    const readRes = await app.inject({
+    const readRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/master-data/manufacturers`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
     });
     expect(readRes.statusCode).toBe(200);
 
-    const basicCreateRes = await app.inject({
+    const basicCreateRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/master-data/manufacturers`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -416,7 +419,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(basicCreateRes.statusCode).toBe(403);
 
     // Unknown type 404
-    const unknownRes = await app.inject({
+    const unknownRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/master-data/invalid-table`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -424,7 +427,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(unknownRes.statusCode).toBe(404);
 
     // ADMIN_MANAGER creates and updates Manufacturer
-    const createMfgRes = await app.inject({
+    const createMfgRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/master-data/manufacturers`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -439,7 +442,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     newMfgId = (createMfgRes.json() as { record: { id: string } }).record.id;
 
     // Deleting referenced seeded Manufacturer returns 409 IN_USE
-    const delRefRes = await app.inject({
+    const delRefRes = await testInject(app, {
       method: 'DELETE',
       url: `${adminPrefix}/master-data/manufacturers/${seededMfgId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -450,7 +453,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(delRefBody.linkedCount).toBeGreaterThan(0);
 
     // Deleting system-locked drug classification fails 403
-    const delClassRes = await app.inject({
+    const delClassRes = await testInject(app, {
       method: 'DELETE',
       url: `${adminPrefix}/master-data/drug-classifications/${otcClassId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -460,7 +463,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
   it('validates BPOM NIE, 7 clinical fields, product .webp upload, >=6m batch shelf-life, <=90d deduplicated alert, expired FEFO exclusion & products_audit', async () => {
     // 1. Malformed 12-char BPOM NIE rejects 422
-    const badNieRes = await app.inject({
+    const badNieRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -481,7 +484,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(badNieRes.statusCode).toBe(422);
 
     // 2. Incomplete clinical fields block PUBLISHED (422)
-    const missingClinicalRes = await app.inject({
+    const missingClinicalRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -519,7 +522,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
       },
       { fieldName: 'photos', filename: 'bad.png', contentType: 'image/png', data: svgBuffer },
     );
-    const svgProdRes = await app.inject({
+    const svgProdRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: {
@@ -556,7 +559,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
       },
       { fieldName: 'photos', filename: 'prod.png', contentType: 'image/png', data: pngBuffer },
     );
-    const prodRes = await app.inject({
+    const prodRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: {
@@ -577,12 +580,12 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     );
     for (const k of pKeyRes.rows[0]?.image_media_keys ?? []) uploadedMediaKeys.push(k);
 
-    const streamRes = await app.inject({ method: 'GET', url: createdProd.imageUrls[0]! });
+    const streamRes = await testInject(app, { method: 'GET', url: createdProd.imageUrls[0]! });
     expect(streamRes.statusCode).toBe(200);
     expect(streamRes.headers['content-type']).toBe('image/webp');
 
     // 5. Batch with 4-month shelf life (< 6 months) rejects 422
-    const shortBatchRes = await app.inject({
+    const shortBatchRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products/${createdProductId}/batches`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -597,7 +600,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
     // 6. Batch <=90 days sets EXPIRING_90D / EXPIRING_SOON + deduplicated Inventory Alerts notification
     expiringLotCode = `LOT-202604-${String(Math.floor(1000 + Math.random() * 8999))}`;
-    const soonBatchRes = await app.inject({
+    const soonBatchRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products/${createdProductId}/batches`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -625,7 +628,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
     // 7. Expired batch (<= today_wib) sets EXPIRED and is excluded from public FEFO stock
     const expLotCode = `LOT-202501-${String(Math.floor(1000 + Math.random() * 8999))}`;
-    const expBatchRes = await app.inject({
+    const expBatchRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products/${createdProductId}/batches`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -639,7 +642,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(expBatchRes.statusCode).toBe(201);
     expiredBatchId = (expBatchRes.json() as { batch: { id: string } }).batch.id;
 
-    const pubProdRes = await app.inject({
+    const pubProdRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/pharmacy/${createdProductSlug}`,
     });
@@ -647,7 +650,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect((pubProdRes.json() as { availableStock: number }).availableStock).toBe(15);
 
     // Verify GET [ADMIN]/products list works cleanly with no filters & with expiringSoon=true
-    const listAllRes = await app.inject({
+    const listAllRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -657,7 +660,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(listAllBody.items.some((p) => p.id === createdProductId)).toBe(true);
     expect(listAllBody.kpis.expiring90d).toBeGreaterThanOrEqual(1);
 
-    const listSoonRes = await app.inject({
+    const listSoonRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/products?expiringSoon=true`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -676,7 +679,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
 
   it('enforces OTC_ONLY coupon scope, Manager CRUD & BASIC_ADMIN toggle-only RBAC with coupons_audit', async () => {
     // Non-OTC_ONLY scope rejected 422
-    const badScopeRes = await app.inject({
+    const badScopeRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/coupons`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -691,7 +694,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(badScopeRes.statusCode).toBe(422);
 
     // BASIC_ADMIN cannot create coupon (403)
-    const basicCreateCpn = await app.inject({
+    const basicCreateCpn = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/coupons`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -706,7 +709,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(basicCreateCpn.statusCode).toBe(403);
 
     // ADMIN_MANAGER creates OTC_ONLY coupon
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/coupons`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -727,7 +730,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect((createRes.json() as { coupon: { scope: string } }).coupon.scope).toBe('OTC_ONLY');
 
     // BASIC_ADMIN cannot edit discountValue (403)
-    const basicEditRes = await app.inject({
+    const basicEditRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/coupons/${createdCouponId}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },
@@ -736,7 +739,7 @@ describe('Wave 1.10 Admin Catalog, 2B SEO Editorial Gate, 5 Master Data Screens 
     expect(basicEditRes.statusCode).toBe(403);
 
     // BASIC_ADMIN CAN toggle isActive operationally
-    const toggleRes = await app.inject({
+    const toggleRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/coupons/${createdCouponId}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies), 'x-csrf-token': basicAdmin.csrf },

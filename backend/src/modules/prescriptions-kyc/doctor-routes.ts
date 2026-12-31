@@ -483,6 +483,15 @@ export async function doctorPrescriptionRoutes(app: FastifyInstance) {
               message: 'One or more selected medicines are unavailable or unpublished.',
             });
           }
+          if (prod.class_code === 'OBAT_BEBAS_TERBATAS') {
+            await client.query('ROLLBACK');
+            return reply.code(422).send({
+              error: 'E_RX_NOT_ALLOWED_FOR_OBAT_TERBATAS',
+              code: 'E_RX_NOT_ALLOWED_FOR_OBAT_TERBATAS',
+              message:
+                'Obat Bebas Terbatas medicines cannot be added to an E-Prescription. Customers purchase them directly under the weekly buying quota.',
+            });
+          }
           if (prod.class_code === 'OBAT_KERAS') hasObatKeras = true;
 
           const availableStock = Number(prod.available_stock ?? 0);

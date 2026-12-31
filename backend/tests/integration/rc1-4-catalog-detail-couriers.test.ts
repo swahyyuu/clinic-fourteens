@@ -54,16 +54,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -170,7 +173,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
   });
 
   it('public catalog supports minPriceIdr/maxPriceIdr (422 on invalid), pagination metadata, and hides raw FEFO unit counts', async () => {
-    const okRes = await app.inject({
+    const okRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/pharmacy/products?minPriceIdr=1000&maxPriceIdr=50000&inStock=true&page=1&pageSize=6',
     });
@@ -196,7 +199,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
       expect(BigInt(item.priceIdr as string)).toBeLessThanOrEqual(50000n);
     }
 
-    const badRange = await app.inject({
+    const badRange = await testInject(app, {
       method: 'GET',
       url: '/api/public/pharmacy/products?minPriceIdr=50000&maxPriceIdr=10000',
     });
@@ -204,7 +207,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
   });
 
   it('public drug detail returns related FACT_CHECK/DISEASE_TOPIC articles and paginated doctors without leaking mapping config', async () => {
-    const res = await app.inject({
+    const res = await testInject(app, {
       method: 'GET',
       url: '/api/public/pharmacy/paracetamol-500mg?doctorPage=1&doctorPageSize=2',
     });
@@ -248,7 +251,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(detail.recommendedSpecialistsPagination.pageSize).toBe(2);
     expect(detail.recommendedSpecialistsPagination.totalItems).toBeGreaterThanOrEqual(1);
 
-    const doctorsRes = await app.inject({
+    const doctorsRes = await testInject(app, {
       method: 'GET',
       url: '/api/public/pharmacy/paracetamol-500mg/doctors?page=1&pageSize=1',
     });
@@ -266,7 +269,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     const bpomNie = `DBL26${String(Math.floor(10000000 + Math.random() * 89999999))}A1`;
 
     // Stealth wrong-prefix 404
-    const stealthRes = await app.inject({
+    const stealthRes = await testInject(app, {
       method: 'POST',
       url: '/api/wrong-prefix-rc14/products',
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -275,7 +278,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(stealthRes.statusCode).toBe(404);
 
     // Customer forbidden
-    const custRes = await app.inject({
+    const custRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(customer.cookies), 'x-csrf-token': customer.csrf },
@@ -284,7 +287,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect([403, 404]).toContain(custRes.statusCode);
 
     // Unknown specialty ID rejected with 422
-    const badSpecRes = await app.inject({
+    const badSpecRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -307,7 +310,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(badSpecRes.statusCode).toBe(422);
 
     // Valid create persists product_specialties + audit_logs
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/products`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -337,7 +340,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(psRows1.rows.map((r) => r.specialty_id)).toEqual([specialtyIds[0]]);
 
     // Patch updates product_specialties atomically
-    const patchRes = await app.inject({
+    const patchRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/products/${createdProductId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -358,7 +361,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(auditRes.rows.length).toBeGreaterThanOrEqual(1);
 
     // Admin detail includes responsibleSpecialtyIds
-    const getRes = await app.inject({
+    const getRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/products/${createdProductId}`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -368,7 +371,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
   });
 
   it('checkout shipping-rates & orders accept GOSEND and GRAB_EXPRESS with valid DB fees and MinIO logos', async () => {
-    const ratesRes = await app.inject({
+    const ratesRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/shipping-rates',
       headers: { cookie: cookieHeader(customer.cookies), 'x-csrf-token': customer.csrf },
@@ -393,7 +396,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(BigInt(grab?.feeIdr ?? '0')).toBeGreaterThan(0n);
 
     // Add 1 OTC item and create order via GOSEND with idempotency
-    const addCartRes = await app.inject({
+    const addCartRes = await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(customer.cookies), 'x-csrf-token': customer.csrf },
@@ -402,7 +405,7 @@ describe('Wave rc1-4 catalog filters, drug detail articles/doctors, hidden produ
     expect(addCartRes.statusCode).toBe(200);
 
     const idemKey = crypto.randomUUID();
-    const orderRes = await app.inject({
+    const orderRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {

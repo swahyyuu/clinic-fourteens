@@ -93,19 +93,22 @@ function makeMp4Bytes(extraBytes = 64): Buffer {
   return Buffer.concat([header, Buffer.alloc(extraBytes, 0x42)]);
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginAs(
   app: FastifyInstance,
   email: string,
 ) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: process.env.SEED_DEMO_PASSWORD || 'ClinicFourteens#2026' },
   });
   if (loginRes.statusCode !== 200) {
@@ -236,7 +239,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
   it('handles text-only vs photo+video submission, private moderation gating, Range 206, and spoofed video rejection', async () => {
     // 1. Text-only review with topic -> immediately APPROVED
     const oi1 = await createCompletedOrderItem(budi);
-    const textRev = await app.inject({
+    const textRev = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${oi1.orderId}/items/${oi1.orderItemId}/review`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -273,7 +276,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
         },
       ],
     );
-    const spoofRes = await app.inject({
+    const spoofRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${oi2.orderId}/items/${oi2.orderItemId}/review`,
       headers: {
@@ -303,7 +306,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
         { name: 'video', filename: 'unbox.mp4', contentType: 'video/mp4', data: mp4 },
       ],
     );
-    const mediaRes = await app.inject({
+    const mediaRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${oi2.orderId}/items/${oi2.orderItemId}/review`,
       headers: {
@@ -336,12 +339,12 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     const videoUrl = mediaBody.mediaItems.find((m) => m.type === 'video')!.url;
 
     // Guest gets 404 on PENDING media
-    expect((await app.inject({ method: 'GET', url: photoUrl })).statusCode).toBe(404);
-    expect((await app.inject({ method: 'GET', url: videoUrl })).statusCode).toBe(404);
+    expect((await testInject(app, { method: 'GET', url: photoUrl })).statusCode).toBe(404);
+    expect((await testInject(app, { method: 'GET', url: videoUrl })).statusCode).toBe(404);
     // Other customer (Budi) gets 404 on Siti's PENDING media
     expect(
       (
-        await app.inject({
+        await testInject(app, {
           method: 'GET',
           url: photoUrl,
           headers: { cookie: cookieHeader(budi.cookies) },
@@ -349,10 +352,10 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
       ).statusCode,
     ).toBe(404);
     // Path traversal rejected with 404
-    expect((await app.inject({ method: 'GET', url: '/api/public/reviews/media/..%2Fsecret.webp' })).statusCode).toBe(404);
+    expect((await testInject(app, { method: 'GET', url: '/api/public/reviews/media/..%2Fsecret.webp' })).statusCode).toBe(404);
 
     // Owner (Siti) sees her PENDING media with nosniff + CSP + no-store
-    const ownerPhoto = await app.inject({
+    const ownerPhoto = await testInject(app, {
       method: 'GET',
       url: photoUrl,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -363,7 +366,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(ownerPhoto.headers['cache-control']).toBe('no-store, private');
 
     // Admin preview works and supports HTTP Range 206 for video scrubbing
-    const adminRange = await app.inject({
+    const adminRange = await testInject(app, {
       method: 'GET',
       url: videoUrl,
       headers: {
@@ -378,7 +381,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(adminRange.headers['cache-control']).toBe('no-store, private');
 
     // Summary stats unaffected by star filter; guest payload excludes PENDING media
-    const filteredList = await app.inject({
+    const filteredList = await testInject(app, {
       method: 'GET',
       url: `/api/public/pharmacy/${productSlug}/reviews?stars=5`,
     });
@@ -400,7 +403,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(listBody.items[0]!.mediaItems).toHaveLength(0);
 
     // Owner sees their own PENDING status badge and media items
-    const ownerList = await app.inject({
+    const ownerList = await testInject(app, {
       method: 'GET',
       url: `/api/public/pharmacy/${productSlug}/reviews?stars=5`,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -412,10 +415,10 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(ownerBody.items[0]!.mediaItems).toHaveLength(2);
 
     // Admin stealth parity: wrong prefix & non-staff get uniform 404
-    expect((await app.inject({ method: 'GET', url: '/api/wrong-prefix/reviews' })).statusCode).toBe(404);
+    expect((await testInject(app, { method: 'GET', url: '/api/wrong-prefix/reviews' })).statusCode).toBe(404);
     expect(
       (
-        await app.inject({
+        await testInject(app, {
           method: 'GET',
           url: `/api/${adminPrefix}/reviews`,
           headers: { cookie: cookieHeader(budi.cookies) },
@@ -426,7 +429,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     // Missing CSRF on admin moderation -> 403
     expect(
       (
-        await app.inject({
+        await testInject(app, {
           method: 'PATCH',
           url: `/api/${adminPrefix}/reviews/${mediaBody.id}/media-moderation`,
           headers: { cookie: cookieHeader(admin.cookies) },
@@ -436,7 +439,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     ).toBe(403);
 
     // Admin approves media -> public can now stream photo & video (Range 206)
-    const approveRes = await app.inject({
+    const approveRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/reviews/${mediaBody.id}/media-moderation`,
       headers: { cookie: cookieHeader(admin.cookies), 'x-csrf-token': admin.csrf },
@@ -444,23 +447,23 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     });
     expect(approveRes.statusCode).toBe(200);
 
-    const publicApproved = await app.inject({ method: 'GET', url: photoUrl });
+    const publicApproved = await testInject(app, { method: 'GET', url: photoUrl });
     expect(publicApproved.statusCode).toBe(200);
     expect(publicApproved.headers['x-content-type-options']).toBe('nosniff');
     expect(publicApproved.headers['cache-control']).toBe('public, max-age=86400');
 
     // Admin hides media -> public immediately blocked with 404
-    const hideRes = await app.inject({
+    const hideRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/reviews/${mediaBody.id}/media-moderation`,
       headers: { cookie: cookieHeader(admin.cookies), 'x-csrf-token': admin.csrf },
       payload: { status: 'HIDDEN', reasonNote: 'Blurred label needs recheck.' },
     });
     expect(hideRes.statusCode).toBe(200);
-    expect((await app.inject({ method: 'GET', url: photoUrl })).statusCode).toBe(404);
+    expect((await testInject(app, { method: 'GET', url: photoUrl })).statusCode).toBe(404);
 
     // Admin rejects media -> locked against duplicate customer submission with 409
-    const rejectRes = await app.inject({
+    const rejectRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/reviews/${mediaBody.id}/media-moderation`,
       headers: { cookie: cookieHeader(admin.cookies), 'x-csrf-token': admin.csrf },
@@ -468,7 +471,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     });
     expect(rejectRes.statusCode).toBe(200);
 
-    const retryRes = await app.inject({
+    const retryRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${oi2.orderId}/items/${oi2.orderItemId}/review`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -486,14 +489,14 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(audits.rows.map((a) => a.metadata.nextStatus)).toEqual(['APPROVED', 'HIDDEN', 'REJECTED']);
 
     // Helpful votes: guest 401, self-vote 403, concurrent double-click atomic, toggle off
-    const guestVote = await app.inject({
+    const guestVote = await testInject(app, {
       method: 'POST',
       url: `/api/pharmacy/reviews/${mediaBody.id}/helpful`,
       headers: { cookie: `cf_csrf=${budi.csrf}`, 'x-csrf-token': budi.csrf },
     });
     expect(guestVote.statusCode).toBe(401);
 
-    const selfVote = await app.inject({
+    const selfVote = await testInject(app, {
       method: 'POST',
       url: `/api/pharmacy/reviews/${mediaBody.id}/helpful`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -501,7 +504,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(selfVote.statusCode).toBe(403);
 
     // Sequential toggle on then off
-    const voteOn = await app.inject({
+    const voteOn = await testInject(app, {
       method: 'POST',
       url: `/api/pharmacy/reviews/${mediaBody.id}/helpful`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -514,7 +517,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     });
 
     // most_helpful sort places voted review first
-    const helpfulSort = await app.inject({
+    const helpfulSort = await testInject(app, {
       method: 'GET',
       url: `/api/public/pharmacy/${productSlug}/reviews?sort=most_helpful`,
     });
@@ -523,13 +526,13 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
     expect(sortedItems[0]!.helpfulCount).toBe(1);
 
     // highest / lowest sort verification
-    const lowestSort = await app.inject({
+    const lowestSort = await testInject(app, {
       method: 'GET',
       url: `/api/public/pharmacy/${productSlug}/reviews?sort=lowest`,
     });
     expect((lowestSort.json() as { items: Array<{ rating: number }> }).items[0]!.rating).toBe(2);
 
-    const voteOff = await app.inject({
+    const voteOff = await testInject(app, {
       method: 'POST',
       url: `/api/pharmacy/reviews/${mediaBody.id}/helpful`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -564,7 +567,7 @@ describe('Wave rc1-5 product reviews, private media moderation & helpful votes',
       ],
     );
 
-    const res = await app.inject({
+    const res = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${oi.orderId}/items/${oi.orderItemId}/review`,
       headers: {

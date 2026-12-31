@@ -53,16 +53,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -351,13 +354,13 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
   it('prevents concurrent overselling and reserves earliest valid FEFO batch first', async () => {
     // fefoProduct has 2 units in early batch + 1 unit in late batch = 3 total
     // Budi requests 2 units, Siti requests 2 units simultaneously -> exactly ONE succeeds (201), one fails (409)
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
       payload: { productId: fefoProductId, quantity: 2 },
     });
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -365,7 +368,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     });
 
     const [resA, resB] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/checkout/orders',
         headers: {
@@ -375,7 +378,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
         },
         payload: { fulfillmentMode: 'CLINIC_SELF_PICKUP', paymentMethod: 'QRIS' },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/checkout/orders',
         headers: {
@@ -411,7 +414,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // Clear loser's cart
     const loser = resA.statusCode === 201 ? siti : budi;
-    await app.inject({
+    await testInject(app, {
       method: 'DELETE',
       url: '/api/cart',
       headers: { cookie: cookieHeader(loser.cookies), 'x-csrf-token': loser.csrf },
@@ -419,7 +422,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // Cancel winner's unpaid order to release FEFO stock cleanly
     const winner = resA.statusCode === 201 ? budi : siti;
-    const cancelRes = await app.inject({
+    const cancelRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${winnerBody.order.id}/cancel-unpaid`,
       headers: { cookie: cookieHeader(winner.cookies), 'x-csrf-token': winner.csrf },
@@ -433,7 +436,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
   });
 
   it('enforces Idempotency-Key replay safety and rejects mutated payload reuse with 409', async () => {
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -441,7 +444,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     });
 
     const key = crypto.randomUUID();
-    const first = await app.inject({
+    const first = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -456,7 +459,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     createdOrderIds.push(firstBody.order.id);
 
     // Exact replay returns identical order without double-reserving
-    const replay = await app.inject({
+    const replay = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -470,7 +473,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect((replay.json() as { order: { id: string } }).order.id).toBe(firstBody.order.id);
 
     // Mutated body with same key -> 409 Conflict
-    const mutated = await app.inject({
+    const mutated = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -483,7 +486,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(mutated.statusCode).toBe(409);
 
     // Cross-user GET returns uniform 404
-    const crossGet = await app.inject({
+    const crossGet = await testInject(app, {
       method: 'GET',
       url: `/api/account/orders/${firstBody.order.id}`,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -499,7 +502,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const validRx = await seedPrescription({ patientId: budi.userId, kycVerified: true, qty: 1 });
 
     // Non-owned probe -> uniform 404
-    const crossRx = await app.inject({
+    const crossRx = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${validRx}/add-to-cart`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
@@ -507,7 +510,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(crossRx.statusCode).toBe(404);
 
     // Expired -> 422
-    const expRes = await app.inject({
+    const expRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${expiredRx}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -515,7 +518,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(expRes.statusCode).toBe(422);
 
     // Tampered Ed25519 signature -> 403
-    const tampRes = await app.inject({
+    const tampRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${tamperedRx}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -523,7 +526,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(tampRes.statusCode).toBe(403);
 
     // ACTIVE_PICKUP -> 409
-    const pickRes = await app.inject({
+    const pickRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${pickupRx}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -531,7 +534,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(pickRes.statusCode).toBe(409);
 
     // Missing kyc_verified_at on Obat Keras -> 403 KYC_REQUIRED
-    const kycRes = await app.inject({
+    const kycRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${noKycRx}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -540,7 +543,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect((kycRes.json() as { error: string }).error).toBe('KYC_REQUIRED');
 
     // Valid KYC-verified Rx adds locked item to cart
-    const addRxRes = await app.inject({
+    const addRxRes = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${validRx}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -548,14 +551,14 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(addRxRes.statusCode).toBe(200);
 
     // Add companion OTC item (4x Vitamin C = Rp 100.000) alongside Amoxicillin (Rp 28.000)
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
       payload: { productId: vitaminCId, quantity: 4 },
     });
 
-    const cartRes = await app.inject({
+    const cartRes = await testInject(app, {
       method: 'GET',
       url: '/api/cart',
       headers: { cookie: cookieHeader(budi.cookies) },
@@ -564,7 +567,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const rxCartLine = cartItems.find((i) => i.isRxLocked)!;
 
     // PATCH raising quantity on locked Rx item MUST fail (422)
-    const raiseRes = await app.inject({
+    const raiseRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/cart/items/${rxCartLine.itemId}`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -573,7 +576,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(raiseRes.statusCode).toBe(422);
 
     // Apply 10% OTC coupon -> discounts Rp 10.000 (10% of Rp 100.000 OTC only, NOT Rp 12.800)
-    const couponRes = await app.inject({
+    const couponRes = await testInject(app, {
       method: 'POST',
       url: '/api/cart/coupon',
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -583,7 +586,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect((couponRes.json() as { couponDiscountIdr: string }).couponDiscountIdr).toBe('10000');
 
     // Create order & confirm payment
-    const orderRes = await app.inject({
+    const orderRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -603,7 +606,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(created.order.grandTotalIdr).toBe('118000'); // 100k - 10k + 28k + 0
 
     // Settle payment
-    const confirmRes = await app.inject({
+    const confirmRes = await testInject(app, {
       method: 'POST',
       url: `/api/payments/${created.payment.id}/confirm`,
       headers: {
@@ -636,7 +639,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(cpnAudit.rows[0]?.status).toBe('SUCCESS');
 
     // Post-paid cancel MUST fail with 409
-    const postPaidCancel = await app.inject({
+    const postPaidCancel = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${created.order.id}/cancel-unpaid`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -645,13 +648,13 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // Wave 1.4 regression: unpaid order CANCEL explicitly reverts a still-valid <7d Path A Rx to ISSUED_SIGNED
     const cancelRxId = await seedPrescription({ patientId: budi.userId, kycVerified: true, qty: 1 });
-    const addCancelRx = await app.inject({
+    const addCancelRx = await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${cancelRxId}/add-to-cart`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
     });
     expect(addCancelRx.statusCode).toBe(200);
-    const cancelOrdRes = await app.inject({
+    const cancelOrdRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -664,7 +667,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(cancelOrdRes.statusCode).toBe(201);
     const cancelOrd = cancelOrdRes.json() as { order: { id: string } };
     createdOrderIds.push(cancelOrd.order.id);
-    const cancelUnpaidRes = await app.inject({
+    const cancelUnpaidRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${cancelOrd.order.id}/cancel-unpaid`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -679,13 +682,13 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
   it('verifies HMAC webhooks, deduplicates replays, rejects bad/stale sigs & raises late-callback alert', async () => {
     // 1. Create an order for webhook settlement + replay dedup
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
       payload: { productId: paracetamolId, quantity: 1 },
     });
-    const ord1Res = await app.inject({
+    const ord1Res = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -703,7 +706,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const rawBody = JSON.stringify({ eventId, paymentId: ord1.payment.id, status: 'PAID' });
 
     // Invalid signature -> 401
-    const badSig = await app.inject({
+    const badSig = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -718,7 +721,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     // Stale > 5 min timestamp -> 401
     const staleTs = String(Math.floor(Date.now() / 1000) - 360);
     const staleSig = paymentAdapter.signWebhook(rawBody, staleTs);
-    const staleRes = await app.inject({
+    const staleRes = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -732,7 +735,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // Valid webhook settles order
     const goodSig = paymentAdapter.signWebhook(rawBody, ts);
-    const settled = await app.inject({
+    const settled = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -746,7 +749,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect((settled.json() as { outcome: string }).outcome).toBe('SETTLED');
 
     // Replay duplicate eventId -> 200 deduplicated no-op
-    const replay = await app.inject({
+    const replay = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -761,12 +764,12 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // 2. Late webhook after lazy 24h PAYMENT_EXPIRED logs PAYMENT_RECONCILIATION_ALERT + CONFLICT audit + notifies ADMIN_MANAGER
     const rxId = await seedPrescription({ patientId: siti.userId, kycVerified: true });
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: `/api/prescriptions/${rxId}/add-to-cart`,
       headers: { cookie: cookieHeader(siti.cookies), 'x-csrf-token': siti.csrf },
     });
-    const lateOrdRes = await app.inject({
+    const lateOrdRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -784,7 +787,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
       `UPDATE orders SET payment_expires_at = now() - INTERVAL '1 hour' WHERE id = $1`,
       [lateOrd.order.id],
     );
-    const expiredRead = await app.inject({
+    const expiredRead = await testInject(app, {
       method: 'GET',
       url: `/api/account/orders/${lateOrd.order.id}`,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -803,7 +806,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const lateBody = JSON.stringify({ eventId: lateEvent, paymentId: lateOrd.payment.id, status: 'PAID' });
     const lateTs = String(Math.floor(Date.now() / 1000));
     const lateSig = paymentAdapter.signWebhook(lateBody, lateTs);
-    const lateWh = await app.inject({
+    const lateWh = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -838,13 +841,13 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
   it('enforces COMPLETED-only verified reviews, converts PNG to .webp, blocks renamed SVG & duplicates, and exposes Doctor badge', async () => {
     // Doctor places personal OTC order
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: '/api/cart/items',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
       payload: { productId: paracetamolId, quantity: 1 },
     });
-    const docOrdRes = await app.inject({
+    const docOrdRes = await testInject(app, {
       method: 'POST',
       url: '/api/checkout/orders',
       headers: {
@@ -857,7 +860,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const docOrd = docOrdRes.json() as { order: { id: string }; payment: { id: string } };
     createdOrderIds.push(docOrd.order.id);
 
-    await app.inject({
+    await testInject(app, {
       method: 'POST',
       url: `/api/payments/${docOrd.payment.id}/confirm`,
       headers: {
@@ -874,7 +877,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     const orderItemId = itemRes.rows[0]!.id;
 
     // Review before COMPLETED -> 409
-    const earlyRev = await app.inject({
+    const earlyRev = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${docOrd.order.id}/items/${orderItemId}/review`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -884,7 +887,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
 
     // Move order to DELIVERED then call confirm-received -> COMPLETED
     await adminDb.query(`UPDATE orders SET status = 'DELIVERED' WHERE id = $1`, [docOrd.order.id]);
-    const recvRes = await app.inject({
+    const recvRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${docOrd.order.id}/confirm-received`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -904,7 +907,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
         },
       ],
     );
-    const svgRes = await app.inject({
+    const svgRes = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${docOrd.order.id}/items/${orderItemId}/review`,
       headers: {
@@ -927,7 +930,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
       { rating: '5', comment: 'Verified genuine product with clean unexpired batch seal.' },
       [{ name: 'photos', filename: 'seal.png', contentType: 'image/png', data: validPng }],
     );
-    const okRev = await app.inject({
+    const okRev = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${docOrd.order.id}/items/${orderItemId}/review`,
       headers: {
@@ -944,10 +947,10 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(revBody.photoUrls[0]).toMatch(/^\/api\/public\/reviews\/media\/[0-9a-f-]+\.webp$/);
 
     // Pending moderation media returns 404 to public visitors and 200 (no-store + nosniff) to owner
-    const publicPendingRes = await app.inject({ method: 'GET', url: revBody.photoUrls[0]! });
+    const publicPendingRes = await testInject(app, { method: 'GET', url: revBody.photoUrls[0]! });
     expect(publicPendingRes.statusCode).toBe(404);
 
-    const ownerPendingRes = await app.inject({
+    const ownerPendingRes = await testInject(app, {
       method: 'GET',
       url: revBody.photoUrls[0]!,
       headers: { cookie: cookieHeader(drAndi.cookies) },
@@ -959,7 +962,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(ownerPendingRes.headers['cache-control']).toBe('no-store, private');
 
     // Duplicate review on same order_item_id -> 409
-    const dupRev = await app.inject({
+    const dupRev = await testInject(app, {
       method: 'POST',
       url: `/api/account/orders/${docOrd.order.id}/items/${orderItemId}/review`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -968,7 +971,7 @@ describe('Wave 1.4: Path A E-Prescription, FEFO checkout, webhooks, unpaid cance
     expect(dupRev.statusCode).toBe(409);
 
     // Product detail includes verified review with Doctor badge & zero email/PII
-    const detailRes = await app.inject({ method: 'GET', url: '/api/public/pharmacy/paracetamol-500mg' });
+    const detailRes = await testInject(app, { method: 'GET', url: '/api/public/pharmacy/paracetamol-500mg' });
     expect(detailRes.statusCode).toBe(200);
     const detail = detailRes.json() as {
       reviewCount: number;

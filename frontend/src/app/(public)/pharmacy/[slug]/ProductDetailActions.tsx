@@ -2,6 +2,7 @@
 
 import { formatIdr } from '@clinic-fourteens/shared';
 import {
+  CalendarPlus,
   Heart,
   Loader2,
   Minus,
@@ -17,6 +18,7 @@ import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import {
   emitCartUpdated,
   type CartResponse,
+  type PharmacyProductDetail,
   type WishlistResponse,
 } from '@/lib/pharmacy-api';
 
@@ -26,6 +28,8 @@ interface ProductDetailActionsProps {
   productName: string;
   unitPriceIdr: string;
   isObatKeras: boolean;
+  isObatTerbatas?: boolean;
+  weeklyQuotaLimit?: number | null;
   availableStock: number;
 }
 
@@ -35,6 +39,8 @@ export function ProductDetailActions({
   productName,
   unitPriceIdr,
   isObatKeras,
+  isObatTerbatas = false,
+  weeklyQuotaLimit = null,
   availableStock,
 }: ProductDetailActionsProps) {
   const router = useRouter();
@@ -46,6 +52,9 @@ export function ProductDetailActions({
   const [submittingWish, setSubmittingWish] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [quotaUsed, setQuotaUsed] = useState<number | null>(null);
+  const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
+  const [quotaNextAvailableAt, setQuotaNextAvailableAt] = useState<string | null>(null);
 
   const ensureAuthenticatedUser = async (): Promise<AuthUser | null> => {
     if (user) return user;
@@ -60,15 +69,31 @@ export function ProductDetailActions({
       if (cancelled) return;
       setUser(sessionUser);
       if (!sessionUser) return;
-      const wl = await apiRequest<WishlistResponse>('/api/account/wishlist');
+      const [wl, detailRes] = await Promise.all([
+        apiRequest<WishlistResponse>('/api/account/wishlist'),
+        isObatTerbatas
+          ? apiRequest<PharmacyProductDetail>(`/api/public/pharmacy/${slug}`)
+          : Promise.resolve(null),
+      ]);
       if (!cancelled && !wishlistTouchedRef.current && wl.ok && wl.data) {
         setSaved(wl.data.items.some((item) => item.productId === productId));
+      }
+      if (!cancelled && detailRes?.ok && detailRes.data) {
+        if (typeof detailRes.data.weeklyQuotaUsed === 'number') {
+          setQuotaUsed(detailRes.data.weeklyQuotaUsed);
+        }
+        if (typeof detailRes.data.weeklyQuotaRemaining === 'number') {
+          const rem = detailRes.data.weeklyQuotaRemaining;
+          setQuotaRemaining(rem);
+          setQuantity((q) => Math.min(q, Math.max(1, rem)));
+        }
+        setQuotaNextAvailableAt(detailRes.data.weeklyQuotaNextAvailableAt ?? null);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [productId]);
+  }, [productId, slug, isObatTerbatas]);
 
   const handleToggleWishlist = async () => {
     setError(null);
@@ -114,14 +139,42 @@ export function ProductDetailActions({
       setError(res.message ?? 'Unable to add this item to your cart.');
       return;
     }
+    if (isObatTerbatas) {
+      const match = res.data.items.find((i) => i.productId === productId);
+      if (match && typeof match.weeklyQuotaUsed === 'number') {
+        setQuotaUsed(match.weeklyQuotaUsed);
+      }
+      if (match && typeof match.weeklyQuotaRemaining === 'number') {
+        setQuotaRemaining(match.weeklyQuotaRemaining);
+      }
+      setQuotaNextAvailableAt(match?.weeklyQuotaNextAvailableAt ?? null);
+    }
     emitCartUpdated(res.data.totalQuantity);
     setFeedback(`Added ${quantity} × ${productName} to your cart.`);
   };
 
   const inStock = availableStock > 0;
-  const maxQty = Math.min(99, Math.max(1, availableStock));
+  const hasWeeklyQuota = isObatTerbatas && weeklyQuotaLimit !== null && weeklyQuotaLimit >= 1;
+  const quotaExhausted = hasWeeklyQuota && quotaRemaining !== null && quotaRemaining <= 0;
+  const effectiveQuotaCap =
+    hasWeeklyQuota && weeklyQuotaLimit !== null
+      ? quotaRemaining !== null
+        ? quotaRemaining
+        : weeklyQuotaLimit
+      : 99;
+  const maxQty = Math.min(99, Math.max(1, availableStock), Math.max(1, effectiveQuotaCap));
   const unitPriceBigInt = BigInt(unitPriceIdr || '0');
   const liveTotalIdr = unitPriceBigInt * BigInt(quantity);
+  const nextAvailableLabel = quotaNextAvailableAt
+    ? new Date(quotaNextAvailableAt).toLocaleString('en-GB', {
+        timeZone: 'Asia/Jakarta',
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null;
 
   return (
     <div className="mt-5 space-y-3">
@@ -141,7 +194,41 @@ export function ProductDetailActions({
         </div>
       ) : null}
 
-      {!isObatKeras && inStock ? (
+      {hasWeeklyQuota ? (
+        <div
+          role="note"
+          data-testid="weekly-quota-banner"
+          className="rounded-lg border border-[#93C5FD] bg-[#EFF6FF] p-4 text-xs text-[#1E3A8A]"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-display text-sm font-bold text-[#1E3A8A]">
+                Weekly limit: {weeklyQuotaLimit} units per 7 days
+              </p>
+              <p className="mt-0.5 font-medium">
+                {user && quotaRemaining !== null
+                  ? `${quotaRemaining} of ${weeklyQuotaLimit} remaining this week` +
+                    (quotaUsed !== null && quotaUsed > 0 ? ` (${quotaUsed} used)` : '')
+                  : 'Sign in to view your remaining allowance this week. Separate orders allowed within the unit limit.'}
+              </p>
+              {quotaExhausted && nextAvailableLabel ? (
+                <p className="mt-1 font-mono text-[11px] font-semibold text-[#1E40AF] tabular-nums">
+                  Next available: {nextAvailableLabel} WIB
+                </p>
+              ) : null}
+            </div>
+            <Link
+              href="/doctors"
+              className="inline-flex items-center gap-1.5 rounded-pill bg-[#15803D] px-3.5 py-2 text-xs font-semibold text-white no-underline transition-colors duration-micro hover:bg-[#14532D] hover:no-underline"
+            >
+              <CalendarPlus className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Need more? Book Clinic Visit</span>
+            </Link>
+          </div>
+        </div>
+      ) : null}
+
+      {!isObatKeras && inStock && !quotaExhausted ? (
         <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-md border border-cf-border bg-white px-4 py-2.5">
           <span className="text-xs font-medium text-cf-muted">
             Estimated total ({quantity} × {formatIdr(unitPriceBigInt)})
@@ -159,7 +246,7 @@ export function ProductDetailActions({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-3">
-        {!isObatKeras && inStock ? (
+        {!isObatKeras && inStock && !quotaExhausted ? (
           <div
             className="inline-flex items-center rounded-pill border border-cf-border-strong bg-white"
             role="group"
@@ -194,7 +281,7 @@ export function ProductDetailActions({
 
         <button
           type="button"
-          disabled={isObatKeras || !inStock || submittingCart}
+          disabled={isObatKeras || !inStock || quotaExhausted || submittingCart}
           onClick={() => void handleAddToCart()}
           className="inline-flex flex-1 items-center justify-center gap-2 rounded-pill bg-cf-sky px-6 py-2.5 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600 sm:flex-none"
         >
@@ -206,9 +293,11 @@ export function ProductDetailActions({
           <span>
             {isObatKeras
               ? 'Add to Cart (Prescription Required)'
-              : inStock
-                ? 'Add to Cart'
-                : 'Out of Stock'}
+              : quotaExhausted
+                ? 'Weekly Limit Reached'
+                : inStock
+                  ? 'Add to Cart'
+                  : 'Out of Stock'}
           </span>
         </button>
 

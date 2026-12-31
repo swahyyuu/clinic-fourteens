@@ -194,9 +194,18 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     expect(ibuCard!.stockAvailable).toBe(true);
     expect(ibuCard!.availableStock).toBeUndefined();
 
+    const expectedIbuStockRes = await adminDb.query<{ available: string }>(
+      `SELECT COALESCE(SUM(b.quantity - b.reserved_quantity), 0)::text AS available
+       FROM product_batches b
+       JOIN products p ON p.id = b.product_id
+       WHERE p.slug = 'ibuprofen-200mg'
+         AND b.expiry_date > (now() AT TIME ZONE 'Asia/Jakarta')::date
+         AND (b.quantity - b.reserved_quantity) > 0`,
+    );
+    const expectedIbuStock = Number(expectedIbuStockRes.rows[0]?.available ?? 0);
     const ibuDetailRes = await app.inject({ method: 'GET', url: '/api/public/pharmacy/ibuprofen-200mg' });
     expect(ibuDetailRes.statusCode).toBe(200);
-    expect((ibuDetailRes.json() as { availableStock: number }).availableStock).toBe(120);
+    expect((ibuDetailRes.json() as { availableStock: number }).availableStock).toBe(expectedIbuStock);
   });
 
   it('returns full provenance, 7 clinical fields, earliest unexpired batch, and discounted specialists on OBAT_KERAS', async () => {

@@ -56,16 +56,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -201,7 +204,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
       ],
     );
 
-    const res = await app.inject({
+    const res = await testInject(app, {
       method: 'POST',
       url: '/api/tickets',
       headers: {
@@ -239,7 +242,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     createdMediaKeys.push(`tickets/${filename}`);
 
     // Owner can stream the .webp attachment with no-store & nosniff
-    const attRes = await app.inject({
+    const attRes = await testInject(app, {
       method: 'GET',
       url: attUrl,
       headers: { cookie: cookieHeader(customerA.cookies) },
@@ -250,7 +253,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     expect(attRes.headers['x-content-type-options']).toBe('nosniff');
 
     // Cross-user attachment stream returns uniform 404
-    const crossAttRes = await app.inject({
+    const crossAttRes = await testInject(app, {
       method: 'GET',
       url: attUrl,
       headers: { cookie: cookieHeader(customerB.cookies) },
@@ -293,7 +296,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
         },
       ],
     );
-    const badRes = await app.inject({
+    const badRes = await testInject(app, {
       method: 'POST',
       url: '/api/tickets',
       headers: {
@@ -318,7 +321,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
         data: validPngBuffer,
       })),
     );
-    const fourRes = await app.inject({
+    const fourRes = await testInject(app, {
       method: 'POST',
       url: '/api/tickets',
       headers: {
@@ -332,7 +335,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
   });
 
   it('enforces uniform 404 cross-user, hides is_internal notes, auto-reopens AWAITING_CUSTOMER -> IN_REVIEW, and blocks CLOSED with 409', async () => {
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: '/api/tickets',
       headers: {
@@ -357,7 +360,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     );
 
     // Owner detail never leaks internal staff note
-    const detailRes = await app.inject({
+    const detailRes = await testInject(app, {
       method: 'GET',
       url: `/api/tickets/${ticketId}`,
       headers: { cookie: cookieHeader(customerA.cookies) },
@@ -366,14 +369,14 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     expect(detailRes.body).not.toContain('INTERNAL_CONFIDENTIAL_STAFF_NOTE_999');
 
     // Cross-user GET and POST reply return uniform 404
-    const crossGet = await app.inject({
+    const crossGet = await testInject(app, {
       method: 'GET',
       url: `/api/tickets/${ticketId}`,
       headers: { cookie: cookieHeader(customerB.cookies) },
     });
     expect(crossGet.statusCode).toBe(404);
 
-    const crossReply = await app.inject({
+    const crossReply = await testInject(app, {
       method: 'POST',
       url: `/api/tickets/${ticketId}/replies`,
       headers: {
@@ -390,7 +393,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
       [ticketId],
     );
 
-    const replyRes = await app.inject({
+    const replyRes = await testInject(app, {
       method: 'POST',
       url: `/api/tickets/${ticketId}/replies`,
       headers: {
@@ -414,7 +417,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
       `UPDATE support_tickets SET status = 'CLOSED'::ticket_status_enum WHERE id = $1`,
       [ticketId],
     );
-    const closedReply = await app.inject({
+    const closedReply = await testInject(app, {
       method: 'POST',
       url: `/api/tickets/${ticketId}/replies`,
       headers: {
@@ -446,7 +449,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     }
 
     // Fetch Customer A feed
-    const custFeed = await app.inject({
+    const custFeed = await testInject(app, {
       method: 'GET',
       url: '/api/notifications?limit=30',
       headers: { cookie: cookieHeader(customerA.cookies) },
@@ -477,7 +480,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     expect(extItem?.targetUrl).toBeNull();
 
     // Cross-user mark-read returns uniform 404
-    const crossRead = await app.inject({
+    const crossRead = await testInject(app, {
       method: 'PATCH',
       url: '/api/notifications/read',
       headers: {
@@ -490,7 +493,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
 
     // Mark only 'Promos' category read -> leaves 'Doctor Online' unread intact
     const beforeDocOnline = custData.countsByCategory['Doctor Online']!;
-    const markCat = await app.inject({
+    const markCat = await testInject(app, {
       method: 'PATCH',
       url: '/api/notifications/read',
       headers: {
@@ -519,7 +522,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
       createdNotificationIds.push(r.rows[0]!.id);
     }
 
-    const docFeed = await app.inject({
+    const docFeed = await testInject(app, {
       method: 'GET',
       url: '/api/notifications?limit=30',
       headers: { cookie: cookieHeader(doctor.cookies) },
@@ -535,7 +538,7 @@ describe('M7 Support Tickets (UU PDP 3x24h SLA) & Categorized Notifications (FR-
     expect(docData.countsByCategory['System']).toBeGreaterThanOrEqual(1);
 
     // Confirm Wave 1.7 follow-online toggle still works cleanly
-    const followRes = await app.inject({
+    const followRes = await testInject(app, {
       method: 'POST',
       url: `/api/doctors/${doctor.userId}/follow-online`,
       headers: {

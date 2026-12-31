@@ -52,16 +52,19 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
+import { testHostForEmail, testInject } from './_test-host.js';
+
 async function loginUser(app: FastifyInstance, email: string) {
+  const host = testHostForEmail(email);
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await testInject(app, { method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
-  const loginRes = await app.inject({
+  const loginRes = await testInject(app, {
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, origin: `http://${host}`, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -197,7 +200,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
   it('rejects coupons (422), BOPLA tampering (422), OFFLINE doctor (409), and OTC triggerProductId on OBAT_KERAS_PRODUCT', async () => {
     // Coupon rejected strictly with 422
-    const couponRes = await app.inject({
+    const couponRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -215,7 +218,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(couponRes.statusCode).toBe(422);
 
     // Tampered fee_idr / status / role rejected strictly with 422
-    const boplaRes = await app.inject({
+    const boplaRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -234,7 +237,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(boplaRes.statusCode).toBe(422);
 
     // Offline doctor rejected with 409
-    const offlineRes = await app.inject({
+    const offlineRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -251,7 +254,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(offlineRes.statusCode).toBe(409);
 
     // OTC product rejected for OBAT_KERAS_PRODUCT
-    const otcTriggerRes = await app.inject({
+    const otcTriggerRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -269,7 +272,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(otcTriggerRes.statusCode).toBe(422);
 
     // LEMBUR doctor charges exact normal fee with zero overtime surcharge
-    const lemburRes = await app.inject({
+    const lemburRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -298,7 +301,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     ]);
     vi.useFakeTimers({ now: new Date('2026-12-29T05:00:00Z'), toFake: ['Date'] }); // 12:00 WIB
     try {
-      const breakRes = await app.inject({
+      const breakRes = await testInject(app, {
         method: 'POST',
         url: '/api/chats/initiate',
         headers: {
@@ -323,7 +326,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
   });
 
   it('allows unpaid cancel only on PENDING_PAYMENT, blocks post-paid cancel (409), and expires >24h unpaid chats', async () => {
-    const initRes = await app.inject({
+    const initRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -347,7 +350,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(created.session.feeIdr).toBe('35000'); // Discounted Obat Keras fee
 
     // Cancel unpaid -> 200 CANCELLED_UNPAID
-    const cancelRes = await app.inject({
+    const cancelRes = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${created.session.id}/cancel-unpaid`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -356,7 +359,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect((cancelRes.json() as { status: string }).status).toBe('CANCELLED_UNPAID');
 
     // Backdate a second unpaid session >24h -> sweep flips to EXPIRED_UNPAID
-    const initExpRes = await app.inject({
+    const initExpRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -377,7 +380,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       [expSession.id],
     );
     await sweepLiveChatLifecycles();
-    const expRead = await app.inject({
+    const expRead = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${expSession.id}`,
       headers: { cookie: cookieHeader(siti.cookies) },
@@ -401,7 +404,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
     // Part A: Pre-initiate TWO unpaid chats concurrently (allowed while active < 5)
     const [initA, initB] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/chats/initiate',
         headers: {
@@ -415,7 +418,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
           paymentMethod: 'QRIS',
         },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/chats/initiate',
         headers: {
@@ -438,7 +441,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
     // Confirm BOTH payments concurrently at 4/5 active -> EXACTLY 1 succeeds (5/5 Busy) & 1 fails (409 DOCTOR_BUSY)
     const [payA, payB] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/payments/${bodyA.payment.id}/confirm`,
         headers: {
@@ -447,7 +450,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
           'idempotency-key': crypto.randomUUID(),
         },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/payments/${bodyB.payment.id}/confirm`,
         headers: {
@@ -477,12 +480,12 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(loserSessRow.rows[0]!.status).toBe('PAYMENT_FAILED');
 
     // Authenticated directory view shows doctor BUSY (5/5); visitor view hides online status
-    const dirVisitorRes = await app.inject({ method: 'GET', url: `/api/public/doctors/${drAndi.userId}` });
+    const dirVisitorRes = await testInject(app, { method: 'GET', url: `/api/public/doctors/${drAndi.userId}` });
     const visitorDoc = dirVisitorRes.json() as { availabilityStatus: string | null; activeChatCount: number | null };
     expect(visitorDoc.availabilityStatus).toBeNull();
     expect(visitorDoc.activeChatCount).toBeNull();
 
-    const dirRes = await app.inject({
+    const dirRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}`,
       headers: { cookie: cookieHeader(budi.cookies) },
@@ -492,7 +495,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(docDetail.activeChatCount).toBe(5);
 
     // Concurrent initiate while at 5/5 MUST return 409 DOCTOR_BUSY
-    const blockedInit = await app.inject({
+    const blockedInit = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -509,7 +512,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(blockedInit.statusCode).toBe(409);
 
     // Post-paid cancel MUST return 409
-    const postPaidCancel = await app.inject({
+    const postPaidCancel = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${winnerSessionId}/cancel-unpaid`,
       headers: { cookie: cookieHeader(winnerUser.cookies), 'x-csrf-token': winnerUser.csrf },
@@ -517,7 +520,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(postPaidCancel.statusCode).toBe(409);
 
     // Patient-first close (PATIENT_CLOSE_PENDING) does NOT release slot or trigger 24h auto-close
-    const patClose = await app.inject({
+    const patClose = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${winnerSessionId}/close-confirm`,
       headers: { cookie: cookieHeader(winnerUser.cookies), 'x-csrf-token': winnerUser.csrf },
@@ -531,7 +534,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       [winnerSessionId],
     );
     await sweepLiveChatLifecycles();
-    const patAfterSweep = await app.inject({
+    const patAfterSweep = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${winnerSessionId}`,
       headers: { cookie: cookieHeader(winnerUser.cookies) },
@@ -540,7 +543,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
     // Now doctor confirms first on one of the remaining ACTIVE sessions -> IMMEDIATELY releases 5/5 slot!
     const activeTarget = seededActive[2]!;
-    const docClose = await app.inject({
+    const docClose = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${activeTarget}/close-confirm`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -548,7 +551,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(docClose.statusCode).toBe(200);
     expect((docClose.json() as { status: string }).status).toBe('DOCTOR_CLOSE_PENDING');
 
-    const dirAfterRelease = await app.inject({
+    const dirAfterRelease = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}`,
       headers: { cookie: cookieHeader(budi.cookies) },
@@ -561,7 +564,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       `UPDATE consultation_sessions SET doctor_closed_at = now() - INTERVAL '25 hours' WHERE id = $1`,
       [activeTarget],
     );
-    const autoClosedRead = await app.inject({
+    const autoClosedRead = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${activeTarget}`,
       headers: { cookie: cookieHeader(drAndi.cookies) },
@@ -577,7 +580,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
   it('starts 15:00 timer strictly on doctor first reply, deduplicates clientMessageId, encrypts AEAD, converts symptom PNG->.webp, enforces privacy wall & audits cleanly', async () => {
     // Initiate and settle via HMAC webhook
-    const initRes = await app.inject({
+    const initRes = await testInject(app, {
       method: 'POST',
       url: '/api/chats/initiate',
       headers: {
@@ -604,7 +607,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       paymentId: payment.id,
       status: 'PAID',
     });
-    const whRes = await app.inject({
+    const whRes = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -620,7 +623,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     // Patient sends first message -> status stays WAITING_DOCTOR (timer NOT started yet!)
     const patSecretText = 'Confidential headache symptom for Budi 9912';
     const patMsgClientId = crypto.randomUUID();
-    const patMsgRes = await app.inject({
+    const patMsgRes = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/messages`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -630,7 +633,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect((patMsgRes.json() as { sessionStatus: string }).sessionStatus).toBe('WAITING_DOCTOR');
 
     // Idempotent duplicate clientMessageId returns 200 without creating a second row
-    const dupRes = await app.inject({
+    const dupRes = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/messages`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -649,7 +652,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
 
     // Doctor sends first reply -> atomically starts 15:00 timer (WAITING_DOCTOR -> ACTIVE)
     const docReplyText = 'Hello Budi, how long have you had these symptoms?';
-    const docMsgRes = await app.inject({
+    const docMsgRes = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/messages`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -672,7 +675,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       contentType: 'image/png',
       data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
     });
-    const badUp = await app.inject({
+    const badUp = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/attachments`,
       headers: {
@@ -696,7 +699,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       contentType: 'image/png',
       data: pngBuf,
     });
-    const goodUp = await app.inject({
+    const goodUp = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/attachments`,
       headers: {
@@ -711,7 +714,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(upBody.key).toMatch(/^symptoms\/[0-9a-f-]+\.webp$/);
 
     // Attach symptom photo to message
-    const attachMsg = await app.inject({
+    const attachMsg = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/messages`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -724,7 +727,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
     expect(attachMsg.statusCode).toBe(201);
 
     // Assigned participant streams .webp with private no-store headers
-    const attStream = await app.inject({
+    const attStream = await testInject(app, {
       method: 'GET',
       url: upBody.url,
       headers: { cookie: cookieHeader(drAndi.cookies) },
@@ -741,7 +744,7 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
         `/api/chats/${session.id}/messages`,
         upBody.url,
       ]) {
-        const res = await app.inject({
+        const res = await testInject(app, {
           method: 'GET',
           url: path,
           headers: { cookie: cookieHeader(intruder.cookies) },
@@ -757,21 +760,21 @@ describe('Wave 1.5: M4 Paid 15-Min Live Chat, 5-Chat Busy Cap, AEAD, Symptom .we
       `UPDATE consultation_sessions SET consult_end_at = now() - INTERVAL '1 minute' WHERE id = $1`,
       [session.id],
     );
-    const wrapRead = await app.inject({
+    const wrapRead = await testInject(app, {
       method: 'GET',
       url: `/api/chats/${session.id}`,
       headers: { cookie: cookieHeader(budi.cookies) },
     });
     expect((wrapRead.json() as { status: string }).status).toBe('WRAP_UP');
 
-    const closeDoc = await app.inject({
+    const closeDoc = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/close-confirm`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
     });
     expect((closeDoc.json() as { status: string }).status).toBe('DOCTOR_CLOSE_PENDING');
 
-    const closePat = await app.inject({
+    const closePat = await testInject(app, {
       method: 'POST',
       url: `/api/chats/${session.id}/close-confirm`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },

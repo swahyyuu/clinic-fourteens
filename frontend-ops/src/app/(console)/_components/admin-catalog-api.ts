@@ -78,6 +78,7 @@ export interface AdminProductSummary {
   dosageForm: { id: string; name: string };
   manufacturer: { id: string; companyName: string };
   availableFefoStock: number;
+  weeklyMaxQtyPerAccount?: number | null;
   expiringBatchCount: number;
   expiredBatchCount: number;
   updatedAt: string;
@@ -112,6 +113,7 @@ export interface AdminProductDetail {
   imageMediaKeys: string[];
   imageUrls: string[];
   status: 'DRAFT' | 'PUBLISHED' | 'ARCHIVED';
+  weeklyMaxQtyPerAccount?: number | null;
   availableFefoStock: number;
   batches: AdminProductBatch[];
 }
