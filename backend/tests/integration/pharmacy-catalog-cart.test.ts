@@ -216,7 +216,9 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     const terbatasRes = await app.inject({ method: 'GET', url: '/api/public/pharmacy/ibuprofen-200mg' });
     expect(terbatasRes.statusCode).toBe(200);
     const terbatas = terbatasRes.json() as Record<string, unknown> & {
-      earliestBatch: { batchLotCode: string; expiryDate: string } | null;
+      earliestExpiryLabel?: string;
+      earliestExpiryDate?: string | null;
+      earliestBatch: { batchLotCode?: string; expiryDate: string; expiryLabel?: string } | null;
       manufacturer: { companyName: string; city: string; country: string };
       bpomNie: string;
       isObatTerbatas: boolean;
@@ -227,7 +229,9 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     expect(terbatas.manufacturer.country).toBe('Indonesia');
     expect(terbatas.isObatTerbatas).toBe(true);
     expect(terbatas.isObatKeras).toBe(false);
-    expect(terbatas.earliestBatch?.batchLotCode).not.toBe(tempLotCode);
+    expect(terbatas.earliestBatch?.batchLotCode).toBeUndefined();
+    expect(terbatas.earliestExpiryLabel).toMatch(/^Expiry: [A-Z][a-z]{2} \d{4}$/);
+    expect(terbatasRes.body).not.toContain(tempLotCode);
     for (const field of [
       'activeIngredients',
       'indications',

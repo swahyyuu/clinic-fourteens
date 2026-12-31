@@ -657,7 +657,8 @@ export async function publicSeoRoutes(app: FastifyInstance) {
 
     const now = new Date();
     const {
-      specialty: rawSpec,
+      specialty: rawSpecialties,
+      specialtyIds: rawSpecialtyIds,
       availability: rawAvail,
       q: rawQ,
       consultationTypes,
@@ -668,16 +669,23 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       page,
       pageSize,
     } = parsed.data;
-    const specialty = rawSpec?.trim() ?? '';
     const availabilityFilter = rawAvail?.toUpperCase() ?? 'ALL';
     const q = rawQ?.trim() ?? '';
 
     const conditions: string[] = [`u.status = 'ACTIVE'`, `u.role = 'DOCTOR'`];
     const values: unknown[] = [];
 
-    if (specialty && specialty.toLowerCase() !== 'all') {
-      values.push(specialty);
-      conditions.push(`ds.slug = $${values.length}`);
+    if ((rawSpecialties && rawSpecialties.length > 0) || (rawSpecialtyIds && rawSpecialtyIds.length > 0)) {
+      const specOrs: string[] = [];
+      if (rawSpecialties && rawSpecialties.length > 0) {
+        values.push(rawSpecialties);
+        specOrs.push(`LOWER(ds.slug) = ANY($${values.length}::text[])`);
+      }
+      if (rawSpecialtyIds && rawSpecialtyIds.length > 0) {
+        values.push(rawSpecialtyIds);
+        specOrs.push(`dp.specialization_id = ANY($${values.length}::uuid[])`);
+      }
+      conditions.push(`(${specOrs.join(' OR ')})`);
     }
     if (q) {
       values.push(`%${q}%`);

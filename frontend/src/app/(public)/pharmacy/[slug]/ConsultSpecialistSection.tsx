@@ -163,7 +163,7 @@ export function ConsultSpecialistSection({
                           </button>
                         ) : (
                           <Link
-                            href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&type=${consultType}&productId=${encodeURIComponent(productId)}`}
+                            href={`/consultations/new?doctorId=${encodeURIComponent(doc.doctorId)}&type=${consultType}&productId=${encodeURIComponent(productId)}&lockedSpecialist=true&returnTo=${encodeURIComponent(`/pharmacy/${productSlug}#consult-specialist`)}`}
                             className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover"
                           >
                             <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />

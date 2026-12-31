@@ -31,6 +31,8 @@ interface LiveChatCheckoutClientProps {
   obatKerasProducts: Array<{ id: string; slug: string; name: string }>;
   initialType: ApiConsultationType;
   initialProductId: string;
+  lockedSpecialist?: boolean;
+  backHref?: string;
 }
 
 const STANDARD_METHODS: Array<{ method: PaymentMethod; label: string }> = [
@@ -49,6 +51,8 @@ export function LiveChatCheckoutClient({
   obatKerasProducts,
   initialType,
   initialProductId,
+  lockedSpecialist = false,
+  backHref = '/doctors',
 }: LiveChatCheckoutClientProps) {
   const router = useRouter();
   const [selectedDoctorId, setSelectedDoctorId] = useState(
@@ -278,43 +282,76 @@ export function LiveChatCheckoutClient({
                 ) : null}
               </div>
 
-              <div className="mt-3">
-                <label htmlFor="doctor-select" className="sr-only">
-                  Choose specialist
-                </label>
-                <select
-                  id="doctor-select"
-                  value={selectedDoctorId}
-                  onChange={(e) => setSelectedDoctorId(e.target.value)}
-                  className="w-full rounded-md border border-cf-border-strong bg-white px-3 py-2.5 text-sm font-medium text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                >
-                  {doctors.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {d.fullName} — {d.specialization.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {selectedDoctor ? (
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-cf-border bg-cf-cyan/35 p-3.5 text-xs">
-                  <div>
-                    <p className="font-semibold text-cf-ink">{selectedDoctor.fullName}</p>
-                    <p className="text-cf-muted">{selectedDoctor.specialization.name}</p>
-                  </div>
-                  <div className="flex items-center gap-3 font-mono text-cf-navy tabular-nums">
-                    <span className="inline-flex items-center gap-1">
-                      <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
-                      STR/SIP Verified
-                    </span>
-                    {showOnline && typeof selectedDoctor.activeChatCount === 'number' ? (
-                      <span>
-                        Active chats {selectedDoctor.activeChatCount}/{selectedDoctor.maxActiveChats}
+              {lockedSpecialist && selectedDoctor ? (
+                <div className="mt-3 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-cf-border bg-cf-cyan/35 p-3.5 text-xs">
+                    <div>
+                      <p className="font-display text-sm font-semibold text-cf-ink">
+                        {selectedDoctor.fullName}
+                      </p>
+                      <p className="mt-0.5 text-cf-muted">{selectedDoctor.specialization.name}</p>
+                    </div>
+                    <div className="flex items-center gap-3 font-mono text-cf-navy tabular-nums">
+                      <span className="inline-flex items-center gap-1">
+                        <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                        STR/SIP Verified
                       </span>
-                    ) : null}
+                      {showOnline && typeof selectedDoctor.activeChatCount === 'number' ? (
+                        <span>
+                          Active chats {selectedDoctor.activeChatCount}/{selectedDoctor.maxActiveChats}
+                        </span>
+                      ) : null}
+                    </div>
                   </div>
+                  <Link
+                    href={backHref}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-cf-navy transition-colors hover:text-cf-ink"
+                  >
+                    <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Choose a different doctor</span>
+                  </Link>
                 </div>
-              ) : null}
+              ) : (
+                <>
+                  <div className="mt-3">
+                    <label htmlFor="doctor-select" className="sr-only">
+                      Choose specialist
+                    </label>
+                    <select
+                      id="doctor-select"
+                      value={selectedDoctorId}
+                      onChange={(e) => setSelectedDoctorId(e.target.value)}
+                      className="w-full rounded-md border border-cf-border-strong bg-white px-3 py-2.5 text-sm font-medium text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+                    >
+                      {doctors.map((d) => (
+                        <option key={d.id} value={d.id}>
+                          {d.fullName} — {d.specialization.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {selectedDoctor ? (
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-cf-border bg-cf-cyan/35 p-3.5 text-xs">
+                      <div>
+                        <p className="font-semibold text-cf-ink">{selectedDoctor.fullName}</p>
+                        <p className="text-cf-muted">{selectedDoctor.specialization.name}</p>
+                      </div>
+                      <div className="flex items-center gap-3 font-mono text-cf-navy tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <ShieldCheck className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+                          STR/SIP Verified
+                        </span>
+                        {showOnline && typeof selectedDoctor.activeChatCount === 'number' ? (
+                          <span>
+                            Active chats {selectedDoctor.activeChatCount}/{selectedDoctor.maxActiveChats}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+                  ) : null}
+                </>
+              )}
 
               {isLembur ? (
                 <div
@@ -550,7 +587,7 @@ export function LiveChatCheckoutClient({
                 type="button"
                 disabled={Boolean(blockedReason) || submitting}
                 onClick={handleOpenConfirm}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-cf-apricot px-5 py-3 text-sm font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-[#15803D] px-5 py-3 text-sm font-semibold text-white transition-colors duration-micro hover:bg-[#14532D] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#15803D] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
               >
                 <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
                 <span>Proceed to Live Consultation Payment</span>

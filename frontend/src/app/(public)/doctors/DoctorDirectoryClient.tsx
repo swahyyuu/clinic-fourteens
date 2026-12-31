@@ -22,15 +22,16 @@ import {
 import { DoctorAvatar3D } from '@/components/ui/DoctorAvatar3D';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
-import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
   SkeletonCardGrid,
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
+import { useHorizontalScrollArrows } from '@/hooks/useHorizontalScrollArrows';
 import type { DoctorsListResponse } from '@/lib/public-api';
 
 interface DoctorDirectoryClientProps {
@@ -39,6 +40,7 @@ interface DoctorDirectoryClientProps {
 }
 
 interface FilterState {
+  specialties: string[];
   consultationTypes: ConsultationDiscountType[];
   hasDiscount: boolean;
   onlineNow: boolean;
@@ -47,6 +49,7 @@ interface FilterState {
 }
 
 const EMPTY_FILTERS: FilterState = {
+  specialties: [],
   consultationTypes: [],
   hasDiscount: false,
   onlineNow: false,
@@ -73,7 +76,6 @@ export function DoctorDirectoryClient({
   }>({ active: false, startX: 0, scrollLeft: 0, moved: false });
 
   const [data, setData] = useState<DoctorsListResponse | null>(initialData);
-  const [specialty, setSpecialty] = useState('All');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(initialData?.pagination?.page ?? 1);
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -86,10 +88,16 @@ export function DoctorDirectoryClient({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const viewerAuthenticated = Boolean(data?.viewerAuthenticated);
+  const specialtyList = data?.specialties ?? [];
+
+  const {
+    canScrollLeft: canScrollTabsLeft,
+    canScrollRight: canScrollTabsRight,
+    scrollBy: scrollTabsBy,
+  } = useHorizontalScrollArrows(tabsScrollRef, specialtyList.length);
 
   const loadDoctors = useCallback(
     async (
-      nextSpec: string,
       nextQuery: string,
       nextFilters: FilterState,
       nextPage: number,
@@ -114,7 +122,9 @@ export function DoctorDirectoryClient({
 
       try {
         const params = new URLSearchParams();
-        if (nextSpec !== 'All') params.set('specialty', nextSpec);
+        if (nextFilters.specialties.length > 0) {
+          params.set('specialty', nextFilters.specialties.join(','));
+        }
         if (trimmed) params.set('q', trimmed);
         if (nextFilters.consultationTypes.length > 0) {
           params.set('consultationTypes', nextFilters.consultationTypes.join(','));
@@ -138,6 +148,14 @@ export function DoctorDirectoryClient({
         }
         const json = (await res.json()) as DoctorsListResponse;
         setData(json);
+
+        if (typeof window !== 'undefined') {
+          const urlParams = new URLSearchParams(params);
+          urlParams.delete('pageSize');
+          if (nextPage === 1) urlParams.delete('page');
+          const nextUrl = urlParams.toString() ? `/doctors?${urlParams.toString()}` : '/doctors';
+          window.history.replaceState(null, '', nextUrl);
+        }
       } catch {
         setError(true);
       } finally {
@@ -156,7 +174,7 @@ export function DoctorDirectoryClient({
     }
     const handle = setTimeout(() => {
       setPage(1);
-      void loadDoctors(specialty, query, appliedFilters, 1);
+      void loadDoctors(query, appliedFilters, 1);
     }, 200);
     return () => clearTimeout(handle);
   }, [query]);
@@ -186,18 +204,26 @@ export function DoctorDirectoryClient({
     dragStateRef.current.active = false;
   };
 
-  const scrollTabsBy = (delta: number) => {
-    tabsScrollRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
-  };
-
-  const handleSpecialtyClick = (slug: string) => {
+  const handleSpecialtyTabClick = (slug: string) => {
     if (dragStateRef.current.moved) {
       dragStateRef.current.moved = false;
       return;
     }
-    setSpecialty(slug);
+    const nextSpecialties = slug === 'All' ? [] : [slug];
+    const nextFilters = { ...appliedFilters, specialties: nextSpecialties };
+    setAppliedFilters(nextFilters);
+    setDraftFilters(nextFilters);
     setPage(1);
-    void loadDoctors(slug, query, appliedFilters, 1);
+    void loadDoctors(query, nextFilters, 1);
+  };
+
+  const toggleDraftSpecialty = (slug: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      specialties: prev.specialties.includes(slug)
+        ? prev.specialties.filter((s) => s !== slug)
+        : [...prev.specialties, slug],
+    }));
   };
 
   const toggleDraftConsultType = (val: ConsultationDiscountType) => {
@@ -225,21 +251,37 @@ export function DoctorDirectoryClient({
     setAppliedFilters(nextFilters);
     setPage(1);
     setFiltersOpen(false);
-    void loadDoctors(specialty, query, nextFilters, 1);
+    void loadDoctors(query, nextFilters, 1);
   };
 
   const handleClearAll = () => {
-    setSpecialty('All');
     setQuery('');
     setDraftFilters(EMPTY_FILTERS);
     setAppliedFilters(EMPTY_FILTERS);
     setValidationError(null);
     setPage(1);
-    void loadDoctors('All', '', EMPTY_FILTERS, 1);
+    void loadDoctors('', EMPTY_FILTERS, 1);
   };
 
   const activeChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; onRemove: () => void }> = [];
+    for (const slug of appliedFilters.specialties) {
+      const name = specialtyList.find((s) => s.slug === slug)?.name ?? slug;
+      chips.push({
+        key: `spec-${slug}`,
+        label: name,
+        onRemove: () => {
+          const next = {
+            ...appliedFilters,
+            specialties: appliedFilters.specialties.filter((s) => s !== slug),
+          };
+          setAppliedFilters(next);
+          setDraftFilters(next);
+          setPage(1);
+          void loadDoctors(query, next, 1);
+        },
+      });
+    }
     for (const type of appliedFilters.consultationTypes) {
       const label =
         CONSULTATION_TYPE_OPTIONS.find((o) => o.value === type)?.label ?? type;
@@ -254,7 +296,7 @@ export function DoctorDirectoryClient({
           setAppliedFilters(next);
           setDraftFilters(next);
           setPage(1);
-          void loadDoctors(specialty, query, next, 1);
+          void loadDoctors(query, next, 1);
         },
       });
     }
@@ -267,7 +309,7 @@ export function DoctorDirectoryClient({
           setAppliedFilters(next);
           setDraftFilters(next);
           setPage(1);
-          void loadDoctors(specialty, query, next, 1);
+          void loadDoctors(query, next, 1);
         },
       });
     }
@@ -280,7 +322,7 @@ export function DoctorDirectoryClient({
           setAppliedFilters(next);
           setDraftFilters(next);
           setPage(1);
-          void loadDoctors(specialty, query, next, 1);
+          void loadDoctors(query, next, 1);
         },
       });
     }
@@ -293,16 +335,16 @@ export function DoctorDirectoryClient({
           setAppliedFilters(next);
           setDraftFilters(next);
           setPage(1);
-          void loadDoctors(specialty, query, next, 1);
+          void loadDoctors(query, next, 1);
         },
       });
     }
     return chips;
-  }, [appliedFilters, viewerAuthenticated, specialty, query, loadDoctors]);
+  }, [appliedFilters, specialtyList, viewerAuthenticated, query, loadDoctors]);
 
   const specialties = [
     { slug: 'All', name: 'All Specialist' },
-    ...(data?.specialties ?? []),
+    ...specialtyList,
   ];
 
   const pagination = data?.pagination;
@@ -363,6 +405,30 @@ export function DoctorDirectoryClient({
             data-testid="doctor-filters-panel"
             className="space-y-4 rounded-lg border border-cf-border-strong bg-white p-4"
           >
+            {specialtyList.length > 0 ? (
+              <fieldset className="border-b border-cf-border pb-4">
+                <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
+                  Specialty Areas
+                </legend>
+                <div className="mt-2.5 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+                  {specialtyList.map((spec) => (
+                    <label
+                      key={spec.slug}
+                      className="flex cursor-pointer items-center gap-2 text-sm text-cf-ink"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={draftFilters.specialties.includes(spec.slug)}
+                        onChange={() => toggleDraftSpecialty(spec.slug)}
+                        className="h-4 w-4 rounded border-cf-border-strong accent-cf-navy"
+                      />
+                      <span>{spec.name}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : null}
+
             <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
               <fieldset>
                 <legend className="text-xs font-bold uppercase tracking-wide text-cf-navy">
@@ -528,16 +594,18 @@ export function DoctorDirectoryClient({
           </div>
         ) : null}
 
-        {/* Cursor-swipeable + arrow-clickable specialty category tabs */}
+        {/* Cursor-swipeable + conditional arrow-clickable specialty category tabs */}
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="Scroll specialties left"
-            onClick={() => scrollTabsBy(-220)}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
+          {canScrollTabsLeft ? (
+            <button
+              type="button"
+              aria-label="Scroll specialties left"
+              onClick={() => scrollTabsBy(-220)}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
+            >
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
 
           <div
             ref={tabsScrollRef}
@@ -551,13 +619,16 @@ export function DoctorDirectoryClient({
             className="flex flex-1 cursor-grab select-none items-center gap-2 overflow-x-auto py-1 [scrollbar-width:none] active:cursor-grabbing [&::-webkit-scrollbar]:hidden"
           >
             {specialties.map((spec) => {
-              const active = specialty === spec.slug;
+              const active =
+                spec.slug === 'All'
+                  ? appliedFilters.specialties.length === 0
+                  : appliedFilters.specialties.includes(spec.slug);
               return (
                 <button
                   key={spec.slug}
                   type="button"
                   aria-pressed={active}
-                  onClick={() => handleSpecialtyClick(spec.slug)}
+                  onClick={() => handleSpecialtyTabClick(spec.slug)}
                   className={`shrink-0 whitespace-nowrap rounded-pill border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
                     active
                       ? 'border-cf-navy bg-cf-cyan text-cf-navy'
@@ -570,14 +641,16 @@ export function DoctorDirectoryClient({
             })}
           </div>
 
-          <button
-            type="button"
-            aria-label="Scroll specialties right"
-            onClick={() => scrollTabsBy(220)}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
-          >
-            <ChevronRight className="h-4 w-4" aria-hidden="true" />
-          </button>
+          {canScrollTabsRight ? (
+            <button
+              type="button"
+              aria-label="Scroll specialties right"
+              onClick={() => scrollTabsBy(220)}
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60"
+            >
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -585,7 +658,7 @@ export function DoctorDirectoryClient({
         <ApiErrorBanner
           title="Unable to load doctor lists"
           message="Please retry to fetch specialist details."
-          onRetry={() => void loadDoctors(specialty, query, appliedFilters, page)}
+          onRetry={() => void loadDoctors(query, appliedFilters, page)}
         />
       ) : loading ? (
         <SkeletonCardGrid
@@ -617,139 +690,142 @@ export function DoctorDirectoryClient({
               const isOffline = showOnline && doctor.availabilityStatus === 'OFFLINE';
 
               return (
-                <ScrollReveal3D key={doctor.id} index={idx}>
-                <article
-                  className="cf-card-interactive flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="flex min-h-[26px] items-center gap-2">
-                      {showOnline ? (
-                        <DoctorStatusBadge
-                          status={doctor.availabilityStatus}
-                          activeChatCount={doctor.activeChatCount}
-                          maxActiveChats={doctor.maxActiveChats}
-                        />
-                      ) : null}
-                    </div>
-                    <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
-                      <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                      STR/SIP
-                    </span>
-                  </div>
+                <ScrollReveal3D key={doctor.id} index={idx} className="h-full">
+                  <article className="cf-card-interactive flex h-full flex-col justify-between rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card hover:border-cf-border-strong hover:shadow-nav">
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="flex min-h-[26px] items-center gap-2">
+                          {showOnline ? (
+                            <DoctorStatusBadge
+                              status={doctor.availabilityStatus}
+                              activeChatCount={doctor.activeChatCount}
+                              maxActiveChats={doctor.maxActiveChats}
+                            />
+                          ) : null}
+                        </div>
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
+                          <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                          STR/SIP
+                        </span>
+                      </div>
 
-                  {/* Avatar + name + specialty tagline */}
-                  <div className="mt-4 flex items-center gap-3.5">
-                    <DoctorAvatar3D name={doctor.fullName} specialtySlug={doctor.specialization.slug} />
-                    <div className="min-w-0">
-                      <h2 className="font-display text-lg font-semibold leading-snug text-cf-ink">
+                      {/* Avatar + name + specialty tagline */}
+                      <div className="mt-4 flex min-h-[4rem] items-center gap-3.5">
+                        <DoctorAvatar3D
+                          name={doctor.fullName}
+                          specialtySlug={doctor.specialization.slug}
+                        />
+                        <div className="min-w-0">
+                          <h2 className="line-clamp-2 font-display text-lg font-semibold leading-snug text-cf-ink">
+                            <Link
+                              href={`/doctors/${doctor.id}`}
+                              className="no-underline transition-colors hover:text-cf-navy"
+                            >
+                              {doctor.fullName}
+                            </Link>
+                          </h2>
+                          <p className="mt-0.5 truncate text-sm font-medium text-cf-navy">
+                            {doctor.specialization.name}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Symmetrical action buttons row (Profile, Book Visit, aligned Notify slot) */}
+                      <div className="mt-4 flex min-h-[36px] flex-wrap items-center gap-2">
                         <Link
                           href={`/doctors/${doctor.id}`}
-                          className="no-underline transition-colors hover:text-cf-navy"
+                          className="inline-flex h-8 items-center justify-center rounded-pill bg-cf-sky px-3.5 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-sky-hover"
                         >
-                          {doctor.fullName}
+                          Profile
                         </Link>
-                      </h2>
-                      <p className="mt-0.5 text-sm font-medium text-cf-navy">
-                        {doctor.specialization.name}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Profile, Notify (auth + show_online_indicator only), Book Visit directly underneath tagline */}
-                  <div className="mt-4 flex flex-wrap items-center gap-2">
-                    <Link
-                      href={`/doctors/${doctor.id}`}
-                      className="inline-flex items-center justify-center rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-sky-hover"
-                    >
-                      Profile
-                    </Link>
-                    {viewerAuthenticated && doctor.notifyEnabled ? (
-                      <NotifyWhenOnlineButton
-                        doctorId={doctor.id}
-                        initialFollowing={Boolean(doctor.isFollowingOnline)}
-                        enabled={Boolean(doctor.notifyEnabled)}
-                        isAuthenticated={viewerAuthenticated}
-                        compact
-                      />
-                    ) : null}
-                    <Link
-                      href={`/doctors/${doctor.id}/book`}
-                      className="inline-flex items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-cyan/60"
-                    >
-                      <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Book Visit</span>
-                    </Link>
-                  </div>
-
-                  <dl className="mt-4 space-y-2.5 border-t border-cf-border pt-4 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-cf-muted">Live Consultation (15 min)</dt>
-                      <dd>
-                        <FeeDiscountDisplay
-                          quote={doctor.pricing?.liveConsultation}
-                          fallbackFeeIdr={doctor.generalChatFeeIdr}
-                        />
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-cf-muted">Obat Keras Consultation</dt>
-                      <dd>
-                        <FeeDiscountDisplay
-                          quote={doctor.pricing?.obatKerasConsultation}
-                          fallbackFeeIdr={doctor.obatKerasChatFeeIdr}
-                          emphasize
-                        />
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <dt className="text-cf-muted">Clinic Appointment (30 min)</dt>
-                      <dd>
-                        <FeeDiscountDisplay
-                          quote={doctor.pricing?.appointment}
-                          fallbackFeeIdr={doctor.appointmentFeeIdr}
-                        />
-                      </dd>
-                    </div>
-                    {showOnline && typeof doctor.activeChatCount === 'number' ? (
-                      <div className="flex items-center justify-between gap-2">
-                        <dt className="text-cf-muted">Active chats</dt>
-                        <dd className="font-mono text-cf-ink tabular-nums">
-                          {doctor.activeChatCount}/{doctor.maxActiveChats}
-                        </dd>
+                        <Link
+                          href={`/doctors/${doctor.id}/book`}
+                          className="inline-flex h-8 items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-cyan/60"
+                        >
+                          <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Book Visit</span>
+                        </Link>
+                        {viewerAuthenticated && doctor.notifyEnabled ? (
+                          <NotifyWhenOnlineButton
+                            doctorId={doctor.id}
+                            initialFollowing={Boolean(doctor.isFollowingOnline)}
+                            enabled={Boolean(doctor.notifyEnabled)}
+                            isAuthenticated={viewerAuthenticated}
+                            compact
+                          />
+                        ) : null}
                       </div>
-                    ) : null}
-                  </dl>
 
-                  <div className="mt-5 pt-1">
-                    {isBusy ? (
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted"
-                      >
-                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Busy (5/5)</span>
-                      </button>
-                    ) : isOffline ? (
-                      <button
-                        type="button"
-                        disabled
-                        className="inline-flex w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 py-2 text-xs font-semibold text-cf-muted"
-                      >
-                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Offline</span>
-                      </button>
-                    ) : (
-                      <Link
-                        href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
-                        className="inline-flex w-full items-center justify-center gap-1.5 rounded-pill bg-cf-apricot px-3 py-2 text-xs font-semibold text-cf-umber no-underline transition-colors hover:bg-cf-apricot-hover"
-                      >
-                        <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Start Live Consultation</span>
-                      </Link>
-                    )}
-                  </div>
-                </article>
+                      <dl className="mt-4 space-y-2.5 border-t border-cf-border pt-4 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-cf-muted">Live Consultation (15 min)</dt>
+                          <dd>
+                            <FeeDiscountDisplay
+                              quote={doctor.pricing?.liveConsultation}
+                              fallbackFeeIdr={doctor.generalChatFeeIdr}
+                            />
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-cf-muted">Obat Keras Consultation</dt>
+                          <dd>
+                            <FeeDiscountDisplay
+                              quote={doctor.pricing?.obatKerasConsultation}
+                              fallbackFeeIdr={doctor.obatKerasChatFeeIdr}
+                              emphasize
+                            />
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <dt className="text-cf-muted">Clinic Appointment (30 min)</dt>
+                          <dd>
+                            <FeeDiscountDisplay
+                              quote={doctor.pricing?.appointment}
+                              fallbackFeeIdr={doctor.appointmentFeeIdr}
+                            />
+                          </dd>
+                        </div>
+                        {showOnline && typeof doctor.activeChatCount === 'number' ? (
+                          <div className="flex items-center justify-between gap-2">
+                            <dt className="text-cf-muted">Active chats</dt>
+                            <dd className="font-mono text-cf-ink tabular-nums">
+                              {doctor.activeChatCount}/{doctor.maxActiveChats}
+                            </dd>
+                          </div>
+                        ) : null}
+                      </dl>
+                    </div>
+
+                    <div className="mt-auto pt-5">
+                      {isBusy ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex h-10 w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 text-xs font-semibold text-cf-muted"
+                        >
+                          <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Busy (5/5)</span>
+                        </button>
+                      ) : isOffline ? (
+                        <button
+                          type="button"
+                          disabled
+                          className="inline-flex h-10 w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 text-xs font-semibold text-cf-muted"
+                        >
+                          <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Offline</span>
+                        </button>
+                      ) : (
+                        <Link
+                          href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
+                          className="inline-flex h-10 w-full items-center justify-center gap-1.5 rounded-pill bg-cf-apricot px-3 text-xs font-semibold text-cf-umber no-underline transition-colors hover:bg-cf-apricot-hover"
+                        >
+                          <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Start Live Consultation</span>
+                        </Link>
+                      )}
+                    </div>
+                  </article>
                 </ScrollReveal3D>
               );
             })}
@@ -766,7 +842,7 @@ export function DoctorDirectoryClient({
                 onClick={() => {
                   const next = pagination.page - 1;
                   setPage(next);
-                  void loadDoctors(specialty, query, appliedFilters, next);
+                  void loadDoctors(query, appliedFilters, next);
                 }}
                 className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
               >
@@ -782,7 +858,7 @@ export function DoctorDirectoryClient({
                 onClick={() => {
                   const next = pagination.page + 1;
                   setPage(next);
-                  void loadDoctors(specialty, query, appliedFilters, next);
+                  void loadDoctors(query, appliedFilters, next);
                 }}
                 className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-4 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-cyan/60 disabled:cursor-not-allowed disabled:opacity-40"
               >

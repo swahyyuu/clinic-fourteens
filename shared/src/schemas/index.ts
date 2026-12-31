@@ -465,9 +465,39 @@ export const doctorExperienceInputSchema = z
     }
   });
 
+const EXPIRY_MONTH_NAMES = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+] as const;
+
+/**
+ * Formats a YYYY-MM-DD expiry date as customer-friendly "Expiry: MMM YYYY"
+ * without timezone drift or internal batch/lot codes.
+ */
+export function formatExpiryMonthYear(dateIso: string | null | undefined): string {
+  if (!dateIso || typeof dateIso !== 'string') return 'Expiry unavailable';
+  const match = /^(\d{4})-(\d{2})(?:-\d{2})?/.exec(dateIso.trim());
+  if (!match) return 'Expiry unavailable';
+  const year = match[1];
+  const monthIdx = Number(match[2]) - 1;
+  const monthLabel = EXPIRY_MONTH_NAMES[monthIdx];
+  if (!monthLabel) return 'Expiry unavailable';
+  return `Expiry: ${monthLabel} ${year}`;
+}
+
 export const publicDoctorsQuerySchema = z
   .object({
-    specialty: z.string().trim().max(64).optional(),
+    specialty: z
+      .unknown()
+      .transform((raw) => {
+        const list = normalizeMultiParam(raw)?.map((v) => v.toLowerCase()).filter((v) => v !== 'all');
+        return list && list.length > 0 ? list : undefined;
+      })
+      .pipe(z.array(slugSegmentSchema).max(20).optional()),
+    specialtyIds: z
+      .unknown()
+      .transform(normalizeMultiParam)
+      .pipe(z.array(z.string().uuid()).max(20).optional()),
     availability: z.enum(['ALL', 'ONLINE', 'LEMBUR', 'all', 'online', 'lembur']).optional(),
     q: z.string().trim().max(100).optional(),
     consultationTypes: z

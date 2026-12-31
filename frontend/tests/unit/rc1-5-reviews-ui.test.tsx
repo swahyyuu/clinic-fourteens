@@ -110,8 +110,9 @@ describe('Wave rc1-5 ProductReviewsSection & AdminReviewsView UI', () => {
       />,
     );
 
-    expect(container.textContent).toContain('Product Review');
-    expect(container.textContent).toContain('75% of verified customers satisfied (4-5 stars)');
+    expect(container.textContent).toContain('Reviews');
+    expect(container.textContent).toContain('75% of customers satisfied (4-5 stars)');
+    expect(container.textContent?.toLowerCase()).not.toContain('verified');
     expect(container.textContent).toContain('Effectiveness');
     expect(container.querySelector('video')?.getAttribute('preload')).toBe('metadata');
     expect(container.querySelector('video')?.hasAttribute('autoplay')).toBe(false);
