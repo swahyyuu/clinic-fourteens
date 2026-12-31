@@ -6,7 +6,11 @@ import dotenv from 'dotenv';
 import pg from 'pg';
 import { toMediaSlug } from '@clinic-fourteens/shared';
 import { MinimalS3Client } from '../adapters/s3-client.js';
-import { sanitizeAndConvertToWebp, sanitizeStaticLogoSvg } from '../security/media.js';
+import {
+  convertLogoToTransparentWebp,
+  sanitizeAndConvertToWebp,
+  sanitizeStaticLogoSvg,
+} from '../security/media.js';
 
 dotenv.config({ path: path.resolve(process.cwd(), '../.env') });
 dotenv.config();
@@ -166,11 +170,18 @@ export async function runStorageSeed(options: StorageSeedOptions = {}): Promise<
         contentType = 'image/svg+xml';
         svgCount += 1;
       } else if (RASTER_EXTS.has(ext)) {
-        payload = await sanitizeAndConvertToWebp(raw, {
-          maxInputBytes: MAX_SEED_RASTER_INPUT_BYTES,
-          maxWidth: FOLDER_MAX_WIDTH[folder],
-          quality: folder === 'landing-page' ? 84 : 82,
-        });
+        const isTransparentLogo = folder === 'clinic-logo' || folder === 'brand-logo';
+        payload = isTransparentLogo
+          ? await convertLogoToTransparentWebp(raw, {
+              maxInputBytes: MAX_SEED_RASTER_INPUT_BYTES,
+              maxWidth: FOLDER_MAX_WIDTH[folder],
+              quality: 92,
+            })
+          : await sanitizeAndConvertToWebp(raw, {
+              maxInputBytes: MAX_SEED_RASTER_INPUT_BYTES,
+              maxWidth: FOLDER_MAX_WIDTH[folder],
+              quality: folder === 'landing-page' ? 84 : 82,
+            });
         outExt = 'webp';
         contentType = 'image/webp';
         webpCount += 1;

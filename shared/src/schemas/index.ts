@@ -494,3 +494,92 @@ export const publicDoctorsQuerySchema = z
       });
     }
   });
+
+// ---------------------------------------------------------------------------
+// Iteration 3 (Wave rc2-2) — Global Search Autocomplete Contracts & Safety
+// ---------------------------------------------------------------------------
+export const AUTOCOMPLETE_MAX_LIMIT = 8;
+export const AUTOCOMPLETE_MAX_QUERY_LEN = 80;
+
+/**
+ * Escapes SQL LIKE/ILIKE wildcard characters (%, _, \) before wrapping with %...%.
+ * Always pair with `ESCAPE '\\'` in parameterized SQL queries.
+ */
+export function escapeLikePattern(raw: string): string {
+  return raw.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+const suggestBaseSchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(1, 'Search query must be at least 1 character.')
+    .max(AUTOCOMPLETE_MAX_QUERY_LEN, `Search query must be at most ${AUTOCOMPLETE_MAX_QUERY_LEN} characters.`),
+  limit: z.coerce.number().int().min(1).max(AUTOCOMPLETE_MAX_LIMIT).default(6),
+});
+
+export const PUBLIC_SUGGEST_SCOPES = ['all', 'drugs', 'doctors', 'articles', 'writers', 'faqs'] as const;
+export const publicSearchSuggestQuerySchema = suggestBaseSchema.extend({
+  scope: z.enum(PUBLIC_SUGGEST_SCOPES).default('all'),
+});
+
+export const ACCOUNT_SUGGEST_SCOPES = [
+  'all',
+  'orders',
+  'appointments',
+  'tickets',
+  'notifications',
+] as const;
+export const accountSearchSuggestQuerySchema = suggestBaseSchema.extend({
+  scope: z.enum(ACCOUNT_SUGGEST_SCOPES).default('all'),
+});
+
+export const DOCTOR_SUGGEST_SCOPES = ['all', 'chats', 'appointments', 'prescriptions'] as const;
+export const doctorSearchSuggestQuerySchema = suggestBaseSchema.extend({
+  scope: z.enum(DOCTOR_SUGGEST_SCOPES).default('all'),
+});
+
+export const OPS_SUGGEST_SCOPES = [
+  'all',
+  'orders',
+  'products',
+  'batches',
+  'reviews',
+  'tickets',
+  'articles',
+  'staff',
+  'master_data',
+  'coupons',
+  'discounts',
+  'audits',
+  'breach_incidents',
+] as const;
+
+export const OPS_MASTER_DATA_TYPES = [
+  'categories',
+  'drug-classifications',
+  'dosage-forms',
+  'manufacturers',
+  'specializations',
+] as const;
+
+export const opsSearchSuggestQuerySchema = suggestBaseSchema.extend({
+  scope: z.enum(OPS_SUGGEST_SCOPES).default('all'),
+  masterType: z.enum(OPS_MASTER_DATA_TYPES).optional(),
+  auditDomain: z.string().trim().max(40).optional(),
+});
+
+export interface SearchSuggestionItem {
+  id: string;
+  label: string;
+  sublabel?: string;
+  group: string;
+  value: string;
+  href?: string;
+  badge?: string;
+}
+
+export interface SearchSuggestionResponse {
+  query: string;
+  items: SearchSuggestionItem[];
+}

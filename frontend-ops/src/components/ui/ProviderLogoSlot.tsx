@@ -6,12 +6,19 @@ import { getProviderLogo, type ProviderLogoKey } from '@/lib/provider-logos';
 
 interface ProviderLogoSlotProps {
   provider: ProviderLogoKey | string;
+  size?: 'sm' | 'md' | 'lg';
   width?: number;
   height?: number;
   showLabel?: boolean;
   hasAsset?: boolean;
   className?: string;
 }
+
+const PROVIDER_SIZE_MAP = {
+  sm: { width: 64, height: 32 },
+  md: { width: 88, height: 40 },
+  lg: { width: 112, height: 48 },
+} as const;
 
 const OBJECT_KEY_FALLBACK_LABELS: Record<string, { label: string; shortCode: string; accentClass: string }> = {
   'brand-logo/gosend.webp': {
@@ -28,13 +35,17 @@ const OBJECT_KEY_FALLBACK_LABELS: Record<string, { label: string; shortCode: str
 
 export function ProviderLogoSlot({
   provider,
-  width = 56,
-  height = 28,
+  size = 'sm',
+  width,
+  height,
   showLabel = false,
   hasAsset,
   className = '',
 }: ProviderLogoSlotProps) {
   const [imageFailed, setImageFailed] = useState(false);
+  const preset = PROVIDER_SIZE_MAP[size];
+  const resolvedWidth = width ?? preset.width;
+  const resolvedHeight = height ?? preset.height;
 
   const isMediaKey = typeof provider === 'string' && isValidPublicMediaKey(provider);
   const registryEntry = !isMediaKey
@@ -55,8 +66,12 @@ export function ProviderLogoSlot({
   return (
     <span className={`inline-flex items-center gap-2 ${className}`}>
       <span
-        style={{ width, height }}
-        className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm border font-mono text-[10px] font-semibold tracking-wide ${entry.accentClass}`}
+        style={{ width: resolvedWidth, height: resolvedHeight }}
+        className={
+          renderImg
+            ? 'inline-flex shrink-0 items-center justify-center overflow-visible bg-transparent'
+            : `inline-flex shrink-0 items-center justify-center overflow-hidden rounded-sm border font-mono text-[10px] font-semibold tracking-wide ${entry.accentClass}`
+        }
         data-provider-slot={entry.key}
         aria-label={entry.label}
         title={entry.label}
@@ -67,12 +82,12 @@ export function ProviderLogoSlot({
           <img
             src={entry.assetPath}
             alt={entry.label}
-            width={width}
-            height={height}
+            width={resolvedWidth}
+            height={resolvedHeight}
             loading="lazy"
             decoding="async"
             onError={() => setImageFailed(true)}
-            className="h-full w-full object-contain p-0.5"
+            className="h-full w-full object-contain"
           />
         )}
       </span>

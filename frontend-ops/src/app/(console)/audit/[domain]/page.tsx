@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, ChevronUp, Lock, Search, ShieldCheck } from 'lucide-react';
+import { ChevronDown, ChevronUp, Lock, ShieldCheck } from 'lucide-react';
 import { useParams } from 'next/navigation';
 import { Fragment, useCallback, useEffect, useId, useState } from 'react';
 import {
@@ -8,6 +8,7 @@ import {
   validateUtcDateRange,
   type AuditFilterState,
 } from '@/components/ui/AuditFilterPresetBar';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -299,16 +300,22 @@ export default function AdminAuditDomainPage() {
               <label htmlFor={devTargetId} className="mb-1 block text-xs font-semibold text-cf-ink">
                 Target ID
               </label>
-              <input
+              <SearchAutocomplete
                 id={devTargetId}
-                type="text"
                 value={devTarget}
-                onChange={(e) => {
-                  setDevTarget(e.target.value);
+                onChange={(val) => {
+                  setDevTarget(val);
                   setPage(1);
                 }}
+                endpoint="/api/ops/search/suggest?scope=audits&auditDomain=developer-access"
                 placeholder="Opaque UUID prefix"
-                className="w-full rounded-md border border-cf-border-strong bg-white px-2.5 py-1.5 font-mono text-xs text-cf-ink"
+                ariaLabel="Filter developer access target ID"
+                showLeadingIcon={false}
+                inputClassName="w-full rounded-md border border-cf-border-strong bg-white px-2.5 py-1.5 font-mono text-xs text-cf-ink"
+                onSelectSuggestion={(item) => {
+                  setDevTarget(item.value);
+                  setPage(1);
+                }}
               />
             </div>
             <div>
@@ -436,20 +443,21 @@ export default function AdminAuditDomainPage() {
               <label htmlFor={entityInputId} className="sr-only">
                 Search by opaque entity ID
               </label>
-              <Search
-                className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-cf-muted"
-                aria-hidden="true"
-              />
-              <input
+              <SearchAutocomplete
                 id={entityInputId}
-                type="text"
                 value={entitySearch}
-                onChange={(e) => {
-                  setEntitySearch(e.target.value);
+                onChange={(val) => {
+                  setEntitySearch(val);
                   setPage(1);
                 }}
+                endpoint={`/api/ops/search/suggest?scope=audits&auditDomain=${encodeURIComponent(domain)}`}
                 placeholder="Filter by opaque entity UUID..."
-                className="w-full rounded-md border border-cf-border-strong bg-white py-1.5 pl-8 pr-3 font-mono text-xs text-cf-ink"
+                ariaLabel="Filter by opaque entity UUID"
+                inputClassName="w-full rounded-md border border-cf-border-strong bg-white py-1.5 pl-9 pr-3 font-mono text-xs text-cf-ink"
+                onSelectSuggestion={(item) => {
+                  setEntitySearch(item.value);
+                  setPage(1);
+                }}
               />
             </div>
             <p className="text-[11px] text-cf-muted">

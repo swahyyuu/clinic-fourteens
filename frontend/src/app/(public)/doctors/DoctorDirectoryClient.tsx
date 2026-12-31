@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   MessageSquareHeart,
-  Search,
   ShieldCheck,
   SlidersHorizontal,
   X,
@@ -23,6 +22,7 @@ import {
 import { DoctorAvatar3D } from '@/components/ui/DoctorAvatar3D';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import { NotifyWhenOnlineButton } from '@/components/ui/NotifyWhenOnlineButton';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 import {
@@ -316,22 +316,17 @@ export function DoctorDirectoryClient({
             <label htmlFor="doctor-search" className="block text-sm font-semibold text-cf-ink">
               Search specialist by name
             </label>
-            <div className="relative mt-2">
-              <Search
-                className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-                aria-hidden="true"
-              />
-              <input
-                id="doctor-search"
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search doctor name or specialty..."
-                aria-invalid={Boolean(validationError)}
-                aria-describedby={validationError ? 'doctor-filter-error' : undefined}
-                className="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-              />
-            </div>
+            <SearchAutocomplete
+              id="doctor-search"
+              value={query}
+              onChange={setQuery}
+              endpoint="/api/public/search/suggest?scope=doctors"
+              placeholder="Search doctor name or specialty..."
+              ariaLabel="Search specialist by name"
+              containerClassName="mt-2"
+              inputClassName="w-full rounded-pill border border-cf-border-strong bg-white py-2.5 pl-10 pr-4 text-sm text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
+              onSelectSuggestion={(item) => setQuery(item.value)}
+            />
           </div>
 
           <button

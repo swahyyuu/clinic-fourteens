@@ -91,30 +91,32 @@ describe('Wave rc1-3 Storefront Navbar, Footer, Landing, Guides, FAQ & Health Ar
     const nav = container.querySelector('nav[aria-label="Primary navigation"]');
     expect(nav).not.toBeNull();
     expect(container.querySelector('input[type="search"]')).not.toBeNull();
-    expect(container.textContent).toContain('Pharmacy Drugs');
-    expect(container.textContent).toContain('Doctors');
-    expect(container.textContent).toContain('Health Articles');
-    expect(container.textContent).not.toContain('Health Guide');
     expect(container.querySelector('a[href="/account/wishlist"]')).toBeNull();
     expect(container.querySelector('[data-testid="navbar-notification-bell"]')).toBeNull();
-    expect(container.querySelector('a[href="/appointments"]')).not.toBeNull();
 
-    // Open Pharmacy Drugs dropdown and check live DB link + Escape close
-    const drugsBtn = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Pharmacy Drugs'),
+    // Consolidated single mega-dropdown trigger holds all 4 sections
+    const megaBtn = container.querySelector(
+      '[data-testid="navbar-mega-menu-trigger"]',
     ) as HTMLButtonElement;
-    expect(drugsBtn).toBeDefined();
+    expect(megaBtn).not.toBeNull();
+    expect(megaBtn.textContent).toContain('Browse Menu');
     act(() => {
-      drugsBtn.click();
+      megaBtn.click();
     });
-    expect(drugsBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(megaBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(container.textContent).toContain('Pharmacy Drugs');
+    expect(container.textContent).toContain('Doctors');
+    expect(container.textContent).toContain('Appointments');
+    expect(container.textContent).toContain('Health Articles');
+    expect(container.textContent).not.toContain('Health Guide');
     expect(container.textContent).toContain('All Pharmacy Drugs');
     expect(container.textContent).toContain('Demam & Nyeri');
+    expect(container.querySelector('a[href="/appointments"]')).not.toBeNull();
 
     act(() => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     });
-    expect(drugsBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(megaBtn.getAttribute('aria-expanded')).toBe('false');
   });
 
   it('shows Wishlist and Bell icons in Navbar when authenticated', async () => {

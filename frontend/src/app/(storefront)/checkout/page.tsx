@@ -377,7 +377,7 @@ export default function CheckoutPage() {
                             />
                             <div>
                               <div className="flex flex-wrap items-center gap-2">
-                                <ProviderLogoSlot provider={rate.logoObjectKey ?? rate.providerSlot} width={52} height={24} />
+                                <ProviderLogoSlot provider={rate.logoObjectKey ?? rate.providerSlot} width={72} height={32} />
                                 <span className="text-sm font-semibold text-cf-ink">
                                   {rate.label}
                                 </span>
@@ -513,7 +513,7 @@ export default function CheckoutPage() {
                                   onChange={() => setPaymentMethod(wallet.provider)}
                                   className="h-4 w-4 accent-cf-navy"
                                 />
-                                <ProviderLogoSlot provider={wallet.provider} width={48} height={24} />
+                                <ProviderLogoSlot provider={wallet.provider} width={68} height={32} />
                                 <span className="font-mono text-xs text-cf-ink tabular-nums">
                                   {wallet.maskedPhone}
                                 </span>
@@ -549,7 +549,7 @@ export default function CheckoutPage() {
                               onChange={() => setPaymentMethod(pm.method)}
                               className="h-4 w-4 accent-cf-navy"
                             />
-                            <ProviderLogoSlot provider={pm.method} width={48} height={24} />
+                            <ProviderLogoSlot provider={pm.method} width={68} height={32} />
                             <span className="text-xs font-medium text-cf-ink">{pm.label}</span>
                           </label>
                         );

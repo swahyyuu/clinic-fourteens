@@ -11,9 +11,9 @@ interface BrandLogoProps {
 }
 
 const SIZE_MAP = {
-  sm: { icon: 32, text: 'text-sm leading-tight', sub: 'text-[10px]' },
-  md: { icon: 38, text: 'text-[15px] leading-tight', sub: 'text-[11px]' },
-  lg: { icon: 52, text: 'text-xl leading-tight', sub: 'text-xs' },
+  sm: { icon: 42, text: 'text-[15px] leading-tight', sub: 'text-[10px]' },
+  md: { icon: 50, text: 'text-base leading-tight', sub: 'text-[11px]' },
+  lg: { icon: 68, text: 'text-2xl leading-tight', sub: 'text-xs' },
 } as const;
 
 const CLINIC_LOGO_URL = resolvePublicMediaUrl(PUBLIC_CLINIC_LOGO_KEY);
@@ -31,7 +31,7 @@ export function BrandLogo({ size = 'md', href, className = '' }: BrandLogoProps)
           width={dims.icon}
           height={dims.icon}
           onError={() => setImgFailed(true)}
-          className="shrink-0 rounded-md object-contain"
+          className="shrink-0 object-contain"
           style={{ width: dims.icon, height: dims.icon }}
         />
       ) : (

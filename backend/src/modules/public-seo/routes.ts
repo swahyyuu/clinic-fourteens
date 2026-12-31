@@ -4,6 +4,7 @@ import { z } from 'zod';
 import {
   ARTICLE_DRUG_TAGS,
   ARTICLE_DRUG_TAG_LABELS,
+  escapeLikePattern,
   isValidPublicMediaKey,
   publicArticlesQuerySchema,
   publicArticleWritersQuerySchema,
@@ -405,8 +406,8 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     const values: unknown[] = [];
     let searchSql = '';
     if (q) {
-      values.push(`%${q}%`);
-      searchSql = `AND u.full_name ILIKE $${values.length}`;
+      values.push(`%${escapeLikePattern(q)}%`);
+      searchSql = `AND u.full_name ILIKE $${values.length} ESCAPE '\\'`;
     }
 
     const res = await pool.query<{ id: string; full_name: string }>(
@@ -415,7 +416,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
        JOIN users u ON u.id = a.author_id
        WHERE a.status = 'PUBLISHED' ${searchSql}
        ORDER BY u.full_name ASC
-       LIMIT 30`,
+       LIMIT ${q ? 8 : 30}`,
       values,
     );
 

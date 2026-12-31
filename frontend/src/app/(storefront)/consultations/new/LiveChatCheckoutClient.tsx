@@ -451,7 +451,7 @@ export function LiveChatCheckoutClient({
                         : 'border-cf-border-strong bg-white hover:bg-cf-cyan/25'
                     }`}
                   >
-                    <ProviderLogoSlot provider={w.provider} width={48} height={24} />
+                    <ProviderLogoSlot provider={w.provider} width={68} height={32} />
                     <div className="min-w-0">
                       <p className="text-xs font-semibold text-cf-ink">{w.provider}</p>
                       <p className="font-mono text-[11px] text-cf-muted tabular-nums">
@@ -473,7 +473,7 @@ export function LiveChatCheckoutClient({
                         : 'border-cf-border-strong bg-white hover:bg-cf-cyan/25'
                     }`}
                   >
-                    <ProviderLogoSlot provider={item.method} width={48} height={24} />
+                    <ProviderLogoSlot provider={item.method} width={68} height={32} />
                     <span className="text-xs font-semibold text-cf-ink">{item.label}</span>
                   </button>
                 ))}

@@ -212,7 +212,7 @@ export default function AccountWalletsPage() {
                       : 'border-cf-border-strong bg-white hover:bg-cf-cyan/40'
                   }`}
                 >
-                  <ProviderLogoSlot provider={item} width={48} height={24} showLabel />
+                  <ProviderLogoSlot provider={item} width={64} height={30} showLabel />
                 </button>
               );
             })}
@@ -292,7 +292,7 @@ export default function AccountWalletsPage() {
                 className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-cf-border bg-cf-surface p-4 shadow-card"
               >
                 <div className="flex items-center gap-3">
-                  <ProviderLogoSlot provider={wallet.provider} width={52} height={28} />
+                  <ProviderLogoSlot provider={wallet.provider} width={72} height={34} />
                   <div>
                     <p className="text-sm font-semibold text-cf-ink">{wallet.provider}</p>
                     <p className="font-mono text-xs text-cf-muted tabular-nums">

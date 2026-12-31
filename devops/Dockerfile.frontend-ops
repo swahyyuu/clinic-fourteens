@@ -16,7 +16,8 @@ RUN npm install --workspace=@clinic-fourteens/shared --workspace=@clinic-fourtee
 COPY shared ./shared
 COPY frontend-ops ./frontend-ops
 
-RUN npm run build -w @clinic-fourteens/shared && npm run build -w @clinic-fourteens/frontend-ops
+# shortcut: guard next@15.5.31 next/font/google loader.js against null extension match on Google Fonts CDN URLs; remove once upgrading Next.js
+RUN node -e "const fs=require('fs'),p='/app/node_modules/next/dist/compiled/@next/font/dist/google/loader.js';let s=fs.readFileSync(p,'utf8');s=s.replace(/const ext = .*?googleFontFileUrl.*?;/,'const m=/\\.(woff|woff2|eot|ttf|otf)(?:[?#]|$)/.exec(googleFontFileUrl);const ext=m?m[1]:\"woff2\";');fs.writeFileSync(p,s);" && npm run build -w @clinic-fourteens/shared && npm run build -w @clinic-fourteens/frontend-ops
 
 FROM node:22-alpine AS runner
 WORKDIR /app

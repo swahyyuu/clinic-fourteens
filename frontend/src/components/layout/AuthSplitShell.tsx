@@ -45,7 +45,7 @@ export function AuthSplitShell({
       <aside className="order-2 flex flex-col justify-between bg-gradient-to-br from-cf-cyan via-cf-sky/70 to-cf-surface p-6 pt-16 sm:p-10 sm:pt-20 lg:order-1 lg:p-14 lg:pt-20">
         <div>
           <div className="hidden lg:block">
-            <BrandLogo size="md" href="/" />
+            <BrandLogo size="lg" href="/" />
           </div>
           <p className="font-mono text-xs font-semibold uppercase tracking-wider text-cf-navy/80 lg:mt-10">
             Clinic Fourteens · Patient &amp; Clinician Access
@@ -92,7 +92,7 @@ export function AuthSplitShell({
       <main className="order-1 flex items-center justify-center bg-cf-surface px-5 py-10 pt-16 sm:px-10 lg:order-2 lg:py-12">
         <div className="w-full max-w-md">
           <div className="mb-6 lg:hidden">
-            <BrandLogo size="sm" href="/" />
+            <BrandLogo size="md" href="/" />
           </div>
           <h2 className="font-display text-2xl font-bold tracking-tight text-cf-ink">{title}</h2>
           <p className="mt-2 text-sm text-cf-muted">{subtitle}</p>

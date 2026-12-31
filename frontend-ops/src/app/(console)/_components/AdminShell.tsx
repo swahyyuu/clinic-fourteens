@@ -1,7 +1,7 @@
 'use client';
 
 import type { UserRole } from '@clinic-fourteens/shared';
-import { Bell, CheckCheck, ChevronDown, LogOut, Menu, Search, UserCheck, X } from 'lucide-react';
+import { Bell, CheckCheck, ChevronDown, LogOut, Menu, UserCheck, X } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -16,6 +16,7 @@ import {
   type ReactNode,
 } from 'react';
 import { BrandLogo } from '@/components/ui/BrandLogo';
+import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import { apiRequest } from '@/lib/auth-api';
 import {
   ADMIN_BELL_CATEGORIES_BY_ROLE,
@@ -120,6 +121,8 @@ export function AdminShell({
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [bellOpen, setBellOpen] = useState(false);
+  const [bellActiveCategory, setBellActiveCategory] = useState<string>('ALL');
+  const [globalQuery, setGlobalQuery] = useState('');
   const [staffMenuOpen, setStaffMenuOpen] = useState(false);
   const [showOnboarding, setShowOnboarding] = useState(isFirstLogin);
 
@@ -186,7 +189,7 @@ export function AdminShell({
 
   const sidebarContent = (
     <div className="flex h-full flex-col bg-cf-surface bg-gradient-to-b from-cf-cyan via-cf-sky/80 to-cf-sky/60 p-4">
-      <div className="rounded-lg border border-cf-border bg-cf-surface p-3.5 shadow-card">
+      <div className="px-2 py-1.5">
         <BrandLogo size="sm" href={`/overview`} />
       </div>
 
@@ -348,25 +351,21 @@ export function AdminShell({
                 </div>
               </div>
 
-              <div className="hidden max-w-sm flex-1 md:block">
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cf-muted"
-                    aria-hidden="true"
-                  />
-                  <input
-                    type="search"
-                    placeholder="Search orders, appointments, products..."
-                    aria-label="Search operational records"
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        const q = (e.currentTarget.value ?? '').trim();
-                        if (q) router.push(`/orders?q=${encodeURIComponent(q)}`);
-                      }
-                    }}
-                    className="w-full rounded-pill border border-cf-border-strong bg-white py-2 pl-9 pr-3 text-xs text-cf-ink placeholder:text-cf-muted focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
-                  />
-                </div>
+              <div className="hidden max-w-md flex-1 md:block">
+                <SearchAutocomplete
+                  value={globalQuery}
+                  onChange={setGlobalQuery}
+                  endpoint="/api/ops/search/suggest?scope=all"
+                  placeholder="Search orders, products, tickets, articles..."
+                  ariaLabel="Search operational records"
+                  onSelectSuggestion={(item) => {
+                    setGlobalQuery(item.value);
+                    router.push(item.href ?? `/orders?q=${encodeURIComponent(item.value)}`);
+                  }}
+                  onEnter={(q) => {
+                    if (q) router.push(`/orders?q=${encodeURIComponent(q)}`);
+                  }}
+                />
               </div>
 
               <div className="flex shrink-0 items-center gap-2">
@@ -392,7 +391,8 @@ export function AdminShell({
                       id={bellId}
                       role="region"
                       aria-label="Categorized admin notifications"
-                      className="absolute right-0 top-11 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-cf-border-strong bg-cf-surface p-4 shadow-modal"
+                      data-testid="ops-notification-popover"
+                      className="absolute right-0 top-11 z-40 w-[min(23rem,calc(100vw-2rem))] rounded-xl border border-cf-border-strong bg-cf-surface p-3.5 shadow-modal"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <p className="font-display text-sm font-semibold text-cf-ink">
@@ -410,47 +410,104 @@ export function AdminShell({
                         ) : null}
                       </div>
 
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                      <div
+                        role="tablist"
+                        aria-label="Filter notifications by area"
+                        className="mt-2.5 flex flex-wrap gap-1"
+                      >
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={bellActiveCategory === 'ALL'}
+                          onClick={() => setBellActiveCategory('ALL')}
+                          className={`inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10px] font-semibold ${
+                            bellActiveCategory === 'ALL'
+                              ? 'bg-cf-navy text-white'
+                              : 'bg-cf-cyan/70 text-cf-navy hover:bg-cf-sky'
+                          }`}
+                        >
+                          <span>All</span>
+                          {totalUnread > 0 ? (
+                            <span className="font-mono tabular-nums">{totalUnread}</span>
+                          ) : null}
+                        </button>
                         {bellCategories.map((category) => {
                           const cnt = bellData?.unreadByCategory?.[category] ?? 0;
                           return (
-                            <Link
+                            <button
                               key={category}
-                              href={`/notifications?category=${encodeURIComponent(category)}`}
-                              onClick={() => setBellOpen(false)}
-                              className="inline-flex items-center gap-1 rounded-pill border border-cf-border bg-cf-cyan/60 px-2.5 py-0.5 text-[11px] font-medium text-cf-navy hover:bg-cf-sky"
+                              type="button"
+                              role="tab"
+                              aria-selected={bellActiveCategory === category}
+                              onClick={() => setBellActiveCategory(category)}
+                              className={`inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10px] font-semibold ${
+                                bellActiveCategory === category
+                                  ? 'bg-cf-navy text-white'
+                                  : 'bg-cf-cyan/60 text-cf-navy hover:bg-cf-sky'
+                              }`}
                             >
                               <span>{category}</span>
                               {cnt > 0 ? (
-                                <span className="font-mono text-[10px] font-bold tabular-nums">
-                                  {cnt}
-                                </span>
+                                <span className="font-mono tabular-nums">{cnt}</span>
                               ) : null}
-                            </Link>
+                            </button>
                           );
                         })}
                       </div>
 
-                      <ul className="mt-3 max-h-56 space-y-1.5 overflow-y-auto border-t border-cf-border pt-2.5">
-                        {(bellData?.items ?? []).slice(0, 5).map((n) => (
-                          <li
-                            key={n.id}
-                            className={`rounded-md border px-2.5 py-2 text-xs ${
-                              n.isRead
-                                ? 'border-cf-border bg-white/70 text-cf-muted'
-                                : 'border-cf-border-strong bg-cf-cyan/40 text-cf-ink'
-                            }`}
-                          >
-                            <p className="font-semibold text-cf-navy">{n.title}</p>
-                            <p className="mt-0.5 line-clamp-2 text-[11px] text-cf-muted">{n.body}</p>
-                          </li>
-                        ))}
-                        {(bellData?.items ?? []).length === 0 ? (
-                          <li className="py-3 text-center text-xs text-cf-muted">
-                            No notifications yet.
-                          </li>
-                        ) : null}
-                      </ul>
+                      <div className="mt-3 max-h-64 space-y-2.5 overflow-y-auto border-t border-cf-border pt-2.5">
+                        {(() => {
+                          const rawItems = bellData?.items ?? [];
+                          const groups = new Map<string, typeof rawItems>();
+                          for (const n of rawItems) {
+                            const cat = n.category || 'Orders';
+                            if (bellActiveCategory !== 'ALL' && cat !== bellActiveCategory) continue;
+                            const bucket = groups.get(cat) ?? [];
+                            bucket.push(n);
+                            groups.set(cat, bucket);
+                          }
+                          if (groups.size === 0) {
+                            return (
+                              <p className="py-3 text-center text-xs text-cf-muted">
+                                {bellActiveCategory === 'ALL'
+                                  ? 'No notifications yet.'
+                                  : `No notifications in ${bellActiveCategory}.`}
+                              </p>
+                            );
+                          }
+                          return Array.from(groups.entries()).map(([cat, catItems]) => (
+                            <section key={cat} aria-label={`${cat} notifications`} className="space-y-1.5">
+                              <div className="flex items-center justify-between border-b border-cf-border pb-0.5">
+                                <span className="text-[10px] font-semibold uppercase tracking-wide text-cf-navy">
+                                  {cat}
+                                </span>
+                                {(bellData?.unreadByCategory?.[cat] ?? 0) > 0 ? (
+                                  <span className="font-mono text-[10px] font-semibold text-cf-umber tabular-nums">
+                                    {bellData?.unreadByCategory?.[cat]} unread
+                                  </span>
+                                ) : null}
+                              </div>
+                              <ul className="space-y-1.5">
+                                {catItems.slice(0, bellActiveCategory === 'ALL' ? 3 : 6).map((n) => (
+                                  <li
+                                    key={n.id}
+                                    className={`rounded-md border px-2.5 py-2 text-xs ${
+                                      n.isRead
+                                        ? 'border-cf-border bg-white/70 text-cf-muted'
+                                        : 'border-cf-border-strong bg-cf-cyan/40 text-cf-ink'
+                                    }`}
+                                  >
+                                    <p className="font-semibold text-cf-navy">{n.title}</p>
+                                    <p className="mt-0.5 line-clamp-2 text-[11px] text-cf-muted">
+                                      {n.body}
+                                    </p>
+                                  </li>
+                                ))}
+                              </ul>
+                            </section>
+                          ));
+                        })()}
+                      </div>
 
                       <Link
                         href={`/notifications`}

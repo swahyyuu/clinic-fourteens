@@ -296,7 +296,7 @@ export default function AppointmentDetailPage() {
                         : 'border-cf-border-strong bg-white text-cf-ink hover:bg-cf-cyan/50'
                     }`}
                   >
-                    <ProviderLogoSlot provider={method} width={44} height={22} />
+                    <ProviderLogoSlot provider={method} width={64} height={30} />
                     <span>{method.replaceAll('_', ' ')}</span>
                   </button>
                 );
