@@ -6,7 +6,9 @@ import pg from 'pg';
 import { AppointmentBookingPage } from '../pages/AppointmentBookingPage';
 import { AppointmentDetailPage } from '../pages/AppointmentDetailPage';
 import { DoctorCalendarPage } from '../pages/DoctorCalendarPage';
+import { DoctorLoginPage } from '../pages/DoctorLoginPage';
 import { DoctorWorkspacePage } from '../pages/DoctorWorkspacePage';
+import { DOCTOR_ORIGIN, doctorUrl } from '../pages/hosts.helper';
 import { LoginPage } from '../pages/LoginPage';
 
 const { Client } = pg;
@@ -215,7 +217,7 @@ test.describe.serial('Journeys J7 & J8: Busy Cap + Doctor Online Alert & 30-Min 
 
     await custPage.goto('/doctors');
     await custPage.getByTestId(`notify-online-btn-${drAndiId}`).waitFor({ state: 'visible' });
-    await expect(custPage.getByRole('button', { name: /Busy \(5\/5\)/i })).toBeDisabled();
+    await expect(custPage.getByRole('button', { name: /Busy \(5\/5\)/i }).first()).toBeDisabled();
     await custPage.getByTestId(`notify-online-btn-${drAndiId}`).click();
     await expect(custPage.getByTestId(`notify-online-btn-${drAndiId}`)).toHaveAttribute(
       'aria-pressed',
@@ -229,15 +231,13 @@ test.describe.serial('Journeys J7 & J8: Busy Cap + Doctor Online Alert & 30-Min 
       fullPage: true,
     });
 
-    // Doctor opens workspace, releases 5 active chats to DOCTOR_CLOSE_PENDING, toggles Lembur
-    const docCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // Doctor opens workspace on DOCTOR_ORIGIN, releases 5 active chats to DOCTOR_CLOSE_PENDING, toggles Lembur
+    const docCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: DOCTOR_ORIGIN });
     const docPage = await docCtx.newPage();
     attachErrorGuards(docPage, consoleErrors, pageErrors, hydrationWarnings);
 
-    const docLogin = new LoginPage(docPage);
-    await docLogin.goto();
-    await docLogin.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-    await docPage.waitForURL((u) => !u.pathname.startsWith('/login'));
+    const docLogin = new DoctorLoginPage(docPage);
+    await docLogin.loginAsDoctor('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
 
     const docWs = new DoctorWorkspacePage(docPage);
     await docWs.goto();
@@ -259,7 +259,7 @@ test.describe.serial('Journeys J7 & J8: Busy Cap + Doctor Online Alert & 30-Min 
 
     // Verify mobile viewport on Doctor Workspace
     await docPage.setViewportSize({ width: 390, height: 844 });
-    await docPage.goto('/doctor/workspace');
+    await docPage.goto(doctorUrl('/'));
     await docPage.getByTestId('doctor-active-load-meter').waitFor({ state: 'visible' });
     expect(await docWs.getActiveLoadText()).toContain('4 / 5');
     await assertNoOverflow(docPage);
@@ -289,17 +289,15 @@ test.describe.serial('Journeys J7 & J8: Busy Cap + Doctor Online Alert & 30-Min 
     const todayWib = getTodayWibIso();
     const tomorrowWib = addDays(todayWib, 1);
 
-    const docCtx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    const docCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, baseURL: DOCTOR_ORIGIN });
     const docPage = await docCtx.newPage();
     const consoleErrors: string[] = [];
     const pageErrors: string[] = [];
     const hydrationWarnings: string[] = [];
     attachErrorGuards(docPage, consoleErrors, pageErrors, hydrationWarnings);
 
-    const docLogin = new LoginPage(docPage);
-    await docLogin.goto();
-    await docLogin.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-    await docPage.waitForURL((u) => !u.pathname.startsWith('/login'));
+    const docLogin = new DoctorLoginPage(docPage);
+    await docLogin.loginAsDoctor('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
 
     const calendar = new DoctorCalendarPage(docPage);
     await calendar.goto();

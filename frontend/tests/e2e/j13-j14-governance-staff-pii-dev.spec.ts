@@ -8,17 +8,13 @@ import { AdminLoginPage } from '../pages/AdminLoginPage';
 import { AdminPiiRequestsPage } from '../pages/AdminPiiRequestsPage';
 import { AdminStaffPage } from '../pages/AdminStaffPage';
 import { DeveloperInspectModal } from '../pages/DeveloperInspectModal';
+import { opsUrl } from '../pages/hosts.helper';
 
 const { Client } = pg;
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), '../tmp/wave-1.11-screenshots');
-const ADMIN_PREFIX =
-  process.env.ADMIN_ROUTE_PREFIX ??
-  (() => {
-    throw new Error('ADMIN_ROUTE_PREFIX env var is required to run J13-J14 E2E');
-  })();
 const MAILPIT_API_URL = process.env.MAILPIT_API_URL ?? 'http://127.0.0.1:8125';
 
 const TINY_PNG = Buffer.from(
@@ -244,15 +240,15 @@ test.describe('Journeys J13 & J14 — Staff .pdf STR/SIP, 5A 15-Min PII Vault, a
     attachErrorGuards(page, consoleErrors, pageErrors, hydrationWarnings);
 
     const loginPage = new AdminLoginPage(page);
-    const staffPage = new AdminStaffPage(page, ADMIN_PREFIX);
-    const piiPage = new AdminPiiRequestsPage(page, ADMIN_PREFIX);
+    const staffPage = new AdminStaffPage(page);
+    const piiPage = new AdminPiiRequestsPage(page);
     const devModal = new DeveloperInspectModal(page);
 
     // -----------------------------------------------------------------------
     // J13: ADMIN_MANAGER provisions Doctor + .pdf STR/SIP + 5A 15-Min PII Vault
     // -----------------------------------------------------------------------
     await page.setViewportSize({ width: 1440, height: 900 });
-    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026');
 
     await staffPage.goto();
     await assertNoOverflow(page);
@@ -326,13 +322,13 @@ test.describe('Journeys J13 & J14 — Staff .pdf STR/SIP, 5A 15-Min PII Vault, a
     // -----------------------------------------------------------------------
     // J14: DEVELOPER logs into SAME Store Dashboard -> inline Clinical Ops inspect
     // -----------------------------------------------------------------------
-    await loginPage.loginAsStaff('dev@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('dev@clinicfourteens.local', 'ClinicFourteens#2026');
 
     // Ensure zero standalone /developer portal route exists (returns 404)
-    const devPortalRes = await page.request.get('/developer');
+    const devPortalRes = await page.request.get(opsUrl('/developer'));
     expect(devPortalRes.status()).toBe(404);
 
-    await page.goto(`/${ADMIN_PREFIX}/clinical-ops`, { waitUntil: 'load' });
+    await page.goto(opsUrl('/clinical-ops'), { waitUntil: 'load' });
     await page.getByRole('tab', { name: /Live Chat Metadata/i }).click();
     const chatRef = `CS-${chatSessionId.slice(0, 8).toUpperCase()}`;
     const chatRow = page.locator('tr', { hasText: chatRef });

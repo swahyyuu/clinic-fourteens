@@ -37,9 +37,11 @@ import type { DoctorsListResponse } from '@/lib/public-api';
 interface DoctorDirectoryClientProps {
   initialData: DoctorsListResponse | null;
   initialError?: boolean;
+  initialQuery?: string;
+  initialFilters?: Partial<DoctorDirectoryInitialFilters>;
 }
 
-interface FilterState {
+export interface DoctorDirectoryInitialFilters {
   specialties: string[];
   consultationTypes: ConsultationDiscountType[];
   hasDiscount: boolean;
@@ -47,6 +49,8 @@ interface FilterState {
   minFeeIdr: string;
   maxFeeIdr: string;
 }
+
+type FilterState = DoctorDirectoryInitialFilters;
 
 const EMPTY_FILTERS: FilterState = {
   specialties: [],
@@ -66,6 +70,8 @@ const CONSULTATION_TYPE_OPTIONS: Array<{ value: ConsultationDiscountType; label:
 export function DoctorDirectoryClient({
   initialData,
   initialError = false,
+  initialQuery = '',
+  initialFilters,
 }: DoctorDirectoryClientProps) {
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{
@@ -75,13 +81,23 @@ export function DoctorDirectoryClient({
     moved: boolean;
   }>({ active: false, startX: 0, scrollLeft: 0, moved: false });
 
+  const initialAuth = Boolean(initialData?.viewerAuthenticated);
+  const [hydratedFilters] = useState<FilterState>(() => ({
+    specialties: initialFilters?.specialties ?? EMPTY_FILTERS.specialties,
+    consultationTypes: initialFilters?.consultationTypes ?? EMPTY_FILTERS.consultationTypes,
+    hasDiscount: Boolean(initialFilters?.hasDiscount),
+    onlineNow: initialAuth ? Boolean(initialFilters?.onlineNow) : false,
+    minFeeIdr: initialFilters?.minFeeIdr ?? '',
+    maxFeeIdr: initialFilters?.maxFeeIdr ?? '',
+  }));
+
   const [data, setData] = useState<DoctorsListResponse | null>(initialData);
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   const [page, setPage] = useState(initialData?.pagination?.page ?? 1);
   const [filtersOpen, setFiltersOpen] = useState(false);
 
-  const [appliedFilters, setAppliedFilters] = useState<FilterState>(EMPTY_FILTERS);
-  const [draftFilters, setDraftFilters] = useState<FilterState>(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<FilterState>(hydratedFilters);
+  const [draftFilters, setDraftFilters] = useState<FilterState>(hydratedFilters);
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(initialError);

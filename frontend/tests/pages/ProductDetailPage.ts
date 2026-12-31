@@ -51,6 +51,11 @@ export class ProductDetailPage {
   async saveToWishlist(): Promise<void> {
     const btn = this.page.getByRole('button', { name: /Save to Wishlist/i });
     await btn.click();
+    const dialog = this.page.getByRole('dialog');
+    if (await dialog.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await dialog.getByRole('button', { name: /Close|Dismiss|Continue|OK/i }).first().click();
+      await expect(dialog).toBeHidden();
+    }
     await expect(this.page.getByRole('button', { name: /^Saved$/i })).toBeVisible();
   }
 
@@ -61,6 +66,13 @@ export class ProductDetailPage {
     }
     await expect(qtyEl).toHaveText(String(targetQty));
     await this.page.getByRole('button', { name: /^Add to Cart$/i }).click();
-    await expect(this.page.getByRole('status').filter({ hasText: /Added/i })).toBeVisible();
+    const dialog = this.page.getByRole('dialog');
+    if (await dialog.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await expect(dialog).toContainText(/Thank you/i);
+      await dialog.getByRole('button', { name: /Close|Continue Shopping|Dismiss/i }).first().click();
+      await expect(dialog).toBeHidden();
+    } else {
+      await expect(this.page.getByRole('status').filter({ hasText: /Added/i })).toBeVisible();
+    }
   }
 }

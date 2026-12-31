@@ -1,13 +1,11 @@
 import { expect, type Page } from '@playwright/test';
+import { opsUrl } from './hosts.helper';
 
 export class AdminAnalyticsPage {
-  constructor(
-    private readonly page: Page,
-    private readonly adminPrefix: string,
-  ) {}
+  constructor(private readonly page: Page) {}
 
   async goto(): Promise<void> {
-    await this.page.goto(`/${this.adminPrefix}/analytics`, { waitUntil: 'networkidle' });
+    await this.page.goto(opsUrl('/analytics'), { waitUntil: 'networkidle' });
     await expect(this.page.getByRole('heading', { name: 'Analytics & OKR Funnels' })).toBeVisible();
   }
 

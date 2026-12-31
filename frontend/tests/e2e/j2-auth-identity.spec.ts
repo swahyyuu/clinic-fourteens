@@ -147,11 +147,11 @@ test('J2: register -> Mailpit OTP -> login + PIN -> devices -> addresses -> OVO 
   await page.waitForURL(/\/account\/profile/);
   await expect(page.getByRole('heading', { name: 'J2 Patient Demo' })).toBeVisible();
 
-  // 5. Save Primary + Secondary addresses with notes & Indonesia coordinate bounds
+  // 5. Save Primary + Secondary addresses (3-step wizard + Leaflet OSM map) & test Set as default
   await addressPage.goto();
   await addressPage.addAddress({
     label: 'Home',
-    recipientName: 'J2 Patient Demo',
+    recipientName: 'Jane Patient Demo',
     recipientPhone: '081234567890',
     province: 'DKI Jakarta',
     city: 'Jakarta Selatan',
@@ -165,7 +165,7 @@ test('J2: register -> Mailpit OTP -> login + PIN -> devices -> addresses -> OVO 
   });
   await addressPage.addAddress({
     label: 'Office',
-    recipientName: 'J2 Office Desk',
+    recipientName: 'Jane Office Desk',
     recipientPhone: '081234567890',
     province: 'DKI Jakarta',
     city: 'Jakarta Pusat',
@@ -177,15 +177,40 @@ test('J2: register -> Mailpit OTP -> login + PIN -> devices -> addresses -> OVO 
     courierNotes: 'Drop at security reception',
     isPrimary: false,
   });
+  await addressPage.setDefaultByLabel('Office');
   await assertNoOverflow(page);
   await assertCleanCopy(page);
   await assertAxeClean(page);
+
+  // 5b. Wave rc2-6 Profile Email double confirmation uses customer Confirm/Cancel modal (NO typed phrase!)
+  await page.goto('/account/profile', { waitUntil: 'load' });
+  const newEmail = `j2-updated-${suffix}@clinicfourteens.test`;
+  await page.locator('#email-current-password').fill(password);
+  await page.locator('#new-email-input').fill(newEmail);
+  await page.getByTestId('request-email-otp-btn').click();
+  const confirmDialog = page.getByRole('dialog');
+  await expect(confirmDialog).toBeVisible();
+  await expect(confirmDialog.getByRole('textbox')).toHaveCount(0);
+  await expect(confirmDialog.getByRole('button', { name: /^Cancel$/i })).toBeVisible();
+  const emailOtpSentAt = Date.now();
+  await confirmDialog.getByRole('button', { name: 'Send Verification Code', exact: true }).click();
+  await expect(page.locator('#email-otp-code')).toBeVisible({ timeout: 10_000 });
+  const emailChangeOtp = await fetchLatestOtpFromMailpit(newEmail, emailOtpSentAt);
+  await page.locator('#email-otp-code').fill(emailChangeOtp);
+  await page.getByTestId('confirm-email-otp-btn').click();
+  const confirmEmailDialog = page.getByRole('dialog');
+  await expect(confirmEmailDialog).toBeVisible();
+  await expect(confirmEmailDialog.getByRole('textbox')).toHaveCount(0);
+  await confirmEmailDialog.getByRole('button', { name: 'Update Email', exact: true }).click();
+  await expect(confirmEmailDialog).toBeHidden();
+  await expect(page.getByText(newEmail, { exact: true }).first()).toBeVisible({ timeout: 10_000 });
+  const activeEmail = newEmail;
 
   // 6. Link & Unlink OVO wallet via Mailpit 6-digit verification step
   await walletsPage.goto();
   const walletSentAt = Date.now();
   await walletsPage.requestChallenge('OVO', '+6281234567890');
-  const walletOtp = await fetchLatestOtpFromMailpit(email, walletSentAt);
+  const walletOtp = await fetchLatestOtpFromMailpit(activeEmail, walletSentAt);
   await walletsPage.completeLink('OVO', walletOtp);
   await assertNoOverflow(page);
   await assertCleanCopy(page);

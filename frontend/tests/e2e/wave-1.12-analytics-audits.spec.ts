@@ -14,11 +14,6 @@ const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{26FF}\u{2700}-\u{27BF}]/u;
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
 
 const SCREENSHOT_DIR = path.resolve(process.cwd(), '../tmp/wave-1.12-screenshots');
-const ADMIN_PREFIX =
-  process.env.ADMIN_ROUTE_PREFIX ??
-  (() => {
-    throw new Error('ADMIN_ROUTE_PREFIX env var is required to run Wave 1.12 E2E');
-  })();
 
 function attachErrorGuards(
   page: Page,
@@ -131,15 +126,15 @@ test.describe('Journey US-24 — M9 Analytics, Sanitized Reports, 7+1 Immutable 
     attachErrorGuards(page, consoleErrors, pageErrors, hydrationWarnings);
 
     const loginPage = new AdminLoginPage(page);
-    const analyticsPage = new AdminAnalyticsPage(page, ADMIN_PREFIX);
-    const reportsPage = new AdminReportsPage(page, ADMIN_PREFIX);
-    const auditPage = new AdminAuditLogPage(page, ADMIN_PREFIX);
+    const analyticsPage = new AdminAnalyticsPage(page);
+    const reportsPage = new AdminReportsPage(page);
+    const auditPage = new AdminAuditLogPage(page);
 
     // -----------------------------------------------------------------------
     // ADMIN_MANAGER: /analytics, /reports (CSV), /audit/orders, /audit/live-chats, blocked dev audit
     // -----------------------------------------------------------------------
     await page.setViewportSize({ width: 1440, height: 900 });
-    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('manager@clinicfourteens.local', 'ClinicFourteens#2026');
 
     await analyticsPage.goto();
     await analyticsPage.expectKpisAndFunnelsVisible();
@@ -182,7 +177,7 @@ test.describe('Journey US-24 — M9 Analytics, Sanitized Reports, 7+1 Immutable 
     // BASIC_ADMIN: blocked 403 on /audit/orders, /analytics, /reports
     // -----------------------------------------------------------------------
     await page.context().clearCookies();
-    await loginPage.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('admin@clinicfourteens.local', 'ClinicFourteens#2026');
     await auditPage.goto('orders');
     await auditPage.expectPermissionDenied();
     await assertAxeClean(page);
@@ -191,7 +186,7 @@ test.describe('Journey US-24 — M9 Analytics, Sanitized Reports, 7+1 Immutable 
     // DEVELOPER: /audit/developer-access + UU PDP 72h breach incident creation
     // -----------------------------------------------------------------------
     await page.context().clearCookies();
-    await loginPage.loginAsStaff('dev@clinicfourteens.local', 'ClinicFourteens#2026', ADMIN_PREFIX);
+    await loginPage.loginAsStaff('dev@clinicfourteens.local', 'ClinicFourteens#2026');
     await auditPage.goto('developer-access');
     await auditPage.expectDomainHeading('Developer Access Audit');
     await auditPage.createBreachIncident({

@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { opsUrl } from '../pages/hosts.helper';
 import { waitForE2eLoginSlot } from '../pages/login-rate-limit.helper';
 
 const PUBLIC_AND_AUTH_ROUTES = [
@@ -153,29 +154,23 @@ test('invalid admin prefix probe returns stealth 404 with Referrer-Policy: no-re
   expect(bodyText).not.toMatch(/Store Dashboard|Audit Logs|Orders Ops|Pickup Slips Counter/i);
 });
 
-test('admin overview shell: stealth 404 for guests, then authenticated accordion, KPI tooltips, filter panel, and a11y', async ({
+test('admin overview shell on ops.*: redirects guests to /login, then authenticated accordion, KPI tooltips, filter panel, and a11y', async ({
   page,
 }, testInfo) => {
-  const adminPrefix = process.env.ADMIN_ROUTE_PREFIX;
-  test.skip(!adminPrefix, 'ADMIN_ROUTE_PREFIX unset; skipped cleanly for public environments');
+  // Unauthenticated access to ops.* /overview must redirect to ops.* /login
+  await page.goto(opsUrl('/overview'), { waitUntil: 'load' });
+  await page.waitForURL((url) => url.pathname.endsWith('/login'));
 
-  // Unauthenticated probe to valid admin prefix must return uniform stealth 404
-  const unauthRes = await page.goto(`/${adminPrefix}/overview`, { waitUntil: 'load' });
-  expect(unauthRes?.status()).toBe(404);
-  expect(unauthRes?.headers()['referrer-policy']).toBe('no-referrer');
-
-  // Sign in as seeded ADMIN_MANAGER via /login before verifying the Store Dashboard shell
+  // Sign in as seeded ADMIN_MANAGER on ops.*/login
   const errors = attachErrorCollectors(page);
-  await page.goto('/login', { waitUntil: 'load' });
   await page.getByLabel('Email address').fill('manager@clinicfourteens.local');
   await page.getByLabel('Password', { exact: true }).fill('ClinicFourteens#2026');
   await waitForE2eLoginSlot();
-  await page.getByRole('button', { name: /^Sign In$/i }).click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.getByRole('button', { name: /^Sign In to Console$/i }).click();
+  await page.waitForURL((url) => !url.pathname.endsWith('/login'));
 
-  const response = await page.goto(`/${adminPrefix}/overview`, { waitUntil: 'load' });
+  const response = await page.goto(opsUrl('/overview'), { waitUntil: 'load' });
   expect(response?.status()).toBe(200);
-  expect(response?.headers()['referrer-policy']).toBe('no-referrer');
   await page.evaluate(() => document.fonts.ready);
 
   await assertNoOverflow(page);
@@ -234,7 +229,7 @@ test('admin overview shell: stealth 404 for guests, then authenticated accordion
       .or(page.getByText('No recent operational events')),
   ).toBeVisible();
 
-  await page.goto(`/${adminPrefix}/orders`, { waitUntil: 'load' });
+  await page.goto(opsUrl('/orders'), { waitUntil: 'load' });
   await expect(page.getByRole('heading', { name: 'Orders Operations' })).toBeVisible();
   const trigger = page.getByRole('button', { name: 'Filter and export' });
   await trigger.click();

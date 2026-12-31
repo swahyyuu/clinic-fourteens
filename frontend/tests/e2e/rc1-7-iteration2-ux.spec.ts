@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { opsUrl } from '../pages/hosts.helper';
 import { waitForE2eLoginSlot } from '../pages/login-rate-limit.helper';
 
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
@@ -77,7 +78,7 @@ test('Iteration 2 UX: navbar, footer, landing lazy sections, 3D reveals, and red
 
   if (testInfo.project.name === 'desktop-1440x900') {
     await expect(header.getByRole('searchbox').or(header.locator('input[type="search"]')).first()).toBeVisible();
-    await expect(header.getByText(/Pharmacy Drugs/i).first()).toBeVisible();
+    await expect(header.getByTestId('navbar-mega-menu-trigger')).toBeVisible();
   }
 
   // Landing section headings & clickable drug titles (no Inspect button)
@@ -183,7 +184,7 @@ test('Iteration 2 UX: pharmacy catalog slider/Apply/stock labels & specific drug
   await expect(page.getByRole('heading', { name: 'Clinical & Handling Ways' })).toBeVisible();
   await expect(page.getByText(/GoSend/i).first()).toBeVisible();
   await expect(page.getByText(/always follow your doctor/i)).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Product Review' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reviews', exact: true })).toBeVisible();
 
   const consultHeading = page.getByRole('heading', { name: /^Consult Specialist$/i });
   if ((await consultHeading.count()) > 0) {
@@ -230,20 +231,17 @@ test('Iteration 2 UX: doctor lists privacy, filters, and doctor profile metadata
   expect(errors.consoleErrors).toEqual([]);
 });
 
-test('Iteration 2 UX: authenticated admin reaches /<ADMIN_ROUTE_PREFIX>/overview cleanly', async ({
+test('Iteration 2 UX: authenticated admin reaches ops.*/overview cleanly', async ({
   page,
 }) => {
-  const adminPrefix = process.env.ADMIN_ROUTE_PREFIX;
-  test.skip(!adminPrefix, 'ADMIN_ROUTE_PREFIX unset');
-
-  await page.goto('/login', { waitUntil: 'load' });
+  await page.goto(opsUrl('/login'), { waitUntil: 'load' });
   await page.getByLabel('Email address').fill('manager@clinicfourteens.local');
   await page.getByLabel('Password', { exact: true }).fill('ClinicFourteens#2026');
   await waitForE2eLoginSlot();
-  await page.getByRole('button', { name: /^Sign In$/i }).click();
-  await page.waitForURL((url) => url.pathname === '/');
+  await page.getByRole('button', { name: /^Sign In to Console$/i }).click();
+  await page.waitForURL((url) => !url.pathname.endsWith('/login'));
 
-  const res = await page.goto(`/${adminPrefix}/overview`, { waitUntil: 'load' });
+  const res = await page.goto(opsUrl('/overview'), { waitUntil: 'load' });
   expect(res?.status()).toBe(200);
   await assertNoStuckOpacityZero(page);
   await assertNoOverflow(page);

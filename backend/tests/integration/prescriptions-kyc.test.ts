@@ -240,11 +240,43 @@ describe('Wave 1.6: M4 E-Prescriptions, Account-Bound KTP/Face KYC, Path B Picku
   }
 
   it('enforces DOCTOR-only issuance, creates Ed25519-signed 7-day multi-item Rx, sets audit metadata & notifies patient', async () => {
-    // Customer rejected
+    // Customer rejected on doctor host (401 auth failure) and cross-host endpoints return exact 404
     const custAttempt = await issueRx(budi, budiConsultId, [
       { productId: amoxicillinId, prescribedQty: 1, dosageInstructions: '3 times daily after meal' },
     ]);
-    expect([401, 403, 404]).toContain(custAttempt.statusCode);
+    expect(custAttempt.statusCode).toBe(401);
+
+    for (const crossHost of ['shop.localhost', 'ops.localhost'] as const) {
+      const crossDocAttempt = await testInject(app, {
+        method: 'POST',
+        url: '/api/doctor/prescriptions',
+        headers: {
+          host: crossHost,
+          origin: `http://${crossHost}`,
+          cookie: cookieHeader(crossHost === 'shop.localhost' ? drAndi.cookies : adminManager.cookies),
+          'x-csrf-token': crossHost === 'shop.localhost' ? drAndi.csrf : adminManager.csrf,
+          'idempotency-key': crypto.randomUUID(),
+        },
+        payload: {
+          consultationSessionId: budiConsultId,
+          items: [{ productId: amoxicillinId, prescribedQty: 1, dosageInstructions: '3 times daily after meal' }],
+          clinicalNotes: 'Cross-host guard check.',
+        },
+      });
+      expect(crossDocAttempt.statusCode).toBe(404);
+    }
+
+    for (const crossHost of ['shop.localhost', 'doctor.localhost'] as const) {
+      const crossOpsAttempt = await testInject(app, {
+        method: 'GET',
+        url: '/api/ops/overview',
+        headers: {
+          host: crossHost,
+          cookie: cookieHeader(adminManager.cookies),
+        },
+      });
+      expect(crossOpsAttempt.statusCode).toBe(404);
+    }
 
     // Other doctor (dr. Maya) cannot issue on dr. Andi's consultation
     const otherDocAttempt = await issueRx(drMaya, budiConsultId, [

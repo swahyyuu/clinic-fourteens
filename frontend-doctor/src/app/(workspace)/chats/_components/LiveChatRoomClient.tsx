@@ -425,7 +425,7 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
         description="This live chat session does not exist or is restricted strictly to assigned participants."
         action={
           <Link
-            href="/account/chats"
+            href="/chats"
             className="rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
           >
             Back to Live Chats
@@ -457,7 +457,7 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Link
-          href="/account/chats"
+          href="/chats"
           className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy no-underline hover:text-cf-ink"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -860,12 +860,9 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
             {session.triggerProduct ? (
               <div className="mt-3 rounded-md border border-cf-border bg-white p-2.5 text-xs">
                 <p className="text-[11px] text-cf-muted">Discussing Medicine</p>
-                <Link
-                  href={`/pharmacy/${session.triggerProduct.slug}`}
-                  className="font-semibold text-cf-navy hover:underline"
-                >
+                <p className="font-semibold text-cf-navy">
                   {session.triggerProduct.name}
-                </Link>
+                </p>
               </div>
             ) : null}
           </div>

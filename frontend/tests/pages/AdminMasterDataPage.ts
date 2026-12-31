@@ -1,14 +1,12 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmTypedPhraseModal } from './confirm-modal.helper';
+import { opsUrl } from './hosts.helper';
 
 export class AdminMasterDataPage {
-  constructor(
-    private readonly page: Page,
-    private readonly adminPrefix: string,
-  ) {}
+  constructor(private readonly page: Page) {}
 
   async goto(type: 'categories' | 'drug-classifications' | 'dosage-forms' | 'manufacturers' | 'specializations'): Promise<void> {
-    await this.page.goto(`/${this.adminPrefix}/master-data/${type}`, { waitUntil: 'networkidle' });
+    await this.page.goto(opsUrl(`/master-data/${type}`), { waitUntil: 'networkidle' });
   }
 
   async createManufacturer(params: {

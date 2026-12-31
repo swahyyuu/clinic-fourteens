@@ -18,7 +18,28 @@ if (existsSync(rootEnvPath)) {
   }
 }
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://shop.localhost';
+const caddyPort = process.env.CADDY_HTTP_PORT?.trim();
+const portSuffix = caddyPort && caddyPort !== '80' ? `:${caddyPort}` : '';
+const shopOrigin = (
+  process.env.SHOP_ORIGIN ??
+  process.env.PLAYWRIGHT_BASE_URL ??
+  `http://shop.localhost${portSuffix}`
+).replace(/\/+$/, '');
+const doctorOrigin = (
+  process.env.DOCTOR_ORIGIN ??
+  process.env.PLAYWRIGHT_DOCTOR_URL ??
+  `http://doctor.localhost${portSuffix}`
+).replace(/\/+$/, '');
+const opsOrigin = (
+  process.env.OPS_ORIGIN ??
+  process.env.PLAYWRIGHT_OPS_URL ??
+  `http://ops.localhost${portSuffix}`
+).replace(/\/+$/, '');
+
+// Export normalized origins so helpers and specs inherit them deterministically.
+process.env.SHOP_ORIGIN = shopOrigin;
+process.env.DOCTOR_ORIGIN = doctorOrigin;
+process.env.OPS_ORIGIN = opsOrigin;
 
 export default defineConfig({
   testDir: './tests/e2e',
@@ -31,7 +52,7 @@ export default defineConfig({
     ['html', { outputFolder: './playwright-report', open: 'never' }],
   ],
   use: {
-    baseURL,
+    baseURL: shopOrigin,
     trace: 'on-first-retry',
     screenshot: 'only-on-failure',
     permissions: ['camera'],
@@ -60,10 +81,13 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
-    command: 'npx next start -H 127.0.0.1 -p 3000',
-    url: baseURL,
-    reuseExistingServer: !process.env.CI,
-    timeout: 60_000,
-  },
+  webServer:
+    process.env.CADDY_HTTP_PORT || process.env.SHOP_ORIGIN || process.env.PLAYWRIGHT_BASE_URL
+      ? undefined
+      : {
+          command: 'npx next start -H 127.0.0.1 -p 3000',
+          url: shopOrigin,
+          reuseExistingServer: !process.env.CI,
+          timeout: 60_000,
+        },
 });

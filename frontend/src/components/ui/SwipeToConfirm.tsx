@@ -145,6 +145,24 @@ export function SwipeToConfirm({
     }
   };
 
+  const cancelDrag = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setIsDragging(false);
+    if (
+      pointerIdRef.current !== null &&
+      typeof event.currentTarget.releasePointerCapture === 'function'
+    ) {
+      try {
+        event.currentTarget.releasePointerCapture(pointerIdRef.current);
+      } catch {
+        // Ignore release failure if not captured
+      }
+    }
+    pointerIdRef.current = null;
+    setProgress(0);
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (locked || triggeredRef.current) return;
     let next = progress;
@@ -247,7 +265,7 @@ export function SwipeToConfirm({
           onPointerDown={handlePointerDown}
           onPointerMove={handlePointerMove}
           onPointerUp={finishDrag}
-          onPointerCancel={finishDrag}
+          onPointerCancel={cancelDrag}
           onKeyDown={handleKeyDown}
           style={{
             transform: `translate3d(${translateX}px, 0, 0)`,

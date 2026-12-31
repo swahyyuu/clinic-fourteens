@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test';
 import { confirmStandardModal } from './confirm-modal.helper';
+import { doctorUrl } from './hosts.helper';
 
 export class DoctorCalendarPage {
   constructor(private readonly page: Page) {}
 
   async goto(): Promise<void> {
-    await this.page.goto('/doctor/workspace/calendar');
+    await this.page.goto(doctorUrl('/calendar'));
     await this.page.getByRole('heading', { name: /Live 30-Min Appointment Calendar/i }).waitFor({
       state: 'visible',
     });

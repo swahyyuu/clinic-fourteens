@@ -1,11 +1,12 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmTypedPhraseModal } from './confirm-modal.helper';
+import { opsUrl } from './hosts.helper';
 
 export class AdminPickupSlipsPage {
   constructor(private readonly page: Page) {}
 
-  async goto(adminPrefix: string): Promise<void> {
-    await this.page.goto(`/${adminPrefix}/pickup-slips`);
+  async goto(): Promise<void> {
+    await this.page.goto(opsUrl('/pickup-slips'));
     await this.page.getByRole('heading', { name: /Pickup Slips Counter/i }).waitFor({
       state: 'visible',
     });

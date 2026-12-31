@@ -1,11 +1,21 @@
 import { expect, type Page } from '@playwright/test';
 import { confirmStandardModal } from './confirm-modal.helper';
+import { doctorUrl } from './hosts.helper';
 
 export class LiveChatRoomPage {
   constructor(private readonly page: Page) {}
 
   async goto(sessionId: string): Promise<void> {
     await this.page.goto(`/account/chats/${sessionId}`);
+    await expect(this.page.getByTestId('chat-status-pill')).toBeVisible();
+  }
+
+  async gotoDoctor(sessionId: string): Promise<void> {
+    await this.page.goto(doctorUrl('/chats'));
+    const refPrefix = `CHAT-${sessionId.slice(0, 8).toUpperCase()}`;
+    const btn = this.page.getByRole('button', { name: new RegExp(refPrefix, 'i') }).first();
+    await expect(btn).toBeVisible({ timeout: 10_000 });
+    await btn.click();
     await expect(this.page.getByTestId('chat-status-pill')).toBeVisible();
   }
 

@@ -378,7 +378,7 @@ export function DoctorRxIssuanceClient({
                     description="Consultations assigned to you (active, wrap-up, or closed) will appear here for outside-chat E-Prescription issuance."
                     action={
                       <Link
-                        href="/account/chats"
+                        href="/chats"
                         className="rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy"
                       >
                         View Assigned Chats

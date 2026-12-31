@@ -3,6 +3,8 @@ import path from 'node:path';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import pg from 'pg';
+import { DoctorLoginPage } from '../pages/DoctorLoginPage';
+import { DOCTOR_ORIGIN } from '../pages/hosts.helper';
 import { LiveChatCheckoutPage } from '../pages/LiveChatCheckoutPage';
 import { LiveChatRoomPage } from '../pages/LiveChatRoomPage';
 import { LoginPage } from '../pages/LoginPage';
@@ -29,6 +31,7 @@ function attachErrorGuards(page: Page, consoleErrors: string[], pageErrors: stri
     if (msg.type() === 'error') {
       // Ignore transient network abort emitted when navigating away while closing EventSource
       if (/Failed to load resource.*ERR_ABORTED|network error/i.test(text)) return;
+      if (msg.location().url?.endsWith('/favicon.ico')) return;
       consoleErrors.push(text);
     }
   });
@@ -191,10 +194,10 @@ test.describe.serial('Wave 1.5: M4 Live Chat Checkout, Real-Time 15:00 Timer, .w
     const activeBeforeRes = await page.request.get(`/api/public/doctors/${drAndiId}`);
     const activeBefore = ((await activeBeforeRes.json()) as { activeChatCount: number }).activeChatCount;
 
-    // 3. Doctor opens the assigned chat in a SECOND browser context and replies -> starts 15:00 timer
+    // 3. Doctor opens the assigned chat on DOCTOR_ORIGIN in a SECOND browser context and replies -> starts 15:00 timer
     const doctorContext = await browser.newContext({
       viewport: isDesktop ? { width: 1440, height: 900 } : { width: 390, height: 844 },
-      baseURL: testInfo.project.use.baseURL,
+      baseURL: DOCTOR_ORIGIN,
     });
     const doctorPage = await doctorContext.newPage();
     const docConsoleErrors: string[] = [];
@@ -203,13 +206,11 @@ test.describe.serial('Wave 1.5: M4 Live Chat Checkout, Real-Time 15:00 Timer, .w
     attachErrorGuards(doctorPage, docConsoleErrors, docPageErrors, docHydrationWarnings);
 
     try {
-      const docLogin = new LoginPage(doctorPage);
-      await docLogin.goto();
-      await docLogin.loginWithPassword('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
-      await doctorPage.waitForURL(/\/account\/profile/);
+      const docLogin = new DoctorLoginPage(doctorPage);
+      await docLogin.loginAsDoctor('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
 
       const doctorRoom = new LiveChatRoomPage(doctorPage);
-      await doctorRoom.goto(sessionId);
+      await doctorRoom.gotoDoctor(sessionId);
       await doctorRoom.sendMessage('Hello Budi, I am reviewing your symptoms now.');
 
       // 15:00 timer starts for BOTH doctor and patient (via real-time SSE)

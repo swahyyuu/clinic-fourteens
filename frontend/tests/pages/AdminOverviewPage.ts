@@ -1,10 +1,11 @@
 import { expect, type Page } from '@playwright/test';
+import { opsUrl } from './hosts.helper';
 
 export class AdminOverviewPage {
   constructor(private readonly page: Page) {}
 
-  async goto(adminPrefix: string): Promise<void> {
-    await this.page.goto(`/${adminPrefix}/overview`);
+  async goto(): Promise<void> {
+    await this.page.goto(opsUrl('/overview'));
     await this.page.getByRole('heading', { name: /Store Dashboard Overview/i }).waitFor({
       state: 'visible',
     });

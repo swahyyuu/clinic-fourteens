@@ -130,8 +130,9 @@ export function SearchAutocomplete({
 
   const showMultipleGroups = grouped.length > 1;
   const showDropdown = open && queryValid;
+  const listboxOpen = showDropdown && !loading && items.length > 0;
   const activeItem = activeIndex >= 0 ? items[activeIndex] : undefined;
-  const activeDescendantId = activeItem ? `${listboxId}-opt-${activeIndex}` : undefined;
+  const activeDescendantId = listboxOpen && activeItem ? `${listboxId}-opt-${activeIndex}` : undefined;
 
   const commitSelection = (item: SearchSuggestionItem) => {
     setOpen(false);
@@ -202,9 +203,9 @@ export function SearchAutocomplete({
           placeholder={placeholder}
           aria-label={ariaLabel}
           aria-autocomplete="list"
-          aria-expanded={showDropdown}
-          aria-controls={showDropdown ? listboxId : undefined}
-          aria-activedescendant={showDropdown ? activeDescendantId : undefined}
+          aria-expanded={listboxOpen}
+          aria-controls={listboxOpen ? listboxId : undefined}
+          aria-activedescendant={listboxOpen ? activeDescendantId : undefined}
           className={
             inputClassName ||
             `w-full rounded-pill border border-cf-border-strong bg-white py-2 ${
@@ -216,26 +217,43 @@ export function SearchAutocomplete({
       </div>
 
       {showDropdown ? (
-        <div
-          id={listboxId}
-          role="listbox"
-          aria-label={`${ariaLabel} suggestions`}
-          className={`absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-80 overflow-y-auto rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal ${dropdownClassName}`}
-        >
-          {loading ? (
+        loading ? (
+          <div
+            role="status"
+            aria-label={`${ariaLabel} suggestions loading`}
+            className={`absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal ${dropdownClassName}`}
+          >
             <div className="flex items-center gap-2 px-3 py-2.5 text-xs text-cf-muted">
               <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
               <span>Searching suggestions...</span>
             </div>
-          ) : items.length === 0 && hasFetchedFor === trimmed ? (
+          </div>
+        ) : items.length === 0 && hasFetchedFor === trimmed ? (
+          <div
+            role="status"
+            aria-label={`${ariaLabel} no suggestions`}
+            className={`absolute left-0 right-0 top-[calc(100%+6px)] z-50 rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal ${dropdownClassName}`}
+          >
             <p className="px-3 py-2.5 text-xs text-cf-muted">
               No matching suggestions for &ldquo;{trimmed}&rdquo;.
             </p>
-          ) : (
-            grouped.map((group) => (
-              <div key={group.name} className={showMultipleGroups ? 'mb-1 last:mb-0' : ''}>
+          </div>
+        ) : items.length > 0 ? (
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-label={`${ariaLabel} suggestions`}
+            className={`absolute left-0 right-0 top-[calc(100%+6px)] z-50 max-h-80 overflow-y-auto rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal ${dropdownClassName}`}
+          >
+            {grouped.map((group) => (
+              <div
+                key={group.name}
+                role={showMultipleGroups ? 'group' : undefined}
+                aria-label={showMultipleGroups ? group.name : undefined}
+                className={showMultipleGroups ? 'mb-1 last:mb-0' : ''}
+              >
                 {showMultipleGroups ? (
-                  <p className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-cf-muted">
+                  <p aria-hidden="true" className="px-3 py-1 text-[10px] font-semibold uppercase tracking-wide text-cf-muted">
                     {group.name}
                   </p>
                 ) : null}
@@ -270,9 +288,9 @@ export function SearchAutocomplete({
                   );
                 })}
               </div>
-            ))
-          )}
-        </div>
+            ))}
+          </div>
+        ) : null
       ) : null}
     </div>
   );
