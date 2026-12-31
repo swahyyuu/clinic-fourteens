@@ -196,7 +196,7 @@ export default function TicketDetailPage() {
     <div className="space-y-5">
       <Link
         href="/account/tickets"
-        className="inline-flex items-center gap-1.5 text-xs font-semibold text-cf-navy hover:underline"
+        className="inline-flex items-center gap-1.5 text-xs font-semibold text-cf-navy no-underline hover:no-underline hover:text-cf-ink"
       >
         <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
         <span>Back to Support Tickets</span>

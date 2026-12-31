@@ -1,4 +1,4 @@
-import { LiveChatRoomClient } from './LiveChatRoomClient';
+import { LiveChatsListClient } from '../LiveChatsListClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -8,5 +8,5 @@ interface ChatRoomPageProps {
 
 export default async function ChatRoomPage({ params }: ChatRoomPageProps) {
   const { id } = await params;
-  return <LiveChatRoomClient sessionId={id} />;
+  return <LiveChatsListClient initialSessionId={id} />;
 }

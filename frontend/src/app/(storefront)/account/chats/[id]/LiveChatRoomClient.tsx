@@ -40,7 +40,19 @@ import {
 const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 const ALLOWED_UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
-export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
+export interface LiveChatRoomClientProps {
+  sessionId: string;
+  embedded?: boolean;
+  onBackToList?: () => void;
+  onMessagesRead?: (sessionId: string) => void;
+}
+
+export function LiveChatRoomClient({
+  sessionId,
+  embedded = false,
+  onBackToList,
+  onMessagesRead,
+}: LiveChatRoomClientProps) {
   const [mounted, setMounted] = useState(false);
   const [session, setSession] = useState<LiveChatSessionDetail | null>(null);
   const [messages, setMessages] = useState<LiveChatMessageItem[]>([]);
@@ -172,8 +184,9 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
       setMessages((prev) =>
         prev.map((m) => (idSet.has(m.id) ? { ...m, readAt: readAtVal } : m)),
       );
+      onMessagesRead?.(sessionId);
     }
-  }, [session, sessionId, messages]);
+  }, [session, sessionId, messages, onMessagesRead]);
 
   useEffect(() => {
     if (!mounted || !hasSession) return;
@@ -456,20 +469,35 @@ export function LiveChatRoomClient({ sessionId }: { sessionId: string }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link
-          href="/account/chats"
-          className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy no-underline hover:text-cf-ink"
-        >
-          <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          <span>All Live Consultations</span>
-        </Link>
+        {embedded && onBackToList ? (
+          <button
+            type="button"
+            onClick={onBackToList}
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy hover:text-cf-ink lg:hidden"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>Back to list</span>
+          </button>
+        ) : !embedded ? (
+          <Link
+            href="/account/chats"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-cf-navy no-underline hover:no-underline hover:text-cf-ink"
+          >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            <span>All Live Consultations</span>
+          </Link>
+        ) : (
+          <span className="hidden text-xs font-semibold text-cf-muted lg:inline">
+            Active Consultation
+          </span>
+        )}
         <span className="font-mono text-xs text-cf-muted tabular-nums">
           Ref: {session.sessionRef}
         </span>
       </div>
 
-      {/* Calm 3-column shell (AccountNavSidebar is column 1; Room is column 2; Standalone Sidebar is column 3) */}
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[1fr_256px]">
+      {/* Calm shell: Room + Standalone Sidebar when standalone, streamlined when embedded inside split-pane */}
+      <div className={embedded ? 'grid grid-cols-1 gap-4' : 'grid grid-cols-1 gap-5 xl:grid-cols-[1fr_256px]'}>
         {/* Main Live Chat Thread (Column 2) */}
         <section
           aria-label="Live consultation room"

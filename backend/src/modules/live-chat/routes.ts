@@ -433,6 +433,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
     const ctx = await requireAuth(req, reply);
     if (!ctx) return;
 
+    const env = getEnv();
     const listRes = await pool.query<{
       id: string;
       patient_id: string;
@@ -456,6 +457,13 @@ export async function liveChatRoutes(app: FastifyInstance) {
       closure_reason: string | null;
       has_e_prescription: boolean;
       created_at: string | Date;
+      unread_count: number;
+      last_msg_id: string | null;
+      last_msg_sender_id: string | null;
+      last_msg_ciphertext: string | null;
+      last_msg_has_image: boolean | null;
+      last_msg_created_at: string | Date | null;
+      last_msg_read_at: string | Date | null;
     }>(
       `SELECT
          cs.id, cs.patient_id, pat.full_name AS patient_name,
@@ -465,14 +473,32 @@ export async function liveChatRoutes(app: FastifyInstance) {
          cs.status,
          cs.started_at, cs.consult_end_at, cs.wrap_up_at,
          cs.doctor_closed_at, cs.patient_closed_at, cs.closed_at,
-         cs.closure_reason, cs.has_e_prescription, cs.created_at
+         cs.closure_reason, cs.has_e_prescription, cs.created_at,
+         (
+           SELECT COUNT(*)::int
+           FROM consultation_messages um
+           WHERE um.session_id = cs.id AND um.sender_id <> $1 AND um.read_at IS NULL
+         ) AS unread_count,
+         lm.id AS last_msg_id,
+         lm.sender_id AS last_msg_sender_id,
+         lm.body_ciphertext AS last_msg_ciphertext,
+         (lm.symptom_webp_key IS NOT NULL) AS last_msg_has_image,
+         lm.created_at AS last_msg_created_at,
+         lm.read_at AS last_msg_read_at
        FROM consultation_sessions cs
        JOIN users pat ON pat.id = cs.patient_id
        JOIN users doc ON doc.id = cs.doctor_id
        JOIN doctor_profiles dp ON dp.user_id = cs.doctor_id
        JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+       LEFT JOIN LATERAL (
+         SELECT id, sender_id, body_ciphertext, symptom_webp_key, created_at, read_at
+         FROM consultation_messages
+         WHERE session_id = cs.id
+         ORDER BY created_at DESC, id DESC
+         LIMIT 1
+       ) lm ON true
        WHERE cs.patient_id = $1 OR cs.doctor_id = $1
-       ORDER BY cs.created_at DESC
+       ORDER BY COALESCE(lm.created_at, cs.created_at) DESC, cs.id DESC
        LIMIT 50`,
       [ctx.userId],
     );
@@ -486,6 +512,27 @@ export async function liveChatRoutes(app: FastifyInstance) {
           if (swept.changed && swept.nextStatus) status = swept.nextStatus;
         }
         const viewerRole = row.doctor_id === ctx.userId ? 'DOCTOR' : 'PATIENT';
+        const unreadCount = Number(row.unread_count ?? 0);
+        let lastMessagePreview: string | null = null;
+        if (row.last_msg_id && row.last_msg_sender_id) {
+          if (row.last_msg_ciphertext) {
+            try {
+              const decrypted = decryptAead(
+                row.last_msg_ciphertext,
+                env.AEAD_MASTER_KEY_V1,
+                buildChatMessageAad(row.id, row.last_msg_id, row.last_msg_sender_id),
+              );
+              const trimmed = decrypted.trim();
+              lastMessagePreview =
+                trimmed.length > 80 ? `${trimmed.slice(0, 77)}...` : trimmed || null;
+            } catch {
+              lastMessagePreview = 'Encrypted message';
+            }
+          }
+          if (!lastMessagePreview && row.last_msg_has_image) {
+            lastMessagePreview = 'Symptom photo';
+          }
+        }
         return {
           id: row.id,
           sessionRef: formatSessionRef(row.id),
@@ -502,6 +549,15 @@ export async function liveChatRoutes(app: FastifyInstance) {
           finalFeeIdr: row.final_fee_idr ?? row.fee_idr,
           discountSource: row.discount_source ?? 'NONE',
           status,
+          unreadCount,
+          readStatus: unreadCount > 0 ? 'UNREAD' : 'READ',
+          lastMessageAt: row.last_msg_created_at
+            ? new Date(row.last_msg_created_at).toISOString()
+            : null,
+          lastMessageReadAt: row.last_msg_read_at
+            ? new Date(row.last_msg_read_at).toISOString()
+            : null,
+          lastMessagePreview,
           startedAt: row.started_at ? new Date(row.started_at).toISOString() : null,
           consultEndAt: row.consult_end_at ? new Date(row.consult_end_at).toISOString() : null,
           closedAt: row.closed_at ? new Date(row.closed_at).toISOString() : null,

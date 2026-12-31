@@ -1,14 +1,16 @@
 'use client';
 
-import { formatIdr } from '@clinic-fourteens/shared';
+import { APPOINTMENT_STATUSES, formatIdr } from '@clinic-fourteens/shared';
 import { CalendarClock, ChevronRight, Clock } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  ApiErrorBanner,
-  EmptyState,
-  LoadingSkeleton,
-} from '@/components/ui/UiStates';
+  CompactFilterPanel,
+  type FilterChipItem,
+} from '@/components/ui/CompactFilterPanel';
+import { FeeDiscountDisplay } from '@/components/ui/FeeDiscountDisplay';
+import { ApiErrorBanner, EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
 import {
   formatHoldCountdown,
   getAppointmentStatusMeta,
@@ -16,17 +18,48 @@ import {
 } from '@/lib/appointments-api';
 import { apiRequest } from '@/lib/auth-api';
 
-const STATUS_FILTERS = [
-  { key: 'ALL', label: 'All' },
-  { key: 'PENDING_DOCTOR_CONFIRM', label: 'Awaiting Confirm' },
-  { key: 'AWAITING_PAYMENT_24H', label: 'Pay Within 24h' },
-  { key: 'CONFIRMED_PAID', label: 'Confirmed Paid' },
-  { key: 'COMPLETED', label: 'Completed' },
-] as const;
+interface SpecialtyOption {
+  id: string;
+  slug: string;
+  name: string;
+}
 
-export default function AccountAppointmentsPage() {
+interface ApptFilterState {
+  specialties: string[];
+  statuses: string[];
+}
+
+function parseCsv(raw: string | null, allowed?: readonly string[]): string[] {
+  if (!raw) return [];
+  const allowedSet = allowed ? new Set(allowed) : null;
+  return Array.from(
+    new Set(
+      raw
+        .split(',')
+        .map((v) => v.trim())
+        .filter((v) => v.length > 0 && (!allowedSet || allowedSet.has(v.toUpperCase()))),
+    ),
+  );
+}
+
+function AccountAppointmentsContent() {
+  const searchParams = useSearchParams();
+
+  const initialFilters = useMemo<ApptFilterState>(
+    () => ({
+      specialties: parseCsv(searchParams.get('specialty')).map((v) => v.toLowerCase()),
+      statuses: parseCsv(searchParams.get('status'), APPOINTMENT_STATUSES).map((v) =>
+        v.toUpperCase(),
+      ),
+    }),
+    [],
+  );
+
   const [items, setItems] = useState<AppointmentItem[]>([]);
-  const [filter, setFilter] = useState('ALL');
+  const [specialties, setSpecialties] = useState<SpecialtyOption[]>([]);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [appliedFilters, setAppliedFilters] = useState<ApptFilterState>(initialFilters);
+  const [draftFilters, setDraftFilters] = useState<ApptFilterState>(initialFilters);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -39,60 +72,155 @@ export default function AccountAppointmentsPage() {
     return () => window.clearInterval(id);
   }, []);
 
-  const load = useCallback(async (statusFilter: string) => {
+  const load = useCallback(async (filters: ApptFilterState) => {
     setLoading(true);
     setError(null);
-    const qs = statusFilter !== 'ALL' ? `?status=${encodeURIComponent(statusFilter)}` : '';
-    const res = await apiRequest<{ items: AppointmentItem[] }>(`/api/account/appointments${qs}`);
+    const params = new URLSearchParams();
+    if (filters.specialties.length > 0) params.set('specialty', filters.specialties.join(','));
+    if (filters.statuses.length > 0) params.set('status', filters.statuses.join(','));
+
+    if (typeof window !== 'undefined') {
+      const nextUrl = params.toString()
+        ? `/account/appointments?${params.toString()}`
+        : '/account/appointments';
+      window.history.replaceState(null, '', nextUrl);
+    }
+
+    const qs = params.toString() ? `?${params.toString()}` : '';
+    const res = await apiRequest<{
+      items: AppointmentItem[];
+      specialties?: SpecialtyOption[];
+    }>(`/api/account/appointments${qs}`);
     setLoading(false);
     if (!res.ok || !res.data) {
       setError(res.message ?? 'Unable to load your clinic appointments.');
       return;
     }
     setItems(res.data.items);
+    if (Array.isArray(res.data.specialties)) {
+      setSpecialties(res.data.specialties);
+    }
   }, []);
 
   useEffect(() => {
-    void load(filter);
-  }, [filter, load]);
+    void load(appliedFilters);
+  }, [appliedFilters, load]);
+
+  const toggleDraftSpecialty = (slug: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      specialties: prev.specialties.includes(slug)
+        ? prev.specialties.filter((s) => s !== slug)
+        : [...prev.specialties, slug],
+    }));
+  };
+
+  const toggleDraftStatus = (status: string) => {
+    setDraftFilters((prev) => ({
+      ...prev,
+      statuses: prev.statuses.includes(status)
+        ? prev.statuses.filter((s) => s !== status)
+        : [...prev.statuses, status],
+    }));
+  };
+
+  const handleApply = () => {
+    setAppliedFilters(draftFilters);
+    setFiltersOpen(false);
+  };
+
+  const handleClearAll = () => {
+    const empty: ApptFilterState = { specialties: [], statuses: [] };
+    setDraftFilters(empty);
+    setAppliedFilters(empty);
+    setFiltersOpen(false);
+  };
+
+  const activeChips: FilterChipItem[] = [
+    ...appliedFilters.specialties.map((slug) => ({
+      key: `spec-${slug}`,
+      label: specialties.find((s) => s.slug === slug)?.name ?? slug,
+      onRemove: () => {
+        const next = {
+          ...appliedFilters,
+          specialties: appliedFilters.specialties.filter((s) => s !== slug),
+        };
+        setAppliedFilters(next);
+        setDraftFilters(next);
+      },
+    })),
+    ...appliedFilters.statuses.map((st) => ({
+      key: `status-${st}`,
+      label: getAppointmentStatusMeta(st).label,
+      onRemove: () => {
+        const next = {
+          ...appliedFilters,
+          statuses: appliedFilters.statuses.filter((s) => s !== st),
+        };
+        setAppliedFilters(next);
+        setDraftFilters(next);
+      },
+    })),
+  ];
+
+  const activeCount = appliedFilters.specialties.length + appliedFilters.statuses.length;
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h2 className="font-display text-xl font-bold text-cf-ink">Clinic Appointments</h2>
-          <p className="mt-0.5 text-sm text-cf-muted">
-            Track 30-minute in-clinic visit requests, 24-hour payment holds, and confirmed visits.
-          </p>
+      <div className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 className="font-display text-xl font-bold text-cf-ink">Clinic Appointments</h2>
+            <p className="mt-0.5 text-sm text-cf-muted">
+              Track 30-minute in-clinic visit requests, 24-hour payment holds, and confirmed visits.
+            </p>
+          </div>
+          <Link
+            href="/doctors"
+            className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy no-underline hover:no-underline hover:bg-cf-sky-hover"
+          >
+            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Book New Visit</span>
+          </Link>
         </div>
-        <Link
-          href="/doctors"
-          className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-4 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-        >
-          <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Book New Visit</span>
-        </Link>
-      </div>
 
-      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter appointments">
-        {STATUS_FILTERS.map((opt) => {
-          const active = filter === opt.key;
-          return (
-            <button
-              key={opt.key}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setFilter(opt.key)}
-              className={`rounded-pill border px-3.5 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-                active
-                  ? 'border-cf-navy bg-cf-sky text-cf-navy'
-                  : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/60 hover:text-cf-navy'
-              }`}
-            >
-              {opt.label}
-            </button>
-          );
-        })}
+        <div className="mt-4">
+          <CompactFilterPanel
+            open={filtersOpen}
+            onToggleOpen={() => {
+              if (!filtersOpen) setDraftFilters(appliedFilters);
+              setFiltersOpen((v) => !v);
+            }}
+            onClose={() => {
+              setDraftFilters(appliedFilters);
+              setFiltersOpen(false);
+            }}
+            onApply={handleApply}
+            onClearAll={handleClearAll}
+            activeCount={activeCount}
+            chips={activeChips}
+            ariaLabel="Appointment filters"
+            groups={[
+              {
+                id: 'appt-specialty',
+                legend: 'Category (Specialty)',
+                options: specialties.map((s) => ({ value: s.slug, label: s.name })),
+                selected: draftFilters.specialties,
+                onToggle: toggleDraftSpecialty,
+              },
+              {
+                id: 'appt-status',
+                legend: 'Appointment Status',
+                options: APPOINTMENT_STATUSES.map((s) => ({
+                  value: s,
+                  label: getAppointmentStatusMeta(s).label,
+                })),
+                selected: draftFilters.statuses,
+                onToggle: toggleDraftStatus,
+              },
+            ]}
+          />
+        </div>
       </div>
 
       {loading ? (
@@ -101,30 +229,45 @@ export default function AccountAppointmentsPage() {
           <LoadingSkeleton heightClass="h-28" label="Loading appointment card" />
         </div>
       ) : error ? (
-        <ApiErrorBanner message={error} onRetry={() => void load(filter)} />
+        <ApiErrorBanner message={error} onRetry={() => void load(appliedFilters)} />
       ) : items.length === 0 ? (
         <EmptyState
           icon={<CalendarClock className="h-5 w-5" aria-hidden="true" />}
-          title="No clinic appointments yet"
-          description="Request a 30-minute in-clinic appointment at least 2 calendar days ahead from any specialist profile."
+          title="No clinic appointments found"
+          description={
+            activeCount > 0
+              ? 'No appointments match the selected specialty and status filters.'
+              : 'Request a 30-minute in-clinic appointment at least 2 calendar days ahead from any specialist profile.'
+          }
           action={
-            <Link
-              href="/doctors"
-              className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
-            >
-              Browse Specialists
-            </Link>
+            activeCount > 0 ? (
+              <button
+                type="button"
+                onClick={handleClearAll}
+                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+              >
+                Clear Filters
+              </button>
+            ) : (
+              <Link
+                href="/doctors"
+                className="rounded-pill bg-cf-sky px-5 py-2 text-xs font-semibold text-cf-navy no-underline hover:no-underline hover:bg-cf-sky-hover"
+              >
+                Browse Specialists
+              </Link>
+            )
           }
         />
       ) : (
         <ul className="space-y-3">
           {items.map((appt) => {
             const meta = getAppointmentStatusMeta(appt.status);
+            const hasDiscount = Number(appt.discountPercent ?? 0) > 0 && appt.originalFeeIdr;
             return (
               <li key={appt.id}>
                 <Link
                   href={`/account/appointments/${appt.id}`}
-                  className="block rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card transition-colors duration-micro hover:border-cf-border-strong"
+                  className="block rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card no-underline transition-colors duration-micro hover:border-cf-border-strong hover:no-underline"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="space-y-1">
@@ -158,9 +301,25 @@ export default function AccountAppointmentsPage() {
                     </div>
 
                     <div className="flex items-center gap-3">
-                      <span className="font-mono text-sm font-bold text-cf-ink tabular-nums">
-                        {formatIdr(appt.feeIdr)}
-                      </span>
+                      {hasDiscount ? (
+                        <FeeDiscountDisplay
+                          quote={{
+                            originalFeeIdr: appt.originalFeeIdr!,
+                            finalFeeIdr: appt.finalFeeIdr ?? appt.feeIdr,
+                            discountPercent: Number(appt.discountPercent),
+                            discountSource:
+                              appt.discountSource === 'DOCTOR_OVERRIDE' ||
+                              appt.discountSource === 'SPECIALTY_DEFAULT'
+                                ? appt.discountSource
+                                : 'NONE',
+                          }}
+                          fallbackFeeIdr={appt.feeIdr}
+                        />
+                      ) : (
+                        <span className="font-mono text-sm font-bold text-cf-ink tabular-nums">
+                          {formatIdr(appt.feeIdr)}
+                        </span>
+                      )}
                       <ChevronRight className="h-4 w-4 text-cf-muted" aria-hidden="true" />
                     </div>
                   </div>
@@ -171,5 +330,20 @@ export default function AccountAppointmentsPage() {
         </ul>
       )}
     </div>
+  );
+}
+
+export default function AccountAppointmentsPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="space-y-3">
+          <LoadingSkeleton heightClass="h-28" label="Loading appointments header" />
+          <LoadingSkeleton heightClass="h-28" label="Loading appointments" />
+        </div>
+      }
+    >
+      <AccountAppointmentsContent />
+    </Suspense>
   );
 }
