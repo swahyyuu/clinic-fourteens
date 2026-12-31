@@ -30,6 +30,7 @@ import {
   type FormEvent,
   type PointerEvent,
 } from 'react';
+import { FeedbackPopupModal, type FeedbackPopupModalProps } from '@/components/ui/FeedbackPopupModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 import {
@@ -94,6 +95,7 @@ export function PharmacyCatalogClient({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [popup, setPopup] = useState<Omit<FeedbackPopupModalProps, 'open' | 'onClose'> | null>(null);
 
   // Immediate controls (Search, Category tabs, Sort, Page)
   const [searchInput, setSearchInput] = useState(initialQuery.q);
@@ -412,7 +414,21 @@ export function PharmacyCatalogClient({
       else next.add(productId);
       return next;
     });
-    setFeedback(alreadySaved ? `${name} removed from wishlist.` : `${name} saved to wishlist.`);
+    const nextAdded = !alreadySaved;
+    setFeedback(nextAdded ? `${name} saved to wishlist.` : `${name} removed from wishlist.`);
+    setPopup({
+      variant: 'success',
+      title: 'Success',
+      description: nextAdded
+        ? `${name} has been added to your Wishlist.`
+        : `${name} has been removed from your Wishlist.`,
+      details: [
+        { label: 'Medicine', value: name },
+        { label: 'Wishlist Status', value: nextAdded ? 'Added' : 'Removed' },
+      ],
+      secondaryAction: { label: 'Continue Shopping' },
+      primaryAction: { label: 'View Wishlist', href: '/account/wishlist' },
+    });
   };
 
   const handleAddToCart = async (productId: string, name: string) => {
@@ -436,6 +452,18 @@ export function PharmacyCatalogClient({
     }
     emitCartUpdated(res.data.totalQuantity);
     setFeedback(`Added ${name} to your cart.`);
+    setPopup({
+      variant: 'thank-you',
+      title: 'Thank you!',
+      description: `${name} has been added to your shopping cart.`,
+      details: [
+        { label: 'Medicine', value: name },
+        { label: 'Quantity Added', value: '1', mono: true },
+        { label: 'Cart Total Items', value: `${res.data.totalQuantity}`, mono: true },
+      ],
+      secondaryAction: { label: 'Continue Shopping' },
+      primaryAction: { label: 'View Cart', href: '/cart' },
+    });
   };
 
   const facets = data?.facets ?? { categories: [], classifications: [], dosageForms: [] };
@@ -1057,6 +1085,17 @@ export function PharmacyCatalogClient({
           )}
         </section>
       </div>
+
+      <FeedbackPopupModal
+        open={Boolean(popup)}
+        variant={popup?.variant}
+        title={popup?.title ?? ''}
+        description={popup?.description ?? ''}
+        details={popup?.details}
+        primaryAction={popup?.primaryAction}
+        secondaryAction={popup?.secondaryAction}
+        onClose={() => setPopup(null)}
+      />
     </div>
   );
 }

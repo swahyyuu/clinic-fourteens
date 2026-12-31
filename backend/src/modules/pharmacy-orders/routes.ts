@@ -29,7 +29,9 @@ import {
   getWibClock,
   MAX_ACTIVE_DOCTOR_CHATS,
 } from '../public-seo/helpers.js';
+import { resolveRequestHostKind } from '../../security/host-guard.js';
 import {
+  buildCouponTermsList,
   calculateCartTotalsAndCoupon,
   formatDateOnly,
   normalizeCouponCode,
@@ -1589,6 +1591,100 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
 
       const payload = await buildCartPayload(ctx.userId);
       return reply.code(200).send(payload);
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // 5a. Active Public OTC Coupons & Terms (Item #37, shop.* host-gated)
+  // -------------------------------------------------------------------------
+  app.get(
+    '/api/public/coupons',
+    { config: { rateLimit: { max: 60, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      if (resolveRequestHostKind(req) !== 'shop') {
+        return sendUniformNotFound(reply);
+      }
+
+      const now = new Date();
+      const fmtWib = (value: string | Date | null): string | null => {
+        if (!value) return null;
+        const d = value instanceof Date ? value : new Date(value);
+        if (Number.isNaN(d.getTime())) return null;
+        return `${new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Jakarta',
+          day: '2-digit',
+          month: 'short',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+          hour12: false,
+        }).format(d)} WIB`;
+      };
+
+      const rows = await pool.query<{
+        code: string;
+        scope: string;
+        discount_type: 'PERCENTAGE' | 'FIXED_IDR';
+        discount_value: string;
+        max_discount_idr: string | null;
+        min_otc_spend_idr: string;
+        max_uses: number;
+        used_count: number;
+        per_user_limit: number;
+        starts_at: string | Date | null;
+        ends_at: string | Date | null;
+      }>(
+        `SELECT
+           code, scope, discount_type, discount_value::text,
+           max_discount_idr::text, min_otc_spend_idr::text,
+           max_uses, used_count, per_user_limit, starts_at, ends_at
+         FROM coupons
+         WHERE is_active = true
+           AND scope = 'OTC_ONLY'
+           AND (starts_at IS NULL OR starts_at <= $1::timestamptz)
+           AND (ends_at IS NULL OR ends_at >= $1::timestamptz)
+           AND used_count < max_uses
+         ORDER BY
+           CASE WHEN ends_at IS NULL THEN 1 ELSE 0 END ASC,
+           ends_at ASC,
+           code ASC`,
+        [now.toISOString()],
+      );
+
+      reply.header('Cache-Control', 'no-store');
+      return reply.code(200).send({
+        items: rows.rows.map((row) => {
+          const startsAtWib = fmtWib(row.starts_at);
+          const endsAtWib = fmtWib(row.ends_at);
+          const remainingCount = Math.max(0, row.max_uses - row.used_count);
+          return {
+            code: row.code,
+            scope: 'OTC_ONLY' as const,
+            discountType: row.discount_type,
+            discountValue: row.discount_value,
+            minOtcSpendIdr: row.min_otc_spend_idr,
+            maxDiscountIdr: row.max_discount_idr,
+            startsAt: row.starts_at ? new Date(row.starts_at).toISOString() : null,
+            endsAt: row.ends_at ? new Date(row.ends_at).toISOString() : null,
+            startsAtWib,
+            endsAtWib,
+            perUserLimit: row.per_user_limit,
+            usageLimit: row.max_uses,
+            remainingCount,
+            isAvailable: remainingCount > 0,
+            terms: buildCouponTermsList({
+              code: row.code,
+              discountType: row.discount_type,
+              discountValue: BigInt(row.discount_value),
+              minOtcSpendIdr: BigInt(row.min_otc_spend_idr),
+              maxDiscountIdr: row.max_discount_idr !== null ? BigInt(row.max_discount_idr) : null,
+              perUserLimit: row.per_user_limit,
+              startsAtWib,
+              endsAtWib,
+            }),
+          };
+        }),
+      });
     },
   );
 

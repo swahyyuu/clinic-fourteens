@@ -418,6 +418,28 @@ export interface CartResponse {
   hasStockWarning: boolean;
 }
 
+export interface PublicCouponItem {
+  code: string;
+  scope: 'OTC_ONLY';
+  discountType: 'PERCENTAGE' | 'FIXED_IDR';
+  discountValue: string;
+  minOtcSpendIdr: string;
+  maxDiscountIdr: string | null;
+  startsAt: string | null;
+  endsAt: string | null;
+  startsAtWib: string | null;
+  endsAtWib: string | null;
+  perUserLimit: number;
+  usageLimit: number;
+  remainingCount: number;
+  isAvailable: boolean;
+  terms: string[];
+}
+
+export interface PublicCouponsResponse {
+  items: PublicCouponItem[];
+}
+
 export function emitCartUpdated(totalQuantity: number): void {
   if (typeof window === 'undefined') return;
   window.dispatchEvent(

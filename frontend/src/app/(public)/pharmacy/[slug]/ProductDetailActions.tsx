@@ -13,6 +13,7 @@ import {
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
+import { FeedbackPopupModal, type FeedbackPopupModalProps } from '@/components/ui/FeedbackPopupModal';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import {
@@ -52,6 +53,7 @@ export function ProductDetailActions({
   const [submittingWish, setSubmittingWish] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [popup, setPopup] = useState<Omit<FeedbackPopupModalProps, 'open' | 'onClose'> | null>(null);
   const [quotaUsed, setQuotaUsed] = useState<number | null>(null);
   const [quotaRemaining, setQuotaRemaining] = useState<number | null>(null);
   const [quotaNextAvailableAt, setQuotaNextAvailableAt] = useState<string | null>(null);
@@ -116,8 +118,25 @@ export function ProductDetailActions({
       return;
     }
     wishlistTouchedRef.current = true;
-    setSaved(!saved);
-    setFeedback(saved ? `Removed ${productName} from your wishlist.` : `Saved ${productName} to your wishlist.`);
+    const nextSaved = !saved;
+    setSaved(nextSaved);
+    const msg = nextSaved
+      ? `Added ${productName} to your wishlist.`
+      : `Removed ${productName} from your wishlist.`;
+    setFeedback(msg);
+    setPopup({
+      variant: 'success',
+      title: 'Success',
+      description: nextSaved
+        ? `${productName} has been added to your Wishlist.`
+        : `${productName} has been removed from your Wishlist.`,
+      details: [
+        { label: 'Medicine', value: productName },
+        { label: 'Wishlist Status', value: nextSaved ? 'Added' : 'Removed' },
+      ],
+      secondaryAction: { label: 'Continue Shopping' },
+      primaryAction: { label: 'View Wishlist', href: '/account/wishlist' },
+    });
   };
 
   const handleAddToCart = async () => {
@@ -151,6 +170,18 @@ export function ProductDetailActions({
     }
     emitCartUpdated(res.data.totalQuantity);
     setFeedback(`Added ${quantity} × ${productName} to your cart.`);
+    setPopup({
+      variant: 'thank-you',
+      title: 'Thank you!',
+      description: `${productName} has been added to your shopping cart.`,
+      details: [
+        { label: 'Medicine', value: productName },
+        { label: 'Quantity Added', value: `${quantity}`, mono: true },
+        { label: 'Cart Total Items', value: `${res.data.totalQuantity}`, mono: true },
+      ],
+      secondaryAction: { label: 'Continue Shopping' },
+      primaryAction: { label: 'View Cart', href: '/cart' },
+    });
   };
 
   const inStock = availableStock > 0;
@@ -325,15 +356,26 @@ export function ProductDetailActions({
         >
           <span>{feedback}</span>
           <div className="flex items-center gap-3">
-            <Link href="/cart" className="font-semibold underline hover:text-cf-ink">
+            <Link href="/cart" className="font-semibold no-underline hover:text-cf-ink hover:no-underline">
               View Cart
             </Link>
-            <Link href="/account/wishlist" className="font-semibold underline hover:text-cf-ink">
+            <Link href="/account/wishlist" className="font-semibold no-underline hover:text-cf-ink hover:no-underline">
               Wishlist
             </Link>
           </div>
         </div>
       ) : null}
+
+      <FeedbackPopupModal
+        open={Boolean(popup)}
+        variant={popup?.variant}
+        title={popup?.title ?? ''}
+        description={popup?.description ?? ''}
+        details={popup?.details}
+        primaryAction={popup?.primaryAction}
+        secondaryAction={popup?.secondaryAction}
+        onClose={() => setPopup(null)}
+      />
     </div>
   );
 }

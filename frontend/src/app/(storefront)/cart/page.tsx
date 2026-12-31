@@ -4,6 +4,7 @@ import { formatIdr } from '@clinic-fourteens/shared';
 import {
   AlertTriangle,
   ChevronRight,
+  ExternalLink,
   Loader2,
   Minus,
   Pill,
@@ -15,7 +16,8 @@ import {
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
@@ -30,6 +32,7 @@ import { apiRequest, fetchCurrentUser } from '@/lib/auth-api';
 import { emitCartUpdated, type CartLineItem, type CartResponse } from '@/lib/pharmacy-api';
 
 export default function CartPage() {
+  const router = useRouter();
   const [authState, setAuthState] = useState<'checking' | 'guest' | 'authed'>('checking');
   const [cart, setCart] = useState<CartResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,6 +45,7 @@ export default function CartPage() {
 
   const [removeTarget, setRemoveTarget] = useState<CartLineItem | null>(null);
   const [clearCartOpen, setClearCartOpen] = useState(false);
+  const [proceedConfirmOpen, setProceedConfirmOpen] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
 
   const loadCart = useCallback(async () => {
@@ -67,6 +71,40 @@ export default function CartPage() {
   useEffect(() => {
     void loadCart();
   }, [loadCart]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const raw = new URLSearchParams(window.location.search).get('coupon');
+    if (!raw) return;
+    const cleaned = raw.replace(/[^A-Za-z0-9-]/g, '').toUpperCase().slice(0, 32);
+    if (cleaned.length >= 3) {
+      setCouponInput(cleaned);
+    }
+  }, []);
+
+  const checkoutImpactSummary = useMemo(() => {
+    if (!cart) return [];
+    const lines = [
+      `Items: ${cart.totalQuantity} unit(s) across ${cart.items.length} product line(s)`,
+      `Subtotal: ${formatIdr(cart.grandSubtotalIdr)}`,
+    ];
+    if (cart.appliedCoupon && BigInt(cart.couponDiscountIdr) > 0n) {
+      lines.push(
+        `Coupon (${cart.appliedCoupon.code}): -${formatIdr(cart.couponDiscountIdr)} (OTC only)`,
+      );
+    }
+    if (cart.items.some((item) => item.isObatKeras)) {
+      lines.push(
+        'Obat Keras reminder: Requires your verified E-Prescription and KYC before pickup or online checkout.',
+      );
+    }
+    if (cart.items.some((item) => item.isObatTerbatas)) {
+      lines.push(
+        'Obat Bebas Terbatas reminder: Weekly unit purchase limits apply per customer account.',
+      );
+    }
+    return lines;
+  }, [cart]);
 
   const handleUpdateQty = async (item: CartLineItem, nextQty: number) => {
     setValidationError(null);
@@ -443,6 +481,15 @@ export default function CartPage() {
                       <p className="mt-1.5 text-[11px] text-cf-muted">
                         Applies strictly to OTC medicines; zero discount on Obat Keras items.
                       </p>
+                      <Link
+                        href="/cart/coupons"
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="mt-2 inline-flex items-center gap-1 text-xs font-semibold text-cf-navy no-underline transition-colors duration-micro hover:text-cf-ink hover:no-underline"
+                      >
+                        <span>View Coupon Terms &amp; Conditions</span>
+                        <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Link>
                     </div>
 
                     <dl className="mt-4 space-y-2 text-sm">
@@ -487,13 +534,14 @@ export default function CartPage() {
                         <span>Proceed to Checkout</span>
                       </button>
                     ) : (
-                      <Link
-                        href="/checkout"
+                      <button
+                        type="button"
+                        onClick={() => setProceedConfirmOpen(true)}
                         className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
                       >
                         <ShoppingBag className="h-4 w-4" aria-hidden="true" />
                         <span>Proceed to Checkout</span>
-                      </Link>
+                      </button>
                     )}
                   </div>
                 </aside>
@@ -522,6 +570,21 @@ export default function CartPage() {
           loading={confirmBusy}
           onConfirm={() => void confirmClearCart()}
           onCancel={() => setClearCartOpen(false)}
+        />
+
+        <CrudConfirmModal
+          open={proceedConfirmOpen}
+          title="Proceed to Checkout?"
+          description="Confirm your cart summary below before continuing to delivery and payment selection."
+          mode="customer"
+          impactSummary={checkoutImpactSummary}
+          confirmLabel="Confirm & Continue"
+          cancelLabel="Cancel"
+          onConfirm={() => {
+            setProceedConfirmOpen(false);
+            router.push('/checkout');
+          }}
+          onCancel={() => setProceedConfirmOpen(false)}
         />
       </div>
     </StorefrontShell>
