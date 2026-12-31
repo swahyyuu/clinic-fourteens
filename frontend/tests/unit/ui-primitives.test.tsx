@@ -5,12 +5,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   AdminTableFilterExportPanel,
   canRoleExportTable,
-} from '@/components/ui/AdminTableFilterExportPanel';
+} from '../../../frontend-ops/src/components/ui/AdminTableFilterExportPanel';
 import {
   AuditFilterPresetBar,
   validateUtcDateRange,
   type AuditFilterState,
-} from '@/components/ui/AuditFilterPresetBar';
+} from '../../../frontend-ops/src/components/ui/AuditFilterPresetBar';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';

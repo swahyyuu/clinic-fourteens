@@ -1,5 +1,4 @@
 import type { Pool, PoolClient } from 'pg';
-import { getEnv } from '../config/env.js';
 import { pool } from '../db/client.js';
 import { getWibClock } from '../modules/public-seo/helpers.js';
 
@@ -767,8 +766,7 @@ export async function sweepBatchExpiryStatuses(now: Date = new Date()): Promise<
     const staffRes = await pool.query<{ id: string }>(
       `SELECT id FROM users WHERE role IN ('BASIC_ADMIN', 'ADMIN_MANAGER', 'DEVELOPER') AND status = 'ACTIVE'`,
     );
-    const adminPrefix = getEnv().ADMIN_ROUTE_PREFIX;
-    const targetUrl = `/${adminPrefix}/products?expiringSoon=true`;
+    const targetUrl = '/products?expiringSoon=true';
 
     for (const batch of flaggedRes.rows) {
       const expStr =
@@ -836,8 +834,7 @@ export async function sweepDoctorSipExpiryAlerts(now: Date = new Date()): Promis
     const staffRes = await pool.query<{ id: string }>(
       `SELECT id FROM users WHERE role IN ('ADMIN_MANAGER', 'DEVELOPER') AND status = 'ACTIVE'`,
     );
-    const adminPrefix = getEnv().ADMIN_ROUTE_PREFIX;
-    const staffTargetUrl = `/${adminPrefix}/staff?sipExpiringSoon=true`;
+    const staffTargetUrl = '/staff?sipExpiringSoon=true';
 
     for (const doc of flaggedRes.rows) {
       const expStr =

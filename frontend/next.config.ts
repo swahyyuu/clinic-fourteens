@@ -1,7 +1,6 @@
 import type { NextConfig } from 'next';
 
 const backendInternalUrl = process.env.BACKEND_INTERNAL_URL ?? 'http://localhost:4000';
-const adminRoutePrefix = process.env.ADMIN_ROUTE_PREFIX?.trim();
 
 const nextConfig: NextConfig = {
   reactStrictMode: true,
@@ -15,7 +14,7 @@ const nextConfig: NextConfig = {
     ];
   },
   async headers() {
-    const baseHeaders = [
+    return [
       {
         source: '/:path*',
         headers: [
@@ -48,14 +47,6 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        source: '/doctor/workspace/:path*',
-        headers: [
-          { key: 'Cache-Control', value: 'no-store, private' },
-          { key: 'Referrer-Policy', value: 'no-referrer' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-        ],
-      },
-      {
         source: '/account/appointments/:path*',
         headers: [
           { key: 'Cache-Control', value: 'no-store, private' },
@@ -79,26 +70,7 @@ const nextConfig: NextConfig = {
           { key: 'X-Content-Type-Options', value: 'nosniff' },
         ],
       },
-      {
-        source: '/doctor/workspace/notifications',
-        headers: [
-          { key: 'Cache-Control', value: 'no-store, private' },
-          { key: 'Referrer-Policy', value: 'no-referrer' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-        ],
-      },
     ];
-    if (adminRoutePrefix) {
-      baseHeaders.push({
-        source: `/${adminRoutePrefix}/:path*`,
-        headers: [
-          { key: 'Cache-Control', value: 'no-store, private' },
-          { key: 'Referrer-Policy', value: 'no-referrer' },
-          { key: 'X-Content-Type-Options', value: 'nosniff' },
-        ],
-      });
-    }
-    return baseHeaders;
   },
 };
 

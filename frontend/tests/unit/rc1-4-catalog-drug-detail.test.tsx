@@ -406,7 +406,7 @@ describe('Wave rc1-4 Specific Drug Page Components', () => {
     );
 
     const adminProdSrc = fs.readFileSync(
-      path.join(frontendRoot, 'src/app/[adminPrefix]/products/page.tsx'),
+      path.join(frontendRoot, '..', 'frontend-ops', 'src/app/(console)/products/page.tsx'),
       'utf8',
     );
     expect(adminProdSrc).toContain(

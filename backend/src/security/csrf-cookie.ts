@@ -1,16 +1,27 @@
 import crypto from 'node:crypto';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import type { UserRole } from '@clinic-fourteens/shared';
+import type { HostKind } from './host-guard.js';
 
 export const SESSION_COOKIE_NAME = 'cf_session';
+export const DOCTOR_SESSION_COOKIE_NAME = 'cf_doctor_session';
+export const OPS_SESSION_COOKIE_NAME = 'cf_ops_session';
 export const CSRF_COOKIE_NAME = 'cf_csrf';
 
-export function buildSessionCookieOptions(role: UserRole, isProduction: boolean) {
-  const isStaff = role === 'BASIC_ADMIN' || role === 'ADMIN_MANAGER' || role === 'DEVELOPER';
+export function getSessionCookieNameForHost(host: HostKind): string | null {
+  if (host === 'shop') return SESSION_COOKIE_NAME;
+  if (host === 'doctor') return DOCTOR_SESSION_COOKIE_NAME;
+  if (host === 'ops') return OPS_SESSION_COOKIE_NAME;
+  return null;
+}
+
+/**
+ * Strictly host-only cookies: NO Domain attribute is ever emitted.
+ */
+export function buildSessionCookieOptions(isProductionHttps: boolean) {
   return {
     httpOnly: true,
-    secure: isProduction,
-    sameSite: isStaff ? ('strict' as const) : ('lax' as const),
+    secure: isProductionHttps,
+    sameSite: 'lax' as const,
     path: '/',
   };
 }
@@ -19,11 +30,15 @@ export function generateCsrfToken(): string {
   return crypto.randomBytes(24).toString('base64url');
 }
 
-export function setCsrfCookie(reply: FastifyReply, token: string, isProduction: boolean): void {
+export function setCsrfCookie(
+  reply: FastifyReply,
+  token: string,
+  isProductionHttps: boolean,
+): void {
   reply.setCookie(CSRF_COOKIE_NAME, token, {
     httpOnly: false,
-    secure: isProduction,
-    sameSite: 'strict',
+    secure: isProductionHttps,
+    sameSite: 'lax',
     path: '/',
   });
 }

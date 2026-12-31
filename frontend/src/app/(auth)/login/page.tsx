@@ -46,7 +46,7 @@ function LoginForm() {
     let active = true;
     void fetchCurrentUser().then((user) => {
       if (!active || !user) return;
-      if (user.role === 'CUSTOMER' || user.role === 'DOCTOR') {
+      if (user.role === 'CUSTOMER') {
         router.replace(safeNext);
       } else {
         router.replace('/');
@@ -93,7 +93,7 @@ function LoginForm() {
   };
 
   const routeAfterLogin = (user: AuthUser) => {
-    if (user.role === 'CUSTOMER' || user.role === 'DOCTOR') {
+    if (user.role === 'CUSTOMER') {
       router.push(safeNext);
     } else {
       router.push('/');

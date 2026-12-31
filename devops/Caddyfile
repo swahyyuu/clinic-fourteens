@@ -1,0 +1,103 @@
+{
+	auto_https off
+	admin off
+}
+
+(proxy_headers) {
+	header_up Host {host}
+	header_up X-Forwarded-Host {host}
+	header_up X-Forwarded-Proto {scheme}
+	header_up -Forwarded
+}
+
+(stealth_404_api) {
+	header Referrer-Policy "no-referrer"
+	header Cache-Control "no-store, private"
+	header X-Content-Type-Options "nosniff"
+	header Content-Type "application/json"
+	respond `{"error":"NOT_FOUND","message":"Resource not found"}` 404
+}
+
+(stealth_404_page) {
+	header Referrer-Policy "no-referrer"
+	header Cache-Control "no-store, private"
+	header X-Content-Type-Options "nosniff"
+	header Content-Type "text/html; charset=utf-8"
+	respond `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>404: This page could not be found.</title></head><body style="font-family:system-ui,sans-serif;text-align:center;padding:4rem;color:#0F172A;background:#FBFBFB"><h1>404</h1><p>This page could not be found.</p></body></html>` 404
+}
+
+http://localhost {
+	redir http://shop.localhost{uri} 302
+}
+
+http://shop.localhost {
+	@blocked_api path /api/ops /api/ops/* /api/doctor /api/doctor/* /api/admin /api/admin/* /api/cf-ops-*
+	handle @blocked_api {
+		import stealth_404_api
+	}
+
+	@blocked_pages path /admin /admin/* /store-dashboard /store-dashboard/* /ops /ops/* /doctor/workspace /doctor/workspace/* /cf-ops-*
+	handle @blocked_pages {
+		import stealth_404_page
+	}
+
+	handle /api/* {
+		reverse_proxy cf-backend:4000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		reverse_proxy cf-frontend:3000 {
+			import proxy_headers
+		}
+	}
+}
+
+http://doctor.localhost {
+	@blocked_api path /api/ops /api/ops/* /api/admin /api/admin/* /api/cf-ops-*
+	handle @blocked_api {
+		import stealth_404_api
+	}
+
+	@blocked_pages path /cf-ops-* /admin /admin/* /store-dashboard /store-dashboard/* /ops /ops/*
+	handle @blocked_pages {
+		import stealth_404_page
+	}
+
+	handle /api/* {
+		reverse_proxy cf-backend:4000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		reverse_proxy cf-frontend-doctor:3001 {
+			import proxy_headers
+		}
+	}
+}
+
+http://ops.localhost {
+	@blocked_api path /api/doctor /api/doctor/* /api/admin /api/admin/* /api/cf-ops-*
+	handle @blocked_api {
+		import stealth_404_api
+	}
+
+	@blocked_pages path /cf-ops-* /doctor/workspace /doctor/workspace/*
+	handle @blocked_pages {
+		import stealth_404_page
+	}
+
+	handle /api/* {
+		reverse_proxy cf-backend:4000 {
+			import proxy_headers
+		}
+	}
+
+	handle {
+		reverse_proxy cf-frontend-ops:3002 {
+			import proxy_headers
+		}
+	}
+}

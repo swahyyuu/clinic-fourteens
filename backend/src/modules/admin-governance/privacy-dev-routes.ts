@@ -120,7 +120,7 @@ async function getActiveStepUpExpiresAt(sessionId: string): Promise<string | nul
 
 export async function adminPrivacyDevRoutes(app: FastifyInstance) {
   const env = getEnv();
-  const prefix = `/api/${env.ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
   const storage = createMediaStorageAdapter();
 
   // =========================================================================
@@ -296,7 +296,7 @@ export async function adminPrivacyDevRoutes(app: FastifyInstance) {
           [
             `PII Access Opened: ${reasonCode.replace(/_/g, ' ')}`,
             `${ctx.user.full_name} opened a 15-minute single-record PII review for ${maskPatientLabel(target.full_name)}.`,
-            `/${env.ADMIN_ROUTE_PREFIX}/pii-requests`,
+            '/pii-requests',
           ],
         );
 
@@ -399,7 +399,7 @@ export async function adminPrivacyDevRoutes(app: FastifyInstance) {
         targetLabel: `${maskPatientLabel(row.target_name)} (${maskEmail(row.target_email)})`,
         reasonCode: row.reason_code,
         nik,
-        faceImageUrl: `/api/${env.ADMIN_ROUTE_PREFIX}/pii-requests/${row.id}/face`,
+        faceImageUrl: `/api/ops/pii-requests/${row.id}/face`,
         boundAt: new Date(row.bound_at).toISOString(),
         boundAtWib: getWibClock(new Date(row.bound_at)).timestampLabel,
         faceRetentionUntil: new Date(row.face_retention_until).toISOString().slice(0, 10),
@@ -794,7 +794,7 @@ export async function adminPrivacyDevRoutes(app: FastifyInstance) {
             const attachmentBase = m.symptom_webp_key?.split('/').pop() ?? null;
             const attachmentUrl =
               attachmentBase && WEBP_FILENAME_RE.test(attachmentBase)
-                ? `/api/${env.ADMIN_ROUTE_PREFIX}/developer/chat-attachments/${targetId}/${attachmentBase}`
+                ? `/api/ops/developer/chat-attachments/${targetId}/${attachmentBase}`
                 : null;
             return {
               id: m.id,
@@ -869,7 +869,7 @@ export async function adminPrivacyDevRoutes(app: FastifyInstance) {
             targetUserId: pii.user_id,
             targetLabel: `${maskPatientLabel(pii.full_name)} (${maskEmail(pii.email)})`,
             nik,
-            faceImageUrl: `/api/${env.ADMIN_ROUTE_PREFIX}/developer/pii-face/${pii.user_id}`,
+            faceImageUrl: `/api/ops/developer/pii-face/${pii.user_id}`,
             boundAt: new Date(pii.bound_at).toISOString(),
             boundAtWib: getWibClock(new Date(pii.bound_at)).timestampLabel,
             faceRetentionUntil: new Date(pii.face_retention_until).toISOString().slice(0, 10),

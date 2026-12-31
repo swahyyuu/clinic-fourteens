@@ -1,6 +1,5 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import {
   sweepBatchExpiryStatuses,
@@ -75,7 +74,7 @@ const updateShipmentSchema = z
   .strict();
 
 export async function adminOpsRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   // -------------------------------------------------------------------------
   // FR-56 / FR-57 / FR-70: Overview & Live KPI Aggregates

@@ -1,7 +1,6 @@
 import { DISCOUNT_TYPES, DRUG_CLASSIFICATIONS } from '@clinic-fourteens/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import { getWibClock } from '../public-seo/helpers.js';
 import {
@@ -139,7 +138,7 @@ function normalizeTimestampInput(raw: string | null | undefined): string | null 
 }
 
 export async function adminMasterDataCouponsRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   // =========================================================================
   // FR-67: Five Independent Master Data Screens

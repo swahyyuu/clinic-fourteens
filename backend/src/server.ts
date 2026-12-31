@@ -8,7 +8,12 @@ import { MAX_MEDIA_BYTES } from '@clinic-fourteens/shared';
 import { getEnv } from './config/env.js';
 import { pool } from './db/client.js';
 import { LOG_REDACT_PATHS, sanitizeLogPayload } from './security/log-redactor.js';
-import { createStealthAdminHook } from './security/stealth-guard.js';
+import {
+  buildTrustProxyFn,
+  createHostGuardHook,
+  isAllowedOriginForHost,
+  resolveRequestHostKind,
+} from './security/host-guard.js';
 import { appointmentsRoutes } from './modules/appointments/routes.js';
 import { authIdentityRoutes } from './modules/auth-identity/routes.js';
 import { doctorWorkspaceRoutes } from './modules/doctor-workspace/routes.js';
@@ -38,9 +43,10 @@ export async function buildServer() {
           return {
             id: req.id,
             method: req.method,
-            url: String(sanitizeLogPayload({ url: req.url }).url ?? '')
-              .replace(/([?&]token=)[^&]+/gi, '$1[REDACTED]')
-              .replaceAll(env.ADMIN_ROUTE_PREFIX, '<ADMIN_ROUTE_PREFIX>'),
+            url: String(sanitizeLogPayload({ url: req.url }).url ?? '').replace(
+              /([?&]token=)[^&]+/gi,
+              '$1[REDACTED]',
+            ),
           };
         },
       },
@@ -51,7 +57,7 @@ export async function buildServer() {
         ? incoming
         : crypto.randomUUID();
     },
-    trustProxy: true,
+    trustProxy: buildTrustProxyFn(),
   });
 
   await app.register(helmet, {
@@ -60,8 +66,20 @@ export async function buildServer() {
   });
 
   await app.register(cors, {
-    origin: env.APP_BASE_URL,
-    credentials: true,
+    delegator: (req, callback) => {
+      const hostKind = resolveRequestHostKind(req);
+      const originHeader = req.headers.origin;
+      const allowed =
+        typeof originHeader === 'string' && originHeader.length > 0
+          ? isAllowedOriginForHost(originHeader, hostKind)
+          : false;
+      callback(null, {
+        origin: allowed ? originHeader : false,
+        credentials: true,
+        methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+        allowedHeaders: ['Content-Type', 'Accept', 'X-CSRF-Token', 'Idempotency-Key', 'X-Request-Id'],
+      });
+    },
   });
 
   await app.register(cookie, {
@@ -156,8 +174,8 @@ export async function buildServer() {
     });
   });
 
-  // Layer 3 Uniform 404 stealth guard for hidden admin API prefix
-  app.addHook('onRequest', createStealthAdminHook(env.ADMIN_ROUTE_PREFIX));
+  // Defense-in-depth host header gating, retired prefix 404s, and cross-host isolation
+  app.addHook('onRequest', createHostGuardHook());
 
   await app.register(publicSeoRoutes);
   await app.register(authIdentityRoutes);

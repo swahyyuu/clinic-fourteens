@@ -13,7 +13,6 @@ dotenv.config();
 
 const { Client } = pg;
 
-const ADMIN_PREFIX = process.env.ADMIN_ROUTE_PREFIX ?? 'test-admin-prefix-001';
 const MAILPIT_API_URL = (process.env.MAILPIT_API_URL ?? 'http://127.0.0.1:8125').replace(/\/+$/, '');
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
 
@@ -23,7 +22,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
   process.env.RX_SIGNING_PRIVATE_KEY_V1 = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   process.env.RX_SIGNING_PUBLIC_KEY_V1 = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = ADMIN_PREFIX;
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -114,8 +115,8 @@ describe('auth-identity API integration', () => {
   const runId = crypto.randomUUID().slice(0, 8);
   const createdEmails: string[] = [];
 
-  async function initCsrf() {
-    const res = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  async function initCsrf(host = 'shop.localhost') {
+    const res = await app.inject({ method: 'GET', url: '/api/auth/csrf', headers: { host } });
     expect(res.statusCode).toBe(200);
     const cookies = extractCookies(res.headers['set-cookie']);
     const token = cookies.get('cf_csrf') ?? (res.json() as { csrfToken: string }).csrfToken;
@@ -123,13 +124,20 @@ describe('auth-identity API integration', () => {
     return { cookies, csrfToken: token };
   }
 
-  async function loginAs(email: string, password: string, userAgent = 'ClinicTestBrowser/1.0', remoteAddress?: string) {
-    const { cookies, csrfToken } = await initCsrf();
+  async function loginAs(
+    email: string,
+    password: string,
+    userAgent = 'ClinicTestBrowser/1.0',
+    remoteAddress?: string,
+    host = 'shop.localhost',
+  ) {
+    const { cookies, csrfToken } = await initCsrf(host);
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
       remoteAddress,
       headers: {
+        host,
         cookie: cookieHeader(cookies),
         'x-csrf-token': csrfToken,
         'user-agent': userAgent,
@@ -711,7 +719,13 @@ describe('auth-identity API integration', () => {
   });
 
   it('enforces Doctor badge on /api/auth/me and stealth 404 on admin API prefix for guests/customers', async () => {
-    const doctorLogin = await loginAs('dr.andi@clinicfourteens.local', 'ClinicFourteens#2026');
+    const doctorLogin = await loginAs(
+      'dr.andi@clinicfourteens.local',
+      'ClinicFourteens#2026',
+      'ClinicTestBrowser/1.0',
+      undefined,
+      'doctor.localhost',
+    );
     expect(doctorLogin.res.statusCode).toBe(200);
     expect(doctorLogin.res.json().user.role).toBe('DOCTOR');
     expect(doctorLogin.res.json().user.doctorBadge).toBe(true);
@@ -720,35 +734,48 @@ describe('auth-identity API integration', () => {
     expect(customerLogin.res.statusCode).toBe(200);
     expect(customerLogin.res.json().user.doctorBadge).toBe(false);
 
-    // Unauthenticated and CUSTOMER probes to hidden admin endpoint -> uniform 404
-    const guestProbe = await app.inject({ method: 'GET', url: `/api/${ADMIN_PREFIX}/session` });
+    // Unauthenticated and CUSTOMER probes to /api/ops/session -> uniform 404
+    const guestProbe = await app.inject({
+      method: 'GET',
+      url: '/api/ops/session',
+      headers: { host: 'ops.localhost' },
+    });
     expect(guestProbe.statusCode).toBe(404);
     expect(guestProbe.headers['referrer-policy']).toBe('no-referrer');
 
     const custProbe = await app.inject({
       method: 'GET',
-      url: `/api/${ADMIN_PREFIX}/session`,
-      headers: { cookie: cookieHeader(customerLogin.cookies) },
+      url: '/api/ops/session',
+      headers: { host: 'ops.localhost', cookie: cookieHeader(customerLogin.cookies) },
     });
     expect(custProbe.statusCode).toBe(404);
 
-    // Staff roles get their real verified role & SameSite=Strict cookie
+    // Staff roles get their real verified role & host-only HttpOnly SameSite=Lax cf_ops_session cookie
     const staffExpectations = [
       ['admin@clinicfourteens.local', 'BASIC_ADMIN'],
       ['manager@clinicfourteens.local', 'ADMIN_MANAGER'],
       ['dev@clinicfourteens.local', 'DEVELOPER'],
     ] as const;
     for (const [email, expectedRole] of staffExpectations) {
-      const staff = await loginAs(email, 'ClinicFourteens#2026');
+      const staff = await loginAs(
+        email,
+        'ClinicFourteens#2026',
+        'ClinicTestBrowser/1.0',
+        undefined,
+        'ops.localhost',
+      );
       expect(staff.res.statusCode).toBe(200);
       const setCookies = staff.res.headers['set-cookie'];
       const joined = Array.isArray(setCookies) ? setCookies.join('; ') : String(setCookies ?? '');
-      expect(joined).toContain('SameSite=Strict');
+      expect(joined).toContain('cf_ops_session=');
+      expect(joined).toContain('SameSite=Lax');
+      expect(joined).toContain('HttpOnly');
+      expect(joined).not.toMatch(/Domain=/i);
 
       const sessionRes = await app.inject({
         method: 'GET',
-        url: `/api/${ADMIN_PREFIX}/session`,
-        headers: { cookie: cookieHeader(staff.cookies) },
+        url: '/api/ops/session',
+        headers: { host: 'ops.localhost', cookie: cookieHeader(staff.cookies) },
       });
       expect(sessionRes.statusCode).toBe(200);
       expect(sessionRes.json().role).toBe(expectedRole);

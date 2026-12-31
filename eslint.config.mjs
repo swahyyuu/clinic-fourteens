@@ -19,6 +19,8 @@ export default tseslint.config(
       '**/test-results/**',
       '**/next-env.d.ts',
       'frontend/public/pdfjs/**',
+      'frontend-doctor/public/pdfjs/**',
+      'frontend-ops/public/pdfjs/**',
       '**/*.config.mjs',
       '**/*.config.ts',
     ],

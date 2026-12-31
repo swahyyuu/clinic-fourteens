@@ -8,10 +8,17 @@ import {
   buildSessionCookieOptions,
   CSRF_COOKIE_NAME,
   generateCsrfToken,
-  SESSION_COOKIE_NAME,
+  getSessionCookieNameForHost,
   setCsrfCookie,
   verifyCsrfDoubleSubmit,
 } from '../../security/csrf-cookie.js';
+import {
+  getOriginForHost,
+  isAllowedOriginForHost,
+  isRoleAllowedOnHost,
+  resolveRequestHostKind,
+  type HostKind,
+} from '../../security/host-guard.js';
 import { hashPassword } from '../../security/password.js';
 import { getWibClock } from '../public-seo/helpers.js';
 
@@ -40,9 +47,11 @@ export function isStaffRole(role: UserRole): boolean {
  * Enable Secure flag on HTTPS production origins. Local HTTP Docker tests stay functional
  * while HTTPS production deployments strictly enforce Secure session and CSRF cookies.
  */
-export function useSecureCookies(): boolean {
+export function useSecureCookies(host: HostKind = 'shop'): boolean {
   const env = getEnv();
-  return env.NODE_ENV === 'production' && env.APP_BASE_URL.startsWith('https://');
+  if (env.NODE_ENV !== 'production') return false;
+  const origin = host === 'unknown' ? env.SHOP_ORIGIN : getOriginForHost(host);
+  return origin.startsWith('https://');
 }
 
 export function setNoStoreHeaders(reply: FastifyReply): void {
@@ -126,28 +135,17 @@ export function ensureCsrfCookie(req: FastifyRequest, reply: FastifyReply): stri
     return existing;
   }
   const token = generateCsrfToken();
-  setCsrfCookie(reply, token, useSecureCookies());
+  const host = resolveRequestHostKind(req);
+  setCsrfCookie(reply, token, useSecureCookies(host));
   return token;
 }
 
 export function verifyRequestOriginAndCsrf(req: FastifyRequest): boolean {
+  const host = resolveRequestHostKind(req);
+  if (host === 'unknown') return false;
   const originHeader = req.headers.origin;
   if (typeof originHeader === 'string' && originHeader.length > 0) {
-    try {
-      const env = getEnv();
-      const expected = new URL(env.APP_BASE_URL);
-      const incoming = new URL(originHeader);
-      const isExactMatch = incoming.origin === expected.origin;
-      const isLocalLoopbackAlias =
-        env.NODE_ENV !== 'production' &&
-        incoming.protocol === expected.protocol &&
-        incoming.port === expected.port &&
-        (expected.hostname === 'localhost' || expected.hostname === '127.0.0.1') &&
-        (incoming.hostname === 'localhost' || incoming.hostname === '127.0.0.1');
-      if (!isExactMatch && !isLocalLoopbackAlias) return false;
-    } catch {
-      return false;
-    }
+    if (!isAllowedOriginForHost(originHeader, host)) return false;
   }
   return verifyCsrfDoubleSubmit(req);
 }
@@ -222,9 +220,15 @@ export async function createSessionForUser(params: {
     [params.userId, tokenHash, deviceLabel, maskedIp, expiresAt.toISOString()],
   );
 
-  const secure = useSecureCookies();
-  const baseCookie = buildSessionCookieOptions(params.role, secure);
-  params.reply.setCookie(SESSION_COOKIE_NAME, rawToken, {
+  const host = resolveRequestHostKind(params.req);
+  const cookieName = getSessionCookieNameForHost(host);
+  if (!cookieName || !isRoleAllowedOnHost(params.role, host)) {
+    throw new Error('HOST_ROLE_MISMATCH: Role is not permitted on this host');
+  }
+
+  const secure = useSecureCookies(host);
+  const baseCookie = buildSessionCookieOptions(secure);
+  params.reply.setCookie(cookieName, rawToken, {
     ...baseCookie,
     maxAge: Math.floor(ttlMs / 1000),
   });
@@ -235,14 +239,22 @@ export async function createSessionForUser(params: {
   return { sessionId: inserted.rows[0]!.id, csrfToken };
 }
 
-export function clearAuthCookies(reply: FastifyReply): void {
-  const secure = useSecureCookies();
-  reply.clearCookie(SESSION_COOKIE_NAME, { path: '/', httpOnly: true, secure });
-  reply.clearCookie(CSRF_COOKIE_NAME, { path: '/', httpOnly: false, secure });
+export function clearAuthCookies(reply: FastifyReply, req?: FastifyRequest): void {
+  const host = req ? resolveRequestHostKind(req) : 'shop';
+  const secure = useSecureCookies(host);
+  const cookieName = getSessionCookieNameForHost(host);
+  if (cookieName) {
+    reply.clearCookie(cookieName, { path: '/', httpOnly: true, secure, sameSite: 'lax' });
+  }
+  reply.clearCookie(CSRF_COOKIE_NAME, { path: '/', httpOnly: false, secure, sameSite: 'lax' });
 }
 
 export async function loadSessionContext(req: FastifyRequest): Promise<AuthenticatedContext | null> {
-  const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
+  const host = resolveRequestHostKind(req);
+  const cookieName = getSessionCookieNameForHost(host);
+  if (!cookieName) return null;
+
+  const rawToken = req.cookies?.[cookieName];
   if (typeof rawToken !== 'string' || rawToken.length < 20) return null;
 
   const tokenHash = hashSessionToken(rawToken);
@@ -265,6 +277,9 @@ export async function loadSessionContext(req: FastifyRequest): Promise<Authentic
 
   const row = res.rows[0];
   if (!row || row.revoked_at !== null || row.status !== 'ACTIVE') return null;
+
+  // Enforce strict role-to-subdomain parity even if a cookie is manually replayed
+  if (!isRoleAllowedOnHost(row.role, host)) return null;
 
   const nowMs = Date.now();
   if (new Date(row.session_expires_at).getTime() <= nowMs) return null;

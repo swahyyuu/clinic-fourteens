@@ -20,7 +20,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
     .export({ type: 'spki', format: 'pem' })
     .toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = 'test-admin-prefix-001';
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -54,16 +56,16 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
-async function loginUser(app: FastifyInstance, email: string) {
+async function loginUser(app: FastifyInstance, email: string, host = 'shop.localhost') {
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
   const loginRes = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -79,6 +81,24 @@ function addDaysIso(days: number): string {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+
+function testInject(app: FastifyInstance, opts: Parameters<FastifyInstance["inject"]>[0]) {
+  if (typeof opts === "string") return app.inject(opts);
+  const url = opts.url ?? "";
+  const headers = { ...(opts.headers ?? {}) } as Record<string, string | undefined>;
+  if (!headers.host) {
+    const cookieStr = String(headers.cookie ?? "");
+    if (url.startsWith("/api/ops") || cookieStr.includes("cf_ops_session=")) {
+      headers.host = "ops.localhost";
+    } else if (url.startsWith("/api/doctor/") || cookieStr.includes("cf_doctor_session=")) {
+      headers.host = "doctor.localhost";
+    } else {
+      headers.host = "shop.localhost";
+    }
+  }
+  return app.inject({ ...opts, headers });
 }
 
 describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurrency, Privacy Wall, Audits)', () => {
@@ -131,15 +151,15 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     app = await buildServer();
     await app.ready();
 
-    adminPrefix = process.env.ADMIN_ROUTE_PREFIX ?? 'test-admin-prefix-001';
+    adminPrefix = 'ops';
     const connStr = process.env.DATABASE_ADMIN_URL ?? process.env.DATABASE_URL;
     db = new Client({ connectionString: connStr });
     await db.connect();
 
-    customer = await loginUser(app, 'budi.santoso@clinicfourteens.local');
-    doctor = await loginUser(app, 'dr.andi@clinicfourteens.local');
-    basicAdmin = await loginUser(app, 'admin@clinicfourteens.local');
-    manager = await loginUser(app, 'manager@clinicfourteens.local');
+    customer = await loginUser(app, 'budi.santoso@clinicfourteens.local', 'shop.localhost');
+    doctor = await loginUser(app, 'dr.andi@clinicfourteens.local', 'doctor.localhost');
+    basicAdmin = await loginUser(app, 'admin@clinicfourteens.local', 'ops.localhost');
+    manager = await loginUser(app, 'manager@clinicfourteens.local', 'ops.localhost');
 
     // Look up seeded products
     const otcRes = await db.query<{ id: string }>(
@@ -440,19 +460,19 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     ];
 
     for (const url of routes) {
-      const guestRes = await app.inject({ method: 'GET', url });
+      const guestRes = await testInject(app, { method: 'GET', url });
       expect(guestRes.statusCode, `guest ${url}`).toBe(404);
       expect(guestRes.headers['cache-control']).toContain('no-store');
       expect(guestRes.headers['referrer-policy']).toBe('no-referrer');
 
-      const custRes = await app.inject({
+      const custRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(customer.cookies) },
       });
       expect(custRes.statusCode, `customer ${url}`).toBe(404);
 
-      const docRes = await app.inject({
+      const docRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(doctor.cookies) },
@@ -462,7 +482,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
   });
 
   it('returns role-scoped overview KPIs, alert dots, and categorized notifications (BASIC_ADMIN vs ADMIN_MANAGER)', async () => {
-    const basicOverview = await app.inject({
+    const basicOverview = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/overview`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -478,7 +498,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(basicBody.quickAlerts.openReconciliationAlerts).toBeUndefined();
     expect(basicBody.quickAlerts.expiringBatches90d).toBeGreaterThanOrEqual(1);
 
-    const mgrOverview = await app.inject({
+    const mgrOverview = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/overview`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -488,7 +508,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(mgrBody.quickAlerts.openReconciliationAlerts).toBeGreaterThanOrEqual(1);
 
     // BASIC_ADMIN notification categories are strictly capped to 6
-    const basicNotif = await app.inject({
+    const basicNotif = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/notifications`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -509,7 +529,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(basicNotifJson.sidebarAlertDots).toBeDefined();
 
     // BASIC_ADMIN requesting Manager-only category gets 403
-    const deniedCat = await app.inject({
+    const deniedCat = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/notifications?category=Approvals`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -517,7 +537,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(deniedCat.statusCode).toBe(403);
 
     // ADMIN_MANAGER sees all 9 categories
-    const mgrNotif = await app.inject({
+    const mgrNotif = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/notifications`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -530,7 +550,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(mgrNotifJson.categories).toContain('PII & Audit');
 
     // Mark read works
-    const readRes = await app.inject({
+    const readRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/notifications/read`,
       headers: {
@@ -543,7 +563,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
   });
 
   it('progresses paid orders forward, logs orders_audit, notifies customer, and blocks reverts/refunds with 409', async () => {
-    const packRes = await app.inject({
+    const packRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: {
@@ -556,7 +576,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect((packRes.json() as { order: { status: string } }).order.status).toBe('PACKING');
 
     // Revert back to PAID_PROCESSING blocked 409
-    const revertRes = await app.inject({
+    const revertRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: {
@@ -568,7 +588,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(revertRes.statusCode).toBe(409);
 
     // Attempted paid cancel blocked 409/400 (not allowed)
-    const cancelRes = await app.inject({
+    const cancelRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: {
@@ -580,7 +600,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect([400, 409, 422]).toContain(cancelRes.statusCode);
 
     // SHIPPED requires courierCode and trackingNumber
-    const missingTrack = await app.inject({
+    const missingTrack = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: {
@@ -591,7 +611,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     });
     expect(missingTrack.statusCode).toBe(422);
 
-    const shipRes = await app.inject({
+    const shipRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: {
@@ -603,7 +623,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(shipRes.statusCode).toBe(200);
 
     // Verify detail hides raw KTP NIK / chat
-    const detailRes = await app.inject({
+    const detailRes = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/orders/${orderId}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -626,14 +646,14 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     const validQr = buildPickupQrPayload(redeemRxId, redeemPickupRef, process.env.HMAC_PEPPER_KEY!);
     const tamperedQr = `${validQr.slice(0, -4)}dead`;
 
-    const badLookup = await app.inject({
+    const badLookup = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/pickup-slips/lookup?q=${encodeURIComponent(tamperedQr)}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
     });
     expect([404, 422]).toContain(badLookup.statusCode);
 
-    const goodLookup = await app.inject({
+    const goodLookup = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/pickup-slips/lookup?q=${encodeURIComponent(validQr)}`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -652,7 +672,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
 
     // Concurrent counter redemption race -> strictly 1 succeeds, 1 gets 409 Already Redeemed
     const [r1, r2] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/${adminPrefix}/pickup-slips/${redeemRxId}/redeem`,
         headers: {
@@ -661,7 +681,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
         },
         payload: { handoverNote: 'Handed over at Counter 1' },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: `/api/${adminPrefix}/pickup-slips/${redeemRxId}/redeem`,
         headers: {
@@ -688,7 +708,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(b2After.reserved_quantity).toBe(1);
 
     // BASIC_ADMIN forbidden from voiding pickup slip
-    const basicVoid = await app.inject({
+    const basicVoid = await testInject(app, {
       method: 'POST',
       url: `/api/${adminPrefix}/pickup-slips/${voidRxId}/void`,
       headers: {
@@ -700,7 +720,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(basicVoid.statusCode).toBe(403);
 
     // ADMIN_MANAGER voids slip -> restores exact FEFO reserved_quantity (b1: 2->0, b2: 1->0)
-    const mgrVoid = await app.inject({
+    const mgrVoid = await testInject(app, {
       method: 'POST',
       url: `/api/${adminPrefix}/pickup-slips/${voidRxId}/void`,
       headers: {
@@ -736,7 +756,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
   });
 
   it('updates courier config and marks shipment Delivered (flipping order to DELIVERED + couriers_audit)', async () => {
-    const cfgRes = await app.inject({
+    const cfgRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/couriers/${courierRegId}`,
       headers: {
@@ -747,7 +767,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     });
     expect(cfgRes.statusCode).toBe(200);
 
-    const shipRes = await app.inject({
+    const shipRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/couriers/shipments/${deliveryOrderId}`,
       headers: {
@@ -772,7 +792,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
 
   it('enforces strict metadata-only privacy wall on clinical-ops/chats for BASIC_ADMIN and ADMIN_MANAGER and supports appointment check-in', async () => {
     for (const actor of [basicAdmin, manager]) {
-      const chatsRes = await app.inject({
+      const chatsRes = await testInject(app, {
         method: 'GET',
         url: `/api/${adminPrefix}/clinical-ops/chats`,
         headers: { cookie: cookieHeader(actor.cookies) },
@@ -788,7 +808,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
       expect(raw).not.toContain('secret-rash-photo.webp');
     }
 
-    const checkIn = await app.inject({
+    const checkIn = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/clinical-ops/appointments/${appointmentId}`,
       headers: {
@@ -799,7 +819,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     });
     expect(checkIn.statusCode).toBe(200);
 
-    const complete = await app.inject({
+    const complete = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/clinical-ops/appointments/${appointmentId}`,
       headers: {
@@ -812,7 +832,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
   });
 
   it('manages support tickets ops with hidden internal notes, UU PDP 72h SLA, and support_tickets_audit', async () => {
-    const listRes = await app.inject({
+    const listRes = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/tickets`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -826,7 +846,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(uupdpItem!.slaDueAt).toBeTruthy();
 
     // Staff internal note
-    const noteRes = await app.inject({
+    const noteRes = await testInject(app, {
       method: 'POST',
       url: `/api/${adminPrefix}/tickets/${ticketId}/replies`,
       headers: {
@@ -838,7 +858,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(noteRes.statusCode).toBe(201);
 
     // Customer must NOT see internal note
-    const custDetail = await app.inject({
+    const custDetail = await testInject(app, {
       method: 'GET',
       url: `/api/tickets/${ticketId}`,
       headers: { cookie: cookieHeader(customer.cookies) },
@@ -847,7 +867,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     expect(custDetail.body).not.toContain('INTERNAL_STAFF_CHECK_DO_NOT_SHOW_CUSTOMER');
 
     // Update status + priority writes support_tickets_audit
-    const patchRes = await app.inject({
+    const patchRes = await testInject(app, {
       method: 'PATCH',
       url: `/api/${adminPrefix}/tickets/${ticketId}`,
       headers: {
@@ -866,14 +886,14 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
   });
 
   it('restricts payment reconciliation alerts to ADMIN_MANAGER/DEVELOPER and logs orders_audit on resolution', async () => {
-    const basicGet = await app.inject({
+    const basicGet = await testInject(app, {
       method: 'GET',
       url: `/api/${adminPrefix}/reconciliation-alerts`,
       headers: { cookie: cookieHeader(basicAdmin.cookies) },
     });
     expect(basicGet.statusCode).toBe(403);
 
-    const basicResolve = await app.inject({
+    const basicResolve = await testInject(app, {
       method: 'POST',
       url: `/api/${adminPrefix}/reconciliation-alerts/${reconAlertId}/resolve`,
       headers: {
@@ -884,7 +904,7 @@ describe('Wave 1.9 Admin Core Ops Integration (RBAC, Stealth 404, Pickup Concurr
     });
     expect(basicResolve.statusCode).toBe(403);
 
-    const mgrResolve = await app.inject({
+    const mgrResolve = await testInject(app, {
       method: 'POST',
       url: `/api/${adminPrefix}/reconciliation-alerts/${reconAlertId}/resolve`,
       headers: {

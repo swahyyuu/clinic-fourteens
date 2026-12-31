@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, devices } from '@playwright/test';
 
-// Load repo-root .env in memory without logging values so ADMIN_ROUTE_PREFIX stays private.
+// Load repo-root .env in memory without logging values.
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootEnvPath = path.resolve(__dirname, '../.env');
 if (existsSync(rootEnvPath)) {
@@ -18,7 +18,7 @@ if (existsSync(rootEnvPath)) {
   }
 }
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:3000';
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? 'http://shop.localhost';
 
 export default defineConfig({
   testDir: './tests/e2e',

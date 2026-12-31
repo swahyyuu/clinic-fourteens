@@ -13,7 +13,6 @@ dotenv.config();
 const { Client } = pg;
 
 const BANNED_COPY_RE = /\b(sandbox|mock|fake)\b/i;
-const ADMIN_PREFIX = process.env.ADMIN_ROUTE_PREFIX ?? 'test-admin-prefix-001';
 
 // Ensure required test secrets exist for buildServer() when running outside Docker
 if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY_V1) {
@@ -21,7 +20,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
   process.env.RX_SIGNING_PRIVATE_KEY_V1 = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   process.env.RX_SIGNING_PUBLIC_KEY_V1 = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = ADMIN_PREFIX;
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -127,7 +128,8 @@ describe('public-seo API integration', () => {
     expect(res.statusCode).toBe(200);
     const bodyText = res.body;
     expect(BANNED_COPY_RE.test(bodyText)).toBe(false);
-    expect(bodyText).not.toContain(ADMIN_PREFIX);
+    expect(bodyText).not.toContain('/api/ops');
+    expect(bodyText).not.toContain('/doctor/workspace');
     expect(bodyText).not.toContain('strPdfMediaKey');
     expect(bodyText).not.toContain('sipPdfMediaKey');
     expect(bodyText).not.toContain('draft-antibiotic-stewardship-guide');
@@ -294,10 +296,11 @@ describe('public-seo API integration', () => {
     expect(traversal.statusCode).toBe(404);
   });
 
-  it('GET /api/public/sitemap-data emits published slugs only and omits ADMIN_ROUTE_PREFIX', async () => {
+  it('GET /api/public/sitemap-data emits published slugs only and omits ops/doctor workspace paths', async () => {
     const res = await app.inject({ method: 'GET', url: '/api/public/sitemap-data' });
     expect(res.statusCode).toBe(200);
-    expect(res.body).not.toContain(ADMIN_PREFIX);
+    expect(res.body).not.toContain('/api/ops');
+    expect(res.body).not.toContain('/doctor/workspace');
     const articleSlugs = res.json().articles.map((a: { slug: string }) => a.slug);
     expect(articleSlugs).toContain('how-to-verify-bpom-nie');
     expect(articleSlugs).not.toContain('draft-antibiotic-stewardship-guide');

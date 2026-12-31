@@ -203,7 +203,17 @@ export async function fetchServerPublicJson<T>(
   options?: { cookieHeader?: string },
 ): Promise<{ ok: true; data: T } | { ok: false; status: number }> {
   try {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const forwardedHost = (() => {
+      try {
+        return new URL(getPublicSiteOrigin()).host;
+      } catch {
+        return 'shop.localhost';
+      }
+    })();
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+      'x-forwarded-host': forwardedHost,
+    };
     if (options?.cookieHeader) {
       headers.cookie = options.cookieHeader;
     }
@@ -234,5 +244,8 @@ export function formatWibDate(iso: string | null): string {
 }
 
 export function getPublicSiteOrigin(): string {
-  return (process.env.APP_BASE_URL ?? 'http://localhost:3000').replace(/\/+$/, '');
+  return (process.env.SHOP_ORIGIN ?? process.env.APP_BASE_URL ?? 'http://shop.localhost').replace(
+    /\/+$/,
+    '',
+  );
 }
