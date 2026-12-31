@@ -162,9 +162,9 @@ describe('Wave rc1-4 Pharmacy Catalog UI', () => {
     const sliders = container.querySelectorAll('input[type="range"], [role="slider"]');
     expect(sliders.length).toBe(2);
 
-    // Swipeable category tabs with arrow buttons
-    expect(container.querySelector('button[aria-label="Scroll categories left"]')).not.toBeNull();
-    expect(container.querySelector('button[aria-label="Scroll categories right"]')).not.toBeNull();
+    // Conditional swipeable category tab arrows are hidden when tabs fit cleanly (jsdom 0 width)
+    expect(container.querySelector('button[aria-label="Scroll categories left"]')).toBeNull();
+    expect(container.querySelector('button[aria-label="Scroll categories right"]')).toBeNull();
 
     // Staging check: changing min/max & in-stock does NOT fetch /api/public/pharmacy yet
     fetchMock.mockClear();
@@ -399,9 +399,9 @@ describe('Wave rc1-4 Specific Drug Page Components', () => {
       'utf8',
     );
     expect(detailSrc).toContain('Clinical &amp; Handling Ways');
-    expect(detailSrc).toContain('grid-cols-1 gap-8 md:grid-cols-2');
-    expect(detailSrc).toContain('Product Review');
-    expect(detailSrc.indexOf('product-review-heading')).toBeLessThan(
+    expect(detailSrc).toContain('grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2');
+    expect(detailSrc).toContain('<ProductReviewsSection');
+    expect(detailSrc.indexOf('<ProductReviewsSection')).toBeLessThan(
       detailSrc.indexOf('<RelatedHealthArticlesSection'),
     );
 

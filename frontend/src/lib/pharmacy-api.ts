@@ -306,10 +306,12 @@ export interface PharmacyProductDetail {
   bpomIssueDate: string;
   bpomValidUntil: string;
   cpobCertRef: string;
+  earliestExpiryDate?: string | null;
+  earliestExpiryLabel?: string;
   earliestBatch: {
-    batchLotCode: string;
     manufactureDate: string;
-    expiryDate: string;
+    expiryDate: string | null;
+    expiryLabel?: string;
     availableQuantity: number;
   } | null;
   activeIngredients: string;

@@ -14,7 +14,7 @@ export class ProductDetailPage {
     await bpomTab.click();
     await expect(this.page.getByText(/BPOM NIE \(15-Char\)/i)).toBeVisible();
     await expect(this.page.getByText(/Manufacturer & CPOB/i)).toBeVisible();
-    await expect(this.page.getByText(/Earliest Active Unexpired Batch/i)).toBeVisible();
+    await expect(this.page.getByText(/Expiry:\s*(?:[A-Z][a-z]{2} \d{4}|unavailable)/i)).toBeVisible();
 
     const clinicalHeading = this.page.getByRole('heading', { name: 'Clinical & Handling Ways' });
     await clinicalHeading.scrollIntoViewIfNeeded();

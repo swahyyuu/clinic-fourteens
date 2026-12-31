@@ -38,6 +38,7 @@ import {
   SkeletonCardGrid,
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
+import { useHorizontalScrollArrows } from '@/hooks/useHorizontalScrollArrows';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import {
   emitCartUpdated,
@@ -362,10 +363,6 @@ export function PharmacyCatalogClient({
     dragStateRef.current.active = false;
   };
 
-  const scrollTabsBy = (delta: number) => {
-    tabsScrollRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
-  };
-
   const handleQuickCategoryClick = (nextCat: string) => {
     if (dragStateRef.current.moved) {
       dragStateRef.current.moved = false;
@@ -449,6 +446,12 @@ export function PharmacyCatalogClient({
     !category && appliedFacets.classification.length === 1 && appliedFacets.classification[0] === 'OBAT_BEBAS';
   const isObatKerasQuickActive =
     !category && appliedFacets.classification.length === 1 && appliedFacets.classification[0] === 'OBAT_KERAS';
+
+  const {
+    canScrollLeft: canScrollTabsLeft,
+    canScrollRight: canScrollTabsRight,
+    scrollBy: scrollTabsBy,
+  } = useHorizontalScrollArrows(tabsScrollRef, facets.categories.length);
 
   const pageNumbers = useMemo(() => {
     const pages: number[] = [];
@@ -539,16 +542,18 @@ export function PharmacyCatalogClient({
         </div>
       </div>
 
-      {/* Swipeable + Arrow-Scrollable Quick Category Tabs */}
+      {/* Swipeable + Conditional Arrow-Scrollable Quick Category Tabs */}
       <div className="mt-4 flex items-center gap-2">
-        <button
-          type="button"
-          aria-label="Scroll categories left"
-          onClick={() => scrollTabsBy(-220)}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-cf-surface text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/70"
-        >
-          <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {canScrollTabsLeft ? (
+          <button
+            type="button"
+            aria-label="Scroll categories left"
+            onClick={() => scrollTabsBy(-220)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-cf-surface text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/70"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
 
         <div
           ref={tabsScrollRef}
@@ -625,14 +630,16 @@ export function PharmacyCatalogClient({
           </button>
         </div>
 
-        <button
-          type="button"
-          aria-label="Scroll categories right"
-          onClick={() => scrollTabsBy(220)}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-cf-surface text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/70"
-        >
-          <ChevronRight className="h-4 w-4" aria-hidden="true" />
-        </button>
+        {canScrollTabsRight ? (
+          <button
+            type="button"
+            aria-label="Scroll categories right"
+            onClick={() => scrollTabsBy(220)}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-cf-border-strong bg-cf-surface text-cf-navy transition-colors duration-micro hover:bg-cf-cyan/70"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden="true" />
+          </button>
+        ) : null}
       </div>
 
       {validationError ? <ValidationErrorBanner className="mt-4" message={validationError} /> : null}
@@ -874,10 +881,10 @@ export function PharmacyCatalogClient({
                   const isBusy = busyProductId === item.id;
                   const stockOk = item.stockAvailable ?? item.inStock;
                   return (
-                    <ScrollReveal3D key={item.id} index={idx}>
-                      <article className="cf-card-interactive flex h-full flex-col overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card hover:border-cf-border-strong hover:shadow-nav">
-                        {/* Clean breathable image zone — NO classification or BPOM badges floating over image */}
-                        <div className="relative flex h-48 items-center justify-center bg-gradient-to-br from-cf-cyan/55 to-white p-6">
+                    <ScrollReveal3D key={item.id} index={idx} className="h-full">
+                      <article className="cf-card-interactive flex h-full flex-col justify-between overflow-hidden rounded-lg border border-cf-border bg-cf-surface shadow-card hover:border-cf-border-strong hover:shadow-nav">
+                        {/* Clean breathable fixed aspect-ratio image zone */}
+                        <div className="relative flex aspect-[4/3] w-full shrink-0 items-center justify-center bg-gradient-to-br from-cf-cyan/55 to-white p-6">
                           <button
                             type="button"
                             disabled={isBusy}
@@ -919,29 +926,29 @@ export function PharmacyCatalogClient({
                           </Link>
                         </div>
 
-                        {/* Spacious card body */}
+                        {/* Spacious symmetrical card body with aligned slots */}
                         <div className="flex flex-1 flex-col p-5">
-                          <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-h-[2.75rem] items-start justify-between gap-2">
                             <Link
                               href={`/pharmacy/${item.slug}`}
-                              className="font-display text-base font-semibold leading-snug text-cf-ink hover:text-cf-navy"
+                              className="line-clamp-2 font-display text-base font-semibold leading-snug text-cf-ink hover:text-cf-navy"
                             >
                               {item.name}
                             </Link>
                             {item.reviewCount > 0 ? (
-                              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-cf-muted tabular-nums">
-                                <Star className="h-3.5 w-3.5 text-cf-umber" aria-hidden="true" />
+                              <span className="inline-flex shrink-0 items-center gap-1 pt-0.5 text-xs font-medium text-cf-muted tabular-nums">
+                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500" aria-hidden="true" />
                                 <span>{item.avgRating.toFixed(1)}</span>
                               </span>
                             ) : null}
                           </div>
 
-                          <p className="mt-1 text-xs text-cf-muted">
+                          <p className="mt-1 min-h-[2rem] line-clamp-2 text-xs leading-relaxed text-cf-muted">
                             {item.manufacturer.companyName} · {item.dosageForm.name}
                           </p>
 
                           {/* Classification & BPOM marks cleanly UNDER manufacturer title */}
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                          <div className="mt-3 flex min-h-[1.75rem] flex-wrap items-center gap-2">
                             <GolonganObatBadge classification={item.classification.code} compact />
                             <span className="inline-flex items-center gap-1 rounded-pill bg-[#DCFCE7] px-2 py-0.5 text-[11px] font-semibold text-[#14532D]">
                               <ShieldCheck className="h-3 w-3" aria-hidden="true" />
@@ -950,7 +957,7 @@ export function PharmacyCatalogClient({
                           </div>
 
                           {/* Clean stock availability status — zero raw unit counts */}
-                          <div className="mt-3">
+                          <div className="mt-3 flex min-h-[1.5rem] items-center">
                             <span
                               className={`inline-flex items-center rounded-pill px-2.5 py-0.5 text-[11px] font-semibold ${
                                 stockOk
@@ -969,7 +976,7 @@ export function PharmacyCatalogClient({
                             {item.isObatKeras ? (
                               <Link
                                 href={`/pharmacy/${item.slug}#consult-specialist`}
-                                className="inline-flex items-center gap-1.5 rounded-pill bg-cf-apricot px-3.5 py-2 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-pill bg-cf-apricot px-3.5 py-2 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover"
                               >
                                 <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
                                 <span>Consult Doctor</span>
@@ -979,7 +986,7 @@ export function PharmacyCatalogClient({
                                 type="button"
                                 disabled={isBusy}
                                 onClick={() => void handleAddToCart(item.id, item.name)}
-                                className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover disabled:opacity-50"
+                                className="inline-flex shrink-0 items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover disabled:opacity-50"
                               >
                                 {isBusy ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
@@ -989,7 +996,7 @@ export function PharmacyCatalogClient({
                                 <span>Add to Cart</span>
                               </button>
                             ) : (
-                              <span className="rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-medium text-cf-muted">
+                              <span className="shrink-0 rounded-pill border border-cf-border-strong bg-white px-3 py-2 text-xs font-medium text-cf-muted">
                                 Unavailable
                               </span>
                             )}

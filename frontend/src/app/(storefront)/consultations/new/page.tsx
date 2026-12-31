@@ -1,3 +1,4 @@
+import { isSafeRelativeRedirect } from '@clinic-fourteens/shared';
 import { redirect } from 'next/navigation';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
 import type { PharmacyProductDetail } from '@/lib/pharmacy-api';
@@ -13,6 +14,8 @@ interface NewConsultationPageProps {
     type?: string;
     productId?: string;
     productSlug?: string;
+    lockedSpecialist?: string;
+    returnTo?: string;
   }>;
 }
 
@@ -23,6 +26,10 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
   if (params.doctorId) nextQuery.set('doctorId', params.doctorId);
   if (params.type) nextQuery.set('type', params.type);
   if (params.productId) nextQuery.set('productId', params.productId);
+  if (params.lockedSpecialist === 'true') nextQuery.set('lockedSpecialist', 'true');
+  if (params.returnTo && isSafeRelativeRedirect(params.returnTo)) {
+    nextQuery.set('returnTo', params.returnTo);
+  }
   const nextPath = nextQuery.toString()
     ? `/consultations/new?${nextQuery.toString()}`
     : '/consultations/new';
@@ -86,6 +93,12 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
         ? 'OBAT_KERAS_PRODUCT'
         : 'GENERAL_SPECIALIST';
 
+  const lockedSpecialist = params.lockedSpecialist === 'true' && Boolean(initialDoctor);
+  const backHref =
+    params.returnTo && isSafeRelativeRedirect(params.returnTo)
+      ? params.returnTo
+      : '/doctors';
+
   return (
     <StorefrontShell>
       <LiveChatCheckoutClient
@@ -95,6 +108,8 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
         obatKerasProducts={obatKerasProducts}
         initialType={initialType}
         initialProductId={initialProduct?.id ?? ''}
+        lockedSpecialist={lockedSpecialist}
+        backHref={backHref}
       />
     </StorefrontShell>
   );

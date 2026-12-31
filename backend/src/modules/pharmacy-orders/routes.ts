@@ -1,5 +1,6 @@
 import {
   DRUG_CLASSIFICATIONS,
+  formatExpiryMonthYear,
   isValidPublicMediaKey,
   productDoctorsQuerySchema,
   publicPharmacyQuerySchema,
@@ -815,13 +816,12 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
           [p.id, todayWib],
         ),
         pool.query<{
-          batch_lot_code: string;
           manufacture_date: string | Date;
           expiry_date: string | Date;
           available_quantity: number;
         }>(
           `SELECT
-             batch_lot_code, manufacture_date, expiry_date,
+             manufacture_date, expiry_date,
              (quantity - reserved_quantity)::int AS available_quantity
            FROM product_batches
            WHERE product_id = $1 AND expiry_date > $2::date AND (quantity - reserved_quantity) > 0
@@ -876,6 +876,8 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
     const isObatKeras = p.class_code === 'OBAT_KERAS';
     const isObatTerbatas = p.class_code === 'OBAT_BEBAS_TERBATAS';
     const earliest = earliestBatchRes.rows[0] ?? null;
+    const earliestExpiryDate = earliest ? formatDateOnly(earliest.expiry_date) : null;
+    const earliestExpiryLabel = formatExpiryMonthYear(earliestExpiryDate);
     const weeklyQuotaLimit = isObatTerbatas ? p.weekly_max_qty_per_account : null;
     const viewerQuota =
       viewerCtx && isObatTerbatas && weeklyQuotaLimit !== null
@@ -906,11 +908,14 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       bpomIssueDate: formatDateOnly(p.bpom_issue_date),
       bpomValidUntil: formatDateOnly(p.bpom_valid_until),
       cpobCertRef: p.cpob_cert_ref,
+      // Customer-facing expiry summary only — internal batch/lot codes stay restricted to ops.*
+      earliestExpiryDate,
+      earliestExpiryLabel,
       earliestBatch: earliest
         ? {
-            batchLotCode: earliest.batch_lot_code,
             manufactureDate: formatDateOnly(earliest.manufacture_date),
-            expiryDate: formatDateOnly(earliest.expiry_date),
+            expiryDate: earliestExpiryDate,
+            expiryLabel: earliestExpiryLabel,
             availableQuantity: earliest.available_quantity,
           }
         : null,

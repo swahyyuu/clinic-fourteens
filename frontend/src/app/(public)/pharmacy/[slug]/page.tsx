@@ -1,4 +1,4 @@
-import { formatIdr } from '@clinic-fourteens/shared';
+import { formatExpiryMonthYear, formatIdr } from '@clinic-fourteens/shared';
 import {
   Activity,
   AlertCircle,
@@ -6,7 +6,6 @@ import {
   ChevronRight,
   FlaskConical,
   Info,
-  Package,
   Pill,
   ShieldAlert,
   ShieldCheck,
@@ -157,7 +156,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
               <span>
                 {product.reviewCount > 0
                   ? `${product.avgRating.toFixed(1)} (${product.reviewCount} reviews)`
-                  : 'No verified reviews yet'}
+                  : 'No reviews yet'}
               </span>
             </span>
             <span
@@ -220,34 +219,14 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
             manufacturerLocation={`${product.manufacturer.city}, ${product.manufacturer.country}`}
           />
 
-          {/* Earliest Active Unexpired Batch (FEFO) */}
-          <dl className="mt-5 border-t border-cf-border pt-4">
-            <div className="rounded-md border border-cf-border bg-white p-3">
-              <dt className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-cf-muted">
-                <Package className="h-3.5 w-3.5 text-cf-navy" aria-hidden="true" />
-                <span>Earliest Active Unexpired Batch (FEFO)</span>
-              </dt>
-              {product.earliestBatch ? (
-                <dd className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-cf-ink">
-                  <span className="font-mono font-semibold tabular-nums">
-                    {product.earliestBatch.batchLotCode}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono text-cf-muted tabular-nums">
-                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                    MFG {product.earliestBatch.manufactureDate}
-                  </span>
-                  <span className="inline-flex items-center gap-1 font-mono font-medium text-cf-navy tabular-nums">
-                    <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
-                    EXP {product.earliestBatch.expiryDate}
-                  </span>
-                </dd>
-              ) : (
-                <dd className="mt-1 text-xs text-cf-muted">
-                  No active unexpired batches currently available.
-                </dd>
-              )}
-            </div>
-          </dl>
+          {/* Customer-friendly Expiry summary (internal lot/batch codes omitted from storefront) */}
+          <div className="mt-5 flex items-center gap-2 pt-1 text-xs text-cf-navy">
+            <Calendar className="h-4 w-4 shrink-0 text-cf-navy" aria-hidden="true" />
+            <span className="font-mono font-medium tabular-nums">
+              {product.earliestExpiryLabel ??
+                formatExpiryMonthYear(product.earliestExpiryDate ?? product.earliestBatch?.expiryDate)}
+            </span>
+          </div>
         </div>
       </div>
 
@@ -264,7 +243,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
       {/* Animated Shipping & Consumption Flows (Item #15) */}
       <ProductFlowsSection />
 
-      {/* Clinical & Handling Ways — ONE clean card with 2 balanced columns on desktop */}
+      {/* Clinical & Handling Ways — ONE clean card with 2 balanced divider-free columns */}
       <section aria-labelledby="clinical-ways-heading" className="mt-8">
         <div className="rounded-lg border border-cf-border bg-cf-surface p-6 shadow-card sm:p-8">
           <h2
@@ -273,12 +252,12 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
           >
             Clinical &amp; Handling Ways
           </h2>
-          <div className="mt-6 grid grid-cols-1 gap-8 md:grid-cols-2">
-            <div className="space-y-5">
+          <div className="mt-6 grid grid-cols-1 gap-x-10 gap-y-6 md:grid-cols-2">
+            <div className="space-y-6">
               {clinicalLeftColumn.map((section) => {
                 const Icon = section.icon;
                 return (
-                  <div key={section.title} className="border-b border-cf-border pb-4 last:border-b-0 last:pb-0">
+                  <div key={section.title}>
                     <div className="flex items-center gap-2.5">
                       <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-cf-cyan text-cf-navy">
                         <Icon className="h-4 w-4" aria-hidden="true" />
@@ -292,11 +271,11 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
                 );
               })}
             </div>
-            <div className="space-y-5 md:border-l md:border-cf-border md:pl-8">
+            <div className="space-y-6">
               {clinicalRightColumn.map((section) => {
                 const Icon = section.icon;
                 return (
-                  <div key={section.title} className="border-b border-cf-border pb-4 last:border-b-0 last:pb-0">
+                  <div key={section.title}>
                     <div className="flex items-center gap-2.5">
                       <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-cf-cyan text-cf-navy">
                         <Icon className="h-4 w-4" aria-hidden="true" />
@@ -314,7 +293,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
         </div>
       </section>
 
-      {/* Product Review section */}
+      {/* Reviews section */}
       <ProductReviewsSection
         productSlug={product.slug}
         initialSummary={product.reviewSummary}
@@ -322,7 +301,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
         initialPagination={product.reviewsPagination}
       />
 
-      {/* Related Health Articles directly underneath Product Review */}
+      {/* Related Health Articles directly underneath Reviews */}
       <RelatedHealthArticlesSection articles={product.relatedArticles ?? []} />
     </div>
   );
