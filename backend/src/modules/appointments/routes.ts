@@ -1,7 +1,11 @@
 import type { PaymentMethod } from '@clinic-fourteens/shared';
 import {
+  CLINIC_APPOINTMENT_LOCATION,
   PAYMENT_METHODS,
   accountAppointmentsQuerySchema,
+  buildAppointmentIcs,
+  isAppointmentCalendarExportable,
+  sanitizeCalendarFilenameSegment,
   wibDateOnlySchema,
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -9,6 +13,7 @@ import { z } from 'zod';
 import { createPaymentGatewayAdapter } from '../../adapters/payment-gateway.adapter.js';
 import { pool } from '../../db/client.js';
 import { sweepSingleAppointmentIfExpiredInTx } from '../../jobs/expiry-sweeps.js';
+import { resolveRequestHostKind } from '../../security/host-guard.js';
 import {
   requireIdempotencyKey,
   storeIdempotencyResponse,
@@ -935,5 +940,66 @@ export async function appointmentsRoutes(app: FastifyInstance) {
     } finally {
       client.release();
     }
+  });
+
+  // 7. RFC 5545 .ics Export (shop.* host-gated, owner-only, privacy-safe, blocks cancelled/expired)
+  app.get('/api/account/appointments/:id/calendar.ics', async (req, reply) => {
+    if (resolveRequestHostKind(req) !== 'shop') return sendUniformNotFound(reply);
+    const ctx = await requireAuth(req, reply);
+    if (!ctx) return;
+    if (ctx.role !== 'CUSTOMER') return sendUniformNotFound(reply);
+
+    const parsedId = uuidSchema.safeParse((req.params as { id?: string }).id);
+    if (!parsedId.success) return sendUniformNotFound(reply);
+
+    const res = await pool.query<{
+      id: string;
+      appointment_ref: string;
+      patient_id: string;
+      doctor_name: string;
+      specialty_name: string;
+      slot_start_at: string | Date;
+      slot_end_at: string | Date;
+      status: string;
+    }>(
+      `SELECT a.id, a.appointment_ref, a.patient_id,
+              du.full_name AS doctor_name, ds.name AS specialty_name,
+              a.slot_start_at, a.slot_end_at, a.status
+       FROM appointments a
+       JOIN doctor_profiles dp ON dp.user_id = a.doctor_id
+       JOIN users du ON du.id = dp.user_id
+       JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+       WHERE a.id = $1 AND a.patient_id = $2
+       LIMIT 1`,
+      [parsedId.data, ctx.userId],
+    );
+    const row = res.rows[0];
+    if (!row) return sendUniformNotFound(reply);
+
+    if (!isAppointmentCalendarExportable(row.status)) {
+      setNoStoreHeaders(reply);
+      return reply.code(409).send({
+        error: 'CONFLICT',
+        message: 'Calendar export is not available for cancelled, declined, or expired appointments.',
+      });
+    }
+
+    const ics = buildAppointmentIcs({
+      id: row.id,
+      appointmentRef: row.appointment_ref,
+      doctorName: row.doctor_name,
+      specialtyName: row.specialty_name,
+      slotStartAt: row.slot_start_at,
+      slotEndAt: row.slot_end_at,
+      location: CLINIC_APPOINTMENT_LOCATION,
+    });
+    const safeShort = sanitizeCalendarFilenameSegment(row.appointment_ref);
+
+    reply.header('Content-Type', 'text/calendar; charset=utf-8');
+    reply.header('Content-Disposition', `attachment; filename="clinic-fourteens-appointment-${safeShort}.ics"`);
+    reply.header('Cache-Control', 'no-store, private');
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Referrer-Policy', 'no-referrer');
+    return reply.code(200).send(ics);
   });
 }

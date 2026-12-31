@@ -834,3 +834,162 @@ export const accountNotificationsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).max(500).default(1),
   limit: z.coerce.number().int().min(1).max(30).default(20),
 });
+
+// ---------------------------------------------------------------------------
+// Wave rc2-6: Profile Security (Email/Phone OTP + Password Change)
+// ---------------------------------------------------------------------------
+const profileEmailSchema = z.string().trim().toLowerCase().email('Enter a valid email address').max(160);
+
+export const emailChangeRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required').max(PASSWORD_MAX_LENGTH),
+    newEmail: profileEmailSchema,
+  })
+  .strict();
+
+export const emailChangeConfirmSchema = z
+  .object({
+    newEmail: profileEmailSchema,
+    otpCode: otpCodeSchema,
+  })
+  .strict();
+
+export const phoneChangeRequestSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required').max(PASSWORD_MAX_LENGTH),
+    newPhone: indonesianPhoneSchema,
+  })
+  .strict();
+
+export const phoneChangeConfirmSchema = z
+  .object({
+    newPhone: indonesianPhoneSchema,
+    otpCode: otpCodeSchema,
+  })
+  .strict();
+
+export const passwordChangeSchema = z
+  .object({
+    currentPassword: z.string().min(1, 'Current password is required').max(PASSWORD_MAX_LENGTH),
+    newPassword: strongPasswordSchema,
+    confirmPassword: z.string().min(1, 'Confirm your new password').max(PASSWORD_MAX_LENGTH),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (data.newPassword !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Password confirmation does not match.',
+      });
+    }
+    if (data.newPassword === data.currentPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['newPassword'],
+        message: 'New password must be different from your current password.',
+      });
+    }
+  });
+
+// ---------------------------------------------------------------------------
+// Wave rc2-6: Appointments Google Calendar URL & RFC 5545 .ics Helpers
+// ---------------------------------------------------------------------------
+export const CLINIC_APPOINTMENT_LOCATION =
+  'Clinic Fourteens, Jl. Kesehatan No. 14, Kebayoran Baru, Jakarta Selatan 12120';
+
+export const INACTIVE_APPOINTMENT_CALENDAR_STATUSES = [
+  'DECLINED_BY_DOCTOR',
+  'EXPIRED_UNPAID',
+  'CANCELLED_UNPAID',
+  'CANCELLED_SYSTEM',
+] as const;
+
+export function isAppointmentCalendarExportable(status: string): boolean {
+  return !(INACTIVE_APPOINTMENT_CALENDAR_STATUSES as readonly string[]).includes(
+    status.toUpperCase(),
+  );
+}
+
+export function formatIcsUtc(input: string | Date): string {
+  const dt = typeof input === 'string' ? new Date(input) : input;
+  if (Number.isNaN(dt.getTime())) {
+    throw new Error('Invalid date supplied for calendar formatting');
+  }
+  return dt
+    .toISOString()
+    .replace(/[-:]/g, '')
+    .replace(/\.\d{3}Z$/, 'Z');
+}
+
+export function escapeIcsText(raw: string): string {
+  return raw
+    .replace(/\\/g, '\\\\')
+    .replace(/\r\n|\r|\n/g, '\\n')
+    .replace(/;/g, '\\;')
+    .replace(/,/g, '\\,');
+}
+
+export function sanitizeCalendarFilenameSegment(raw: string): string {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]/g, '');
+  return cleaned.slice(0, 40) || 'visit';
+}
+
+export interface AppointmentCalendarPayload {
+  id?: string;
+  appointmentRef: string;
+  doctorName: string;
+  specialtyName: string;
+  slotStartAt: string | Date;
+  slotEndAt: string | Date;
+  location?: string;
+  dtStamp?: string | Date;
+}
+
+export function buildGoogleCalendarUrl(input: AppointmentCalendarPayload): string {
+  const startUtc = formatIcsUtc(input.slotStartAt);
+  const endUtc = formatIcsUtc(input.slotEndAt);
+  const title = `Clinic Fourteens Visit - ${input.doctorName}`;
+  // Privacy-safe description: zero KTP NIK or sensitive medical complaint text
+  const details = `Booking ref: ${input.appointmentRef}\nSpecialist: ${input.doctorName} (${input.specialtyName})\nDuration: 30 minutes\nPlease arrive 10 minutes early at the clinic counter.`;
+  const location = input.location ?? CLINIC_APPOINTMENT_LOCATION;
+
+  const qs = [
+    `action=TEMPLATE`,
+    `text=${encodeURIComponent(title)}`,
+    `dates=${encodeURIComponent(`${startUtc}/${endUtc}`)}`,
+    `details=${encodeURIComponent(details)}`,
+    `location=${encodeURIComponent(location)}`,
+  ].join('&');
+  return `https://calendar.google.com/calendar/render?${qs}`;
+}
+
+export function buildAppointmentIcs(input: AppointmentCalendarPayload): string {
+  const uidBase = sanitizeCalendarFilenameSegment(input.id ?? input.appointmentRef);
+  const dtStamp = formatIcsUtc(input.dtStamp ?? new Date());
+  const dtStart = formatIcsUtc(input.slotStartAt);
+  const dtEnd = formatIcsUtc(input.slotEndAt);
+  const summary = `Clinic Fourteens Visit - ${input.doctorName}`;
+  const description = `Booking ref: ${input.appointmentRef}\nSpecialist: ${input.doctorName} (${input.specialtyName})\nDuration: 30 minutes\nPlease arrive 10 minutes early at the clinic counter.`;
+  const location = input.location ?? CLINIC_APPOINTMENT_LOCATION;
+
+  const lines = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'PRODID:-//Clinic Fourteens//Appointments//EN',
+    'CALSCALE:GREGORIAN',
+    'METHOD:PUBLISH',
+    'BEGIN:VEVENT',
+    `UID:${uidBase}@clinicfourteens.id`,
+    `DTSTAMP:${dtStamp}`,
+    `DTSTART:${dtStart}`,
+    `DTEND:${dtEnd}`,
+    `SUMMARY:${escapeIcsText(summary)}`,
+    `DESCRIPTION:${escapeIcsText(description)}`,
+    `LOCATION:${escapeIcsText(location)}`,
+    'STATUS:CONFIRMED',
+    'END:VEVENT',
+    'END:VCALENDAR',
+  ];
+  return `${lines.join('\r\n')}\r\n`;
+}

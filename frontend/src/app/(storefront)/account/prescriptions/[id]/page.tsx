@@ -4,6 +4,8 @@ import { formatIdr } from '@clinic-fourteens/shared';
 import {
   ChevronLeft,
   Clock,
+  Download,
+  Eye,
   FileSignature,
   Loader2,
   QrCode,
@@ -239,6 +241,27 @@ export default function PrescriptionDetailPage() {
               </span>
             ) : null}
           </div>
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <a
+            href={`/api/account/prescriptions/${rx.id}/pdf`}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="rx-detail-view-pdf"
+            className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60 hover:no-underline"
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>View PDF</span>
+          </a>
+          <a
+            href={`/api/account/prescriptions/${rx.id}/pdf?download=1`}
+            data-testid="rx-detail-download-pdf"
+            className="inline-flex items-center gap-1.5 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover hover:no-underline"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Download PDF</span>
+          </a>
         </div>
 
         <dl className="mt-5 grid grid-cols-1 gap-3 border-t border-cf-border pt-4 sm:grid-cols-2">

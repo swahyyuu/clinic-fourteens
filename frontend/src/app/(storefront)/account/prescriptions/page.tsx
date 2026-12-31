@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronRight, FileSignature, QrCode, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { ChevronRight, Download, Eye, FileSignature, QrCode, ShieldAlert, ShieldCheck } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { ApiErrorBanner, EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
@@ -114,11 +114,29 @@ export default function PrescriptionsWalletPage() {
                   </p>
                 </Link>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <a
+                    href={`/api/account/prescriptions/${rx.id}/pdf`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid={`rx-view-pdf-${rx.id}`}
+                    className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60 hover:no-underline"
+                  >
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>View PDF</span>
+                  </a>
+                  <a
+                    href={`/api/account/prescriptions/${rx.id}/pdf?download=1`}
+                    data-testid={`rx-download-pdf-${rx.id}`}
+                    className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-3 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover hover:no-underline"
+                  >
+                    <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Download PDF</span>
+                  </a>
                   {rx.status === 'ACTIVE_PICKUP' || rx.status === 'REDEEMED_OFFLINE' ? (
                     <Link
                       href={`/account/prescriptions/${rx.id}/slip`}
-                      className="inline-flex items-center gap-1 rounded-pill bg-cf-sky px-3.5 py-1.5 text-xs font-semibold text-cf-navy hover:bg-cf-sky-hover"
+                      className="inline-flex items-center gap-1 rounded-pill bg-cf-apricot px-3.5 py-1.5 text-xs font-semibold text-cf-umber no-underline hover:bg-cf-apricot-hover hover:no-underline"
                     >
                       <QrCode className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>View Pickup Slip</span>
@@ -127,7 +145,7 @@ export default function PrescriptionsWalletPage() {
                   <Link
                     href={`/account/prescriptions/${rx.id}`}
                     aria-label={`Open E-Prescription ${rx.pickupRefId}`}
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-cf-muted hover:bg-cf-cyan hover:text-cf-navy"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-cf-muted no-underline hover:bg-cf-cyan hover:text-cf-navy hover:no-underline"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </Link>

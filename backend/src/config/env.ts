@@ -33,6 +33,7 @@ const envSchema = z.object({
   EMAIL_ADAPTER: z.enum(['mailpit', 'brevo', 'resend']).default('mailpit'),
   EMAIL_API_KEY: z.string().optional(),
   EMAIL_FROM_ADDRESS: z.string().email().default('no-reply@clinicfourteens.local'),
+  PHONE_OTP_DRIVER: z.enum(['mailpit_sink', 'sms']).default('mailpit_sink'),
   SMTP_HOST: z.string().default('mailpit'),
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(1025),
   POSTHOG_API_KEY: z.string().optional(),

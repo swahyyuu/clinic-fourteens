@@ -43,6 +43,7 @@ export const otpPurposeEnum = pgEnum('otp_purpose_enum', [
   'PASSWORD_RESET',
   'PIN_RESET',
   'EMAIL_CHANGE',
+  'PHONE_CHANGE',
   'STAFF_INVITE',
   'DEVELOPER_STEP_UP',
 ]);
@@ -281,6 +282,7 @@ export const emailOtps = pgTable('email_otps', {
   id: uuid('id').defaultRandom().primaryKey(),
   userId: uuid('user_id').references(() => users.id, { onDelete: 'cascade' }),
   email: text('email').notNull(),
+  targetValue: text('target_value'),
   purpose: otpPurposeEnum('purpose').notNull(),
   codeHmac: text('code_hmac').notNull(),
   attempts: integer('attempts').notNull().default(0),

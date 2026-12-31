@@ -12,6 +12,7 @@ import {
   ValidationErrorBanner,
 } from '@/components/ui/UiStates';
 import { apiRequest, type AuthUser } from '@/lib/auth-api';
+import { ProfileSecuritySections } from './_components/ProfileSecuritySections';
 
 export default function AccountProfilePage() {
   const [loading, setLoading] = useState(true);
@@ -319,6 +320,16 @@ export default function AccountProfilePage() {
         </form>
       </section>
 
+      <ProfileSecuritySections
+        profile={profile}
+        onProfileUpdated={(next) => {
+          setProfile(next);
+          setFullName(next.fullName);
+          setPhone(next.phone);
+          setDob(next.dob ?? '');
+        }}
+      />
+
       <CrudConfirmModal
         open={confirmSaveOpen}
         mode="routine"
@@ -333,6 +344,16 @@ export default function AccountProfilePage() {
         loading={saving}
         onConfirm={handleCommitSave}
         onCancel={() => setConfirmSaveOpen(false)}
+      />
+
+      <ProfileSecuritySections
+        profile={profile}
+        onProfileUpdated={(next) => {
+          setProfile(next);
+          setFullName(next.fullName);
+          setPhone(next.phone);
+          setDob(next.dob ?? '');
+        }}
       />
 
       <CrudConfirmModal

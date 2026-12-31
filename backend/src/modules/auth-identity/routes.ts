@@ -3,10 +3,16 @@ import {
   MAX_MEDIA_BYTES,
   POLICY_VERSION_UUPDP,
   WALLET_PROVIDERS,
+  emailChangeConfirmSchema,
+  emailChangeRequestSchema,
   indonesianPhoneSchema,
   indonesianPostalCodeSchema,
   maskIndonesianPhone,
+  normalizeIndonesianPhone,
   otpCodeSchema,
+  passwordChangeSchema,
+  phoneChangeConfirmSchema,
+  phoneChangeRequestSchema,
   pinSchema,
   recipientNameSchema,
   strongPasswordSchema,
@@ -17,6 +23,7 @@ import {
   dispatchEmailOutboxRow,
   enqueueEmailOutbox,
 } from '../../adapters/email-otp.adapter.js';
+import { createPhoneOtpAdapter } from '../../adapters/phone-otp.adapter.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import { createPaymentGatewayAdapter } from '../../adapters/payment-gateway.adapter.js';
 import { getEnv } from '../../config/env.js';
@@ -56,6 +63,7 @@ import {
   computeRetryAfterSeconds,
   createPinLoginChallenge,
   formatLockoutDuration,
+  maskEmailForAudit,
   recordFailedLoginAttempt,
   resetLoginLockout,
   verifyPinChallengeTokenSignature,
@@ -260,6 +268,97 @@ export async function authIdentityRoutes(app: FastifyInstance) {
   const env = getEnv();
   const storage = createMediaStorageAdapter();
   const paymentAdapter = createPaymentGatewayAdapter();
+  const phoneOtpAdapter = createPhoneOtpAdapter();
+
+  async function requireCustomerOnShop(
+    req: FastifyRequest,
+    reply: FastifyReply,
+  ): Promise<AuthenticatedContext | null> {
+    if (resolveRequestHostKind(req) !== 'shop') {
+      sendUniformNotFound(reply);
+      return null;
+    }
+    const ctx = await requireAuth(req, reply);
+    if (!ctx) return null;
+    if (ctx.role !== 'CUSTOMER') {
+      void reply.code(403).send({
+        error: 'FORBIDDEN',
+        message: 'This profile security action is available for customer accounts on the storefront.',
+      });
+      return null;
+    }
+    return ctx;
+  }
+
+  async function verifyCurrentPasswordLocked(
+    client: import('pg').PoolClient,
+    userId: string,
+    currentPassword: string,
+    reply: FastifyReply,
+  ): Promise<{ id: string; email: string; phone: string; role: UserDbRow['role'] } | null> {
+    const userRes = await client.query<{
+      id: string;
+      email: string;
+      phone: string;
+      role: UserDbRow['role'];
+      status: string;
+      password_hash: string;
+      failed_login_attempts: number;
+      lockout_level: number;
+      locked_until: string | Date | null;
+    }>(
+      `SELECT id, email, phone, role, status, password_hash,
+              failed_login_attempts, lockout_level, locked_until
+       FROM users
+       WHERE id = $1
+       LIMIT 1
+       FOR UPDATE`,
+      [userId],
+    );
+    const user = userRes.rows[0];
+    if (!user || user.status !== 'ACTIVE') {
+      await client.query('ROLLBACK');
+      void reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Please sign in to continue.' });
+      return null;
+    }
+
+    const activeRetrySec = computeRetryAfterSeconds(user.locked_until);
+    if (activeRetrySec > 0) {
+      await client.query('COMMIT');
+      reply.header('Retry-After', String(activeRetrySec));
+      void reply.code(429).send({
+        error: 'RATE_LIMITED',
+        retryAfterSeconds: activeRetrySec,
+        lockedUntil: new Date(user.locked_until!).toISOString(),
+        message: 'Too many failed verification attempts. Please wait before trying again.',
+      });
+      return null;
+    }
+
+    const ok = await verifyPassword(user.password_hash, currentPassword);
+    if (!ok) {
+      const lockResult = await recordFailedLoginAttempt(client, user, 'PASSWORD');
+      await client.query('COMMIT');
+      if (lockResult.locked) {
+        reply.header('Retry-After', String(lockResult.retryAfterSeconds));
+        void reply.code(429).send({
+          error: 'RATE_LIMITED',
+          retryAfterSeconds: lockResult.retryAfterSeconds,
+          lockedUntil: lockResult.lockedUntil,
+          message: `Too many failed password attempts. Try again in ${formatLockoutDuration(lockResult.lockoutMinutes)}.`,
+        });
+        return null;
+      }
+      void reply.code(401).send({
+        error: 'UNAUTHENTICATED',
+        message: 'Current password is incorrect.',
+      });
+      return null;
+    }
+
+    await resetLoginLockout(client, user.id);
+    return { id: user.id, email: user.email, phone: user.phone, role: user.role };
+  }
 
   // -------------------------------------------------------------------------
   // CSRF Token Bootstrap
@@ -1374,6 +1473,612 @@ export async function authIdentityRoutes(app: FastifyInstance) {
     const profile = serializeSafeUser(updated.rows[0]!);
     return reply.code(200).send({ avatarUrl: profile.avatarUrl, profile });
   });
+
+  // -------------------------------------------------------------------------
+  // Profile Security: Email Change, Phone Change & Password Change (Wave rc2-6)
+  // -------------------------------------------------------------------------
+  app.post(
+    '/api/account/profile/email/request-otp',
+    { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireCustomerOnShop(req, reply);
+      if (!ctx) return;
+
+      const parsed = emailChangeRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Enter your current password and a valid new email.',
+        });
+      }
+
+      const { currentPassword, newEmail } = parsed.data;
+      const client = await pool.connect();
+      let otpOutboxId = '';
+      let alertOutboxId = '';
+      try {
+        await client.query('BEGIN');
+        const user = await verifyCurrentPasswordLocked(client, ctx.userId, currentPassword, reply);
+        if (!user) return;
+
+        if (newEmail === user.email.toLowerCase()) {
+          await client.query('COMMIT');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'New email address must be different from your current email.',
+          });
+        }
+
+        const existingRes = await client.query<{ id: string }>(
+          `SELECT id FROM users WHERE lower(email) = $1 AND id <> $2 LIMIT 1`,
+          [newEmail, ctx.userId],
+        );
+        if (existingRes.rows[0]) {
+          await client.query('COMMIT');
+          return reply.code(409).send({
+            error: 'CONFLICT',
+            message: 'That email address is already registered to another account.',
+          });
+        }
+
+        const lastOtpRes = await client.query<{ created_at: string | Date }>(
+          `SELECT created_at FROM email_otps
+           WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE'
+           ORDER BY created_at DESC LIMIT 1`,
+          [ctx.userId],
+        );
+        const lastOtp = lastOtpRes.rows[0];
+        if (lastOtp) {
+          const elapsed = Date.now() - new Date(lastOtp.created_at).getTime();
+          if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+            const retryAfterSeconds = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000));
+            await client.query('COMMIT');
+            reply.header('Retry-After', String(retryAfterSeconds));
+            return reply.code(429).send({
+              error: 'RATE_LIMITED',
+              retryAfterSeconds,
+              message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.`,
+            });
+          }
+        }
+
+        const otpCode = generateSixDigitOtp();
+        const otpDigest = hashOtpCode(otpCode, `${ctx.userId}:${newEmail}`, 'EMAIL_CHANGE');
+        const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+
+        await client.query(
+          `UPDATE email_otps SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE' AND used_at IS NULL`,
+          [ctx.userId],
+        );
+        await client.query(
+          `INSERT INTO email_otps (user_id, email, target_value, purpose, code_hmac, attempts, expires_at)
+           VALUES ($1, $2, $2, 'EMAIL_CHANGE', $3, 0, $4::timestamptz)`,
+          [ctx.userId, newEmail, otpDigest, expiresAt],
+        );
+
+        otpOutboxId = await enqueueEmailOutbox(client, {
+          toEmail: newEmail,
+          template: 'EMAIL_CHANGE_OTP',
+          payload: { code: otpCode },
+        });
+        alertOutboxId = await enqueueEmailOutbox(client, {
+          toEmail: user.email,
+          template: 'EMAIL_CHANGE_REQUEST_ALERT',
+          payload: { maskedNewEmail: maskEmailForAudit(newEmail) },
+        });
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (otpOutboxId) await dispatchEmailOutboxRow(otpOutboxId);
+      if (alertOutboxId) await dispatchEmailOutboxRow(alertOutboxId);
+
+      return reply.code(200).send({
+        message: 'Verification code sent to your new email address, and a security alert was sent to your current email.',
+        maskedNewEmail: maskEmailForAudit(newEmail),
+        expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+        cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      });
+    },
+  );
+
+  app.post(
+    '/api/account/profile/email/confirm',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireCustomerOnShop(req, reply);
+      if (!ctx) return;
+
+      const parsed = emailChangeConfirmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Enter the new email and 6-digit verification code.',
+        });
+      }
+
+      const { newEmail, otpCode } = parsed.data;
+      const client = await pool.connect();
+      let alertOutboxId = '';
+      let updatedUser: UserDbRow | null = null;
+      let revokedSessions = 0;
+
+      try {
+        await client.query('BEGIN');
+        const userRes = await client.query<UserDbRow>(
+          `SELECT id, email, full_name, phone, dob, avatar_media_key, role, status,
+                  pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at
+           FROM users WHERE id = $1 LIMIT 1 FOR UPDATE`,
+          [ctx.userId],
+        );
+        const currentUser = userRes.rows[0];
+        if (!currentUser || currentUser.status !== 'ACTIVE') {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Please sign in to continue.' });
+        }
+
+        const otpRes = await client.query<{
+          id: string;
+          target_value: string | null;
+          code_hmac: string;
+          attempts: number;
+          expires_at: string | Date;
+        }>(
+          `SELECT id, target_value, code_hmac, attempts, expires_at
+           FROM email_otps
+           WHERE user_id = $1 AND purpose = 'EMAIL_CHANGE' AND used_at IS NULL
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+          [ctx.userId],
+        );
+        const otp = otpRes.rows[0];
+        if (
+          !otp ||
+          otp.target_value !== newEmail ||
+          new Date(otp.expires_at).getTime() <= Date.now()
+        ) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Verification code is invalid or expired. Request a new code.',
+          });
+        }
+
+        if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+          await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
+          await client.query('COMMIT');
+          return reply.code(429).send({
+            error: 'RATE_LIMITED',
+            message: 'Verification code invalidated after 5 failed attempts. Request a new code.',
+          });
+        }
+
+        const validCode = verifyOtpCodeDigest(
+          otpCode,
+          `${ctx.userId}:${newEmail}`,
+          'EMAIL_CHANGE',
+          otp.code_hmac,
+        );
+        if (!validCode) {
+          const nextAttempts = otp.attempts + 1;
+          const invalidate = nextAttempts >= OTP_MAX_ATTEMPTS;
+          await client.query(
+            `UPDATE email_otps
+             SET attempts = $2, used_at = CASE WHEN $3 THEN now() ELSE used_at END
+             WHERE id = $1`,
+            [otp.id, nextAttempts, invalidate],
+          );
+          await client.query('COMMIT');
+          return reply.code(invalidate ? 429 : 422).send({
+            error: invalidate ? 'RATE_LIMITED' : 'VALIDATION_ERROR',
+            message: invalidate
+              ? 'Verification code invalidated after 5 failed attempts. Request a new code.'
+              : `Invalid verification code. ${OTP_MAX_ATTEMPTS - nextAttempts} attempts remaining.`,
+          });
+        }
+
+        const dupRes = await client.query<{ id: string }>(
+          `SELECT id FROM users WHERE lower(email) = $1 AND id <> $2 LIMIT 1`,
+          [newEmail, ctx.userId],
+        );
+        if (dupRes.rows[0]) {
+          await client.query('ROLLBACK');
+          return reply.code(409).send({
+            error: 'CONFLICT',
+            message: 'That email address is already registered to another account.',
+          });
+        }
+
+        await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
+        const updRes = await client.query<UserDbRow>(
+          `UPDATE users
+           SET email = $2, email_verified_at = now(), updated_at = now()
+           WHERE id = $1
+           RETURNING id, email, full_name, phone, dob, avatar_media_key, role, status,
+                     pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at`,
+          [ctx.userId, newEmail],
+        );
+        updatedUser = updRes.rows[0]!;
+
+        const revoked = await client.query(
+          `UPDATE user_sessions
+           SET revoked_at = now()
+           WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+          [ctx.userId, ctx.sessionId],
+        );
+        revokedSessions = revoked.rowCount ?? 0;
+
+        await client.query(
+          `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+           VALUES ($1, $2, $1, 'PROFILE_EMAIL_CHANGED', 'SUCCESS', $3::jsonb)`,
+          [
+            ctx.userId,
+            ctx.role,
+            JSON.stringify({
+              maskedOldEmail: maskEmailForAudit(currentUser.email),
+              maskedNewEmail: maskEmailForAudit(newEmail),
+              revokedOtherSessions: revokedSessions,
+            }),
+          ],
+        );
+
+        alertOutboxId = await enqueueEmailOutbox(client, {
+          toEmail: currentUser.email,
+          template: 'EMAIL_CHANGE_CONFIRMED_ALERT',
+          payload: { maskedNewEmail: maskEmailForAudit(newEmail) },
+        });
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        const pgCode = (err as { code?: string; cause?: { code?: string } })?.code ??
+          (err as { cause?: { code?: string } })?.cause?.code;
+        if (pgCode === '23505') {
+          return reply.code(409).send({
+            error: 'CONFLICT',
+            message: 'That email address is already registered to another account.',
+          });
+        }
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (alertOutboxId) await dispatchEmailOutboxRow(alertOutboxId);
+
+      return reply.code(200).send({
+        profile: serializeSafeUser(updatedUser!),
+        revokedOtherSessions: revokedSessions,
+        message: 'Email address updated. All other active devices have been signed out.',
+      });
+    },
+  );
+
+  app.post(
+    '/api/account/profile/phone/request-otp',
+    { config: { rateLimit: { max: 8, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireCustomerOnShop(req, reply);
+      if (!ctx) return;
+
+      const parsed = phoneChangeRequestSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Enter your current password and a valid phone number.',
+        });
+      }
+
+      const { currentPassword, newPhone } = parsed.data;
+      const client = await pool.connect();
+      let phoneOutboxId: string | null = null;
+
+      try {
+        await client.query('BEGIN');
+        const user = await verifyCurrentPasswordLocked(client, ctx.userId, currentPassword, reply);
+        if (!user) return;
+
+        if (newPhone === normalizeIndonesianPhone(user.phone)) {
+          await client.query('COMMIT');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'New phone number must be different from your current number.',
+          });
+        }
+
+        const lastOtpRes = await client.query<{ created_at: string | Date }>(
+          `SELECT created_at FROM email_otps
+           WHERE user_id = $1 AND purpose = 'PHONE_CHANGE'
+           ORDER BY created_at DESC LIMIT 1`,
+          [ctx.userId],
+        );
+        const lastOtp = lastOtpRes.rows[0];
+        if (lastOtp) {
+          const elapsed = Date.now() - new Date(lastOtp.created_at).getTime();
+          if (elapsed < OTP_RESEND_COOLDOWN_MS) {
+            const retryAfterSeconds = Math.max(1, Math.ceil((OTP_RESEND_COOLDOWN_MS - elapsed) / 1000));
+            await client.query('COMMIT');
+            reply.header('Retry-After', String(retryAfterSeconds));
+            return reply.code(429).send({
+              error: 'RATE_LIMITED',
+              retryAfterSeconds,
+              message: `Please wait ${retryAfterSeconds} seconds before requesting another verification code.`,
+            });
+          }
+        }
+
+        const otpCode = generateSixDigitOtp();
+        const otpDigest = hashOtpCode(otpCode, `${ctx.userId}:${newPhone}`, 'PHONE_CHANGE');
+        const expiresAt = new Date(Date.now() + OTP_TTL_MS).toISOString();
+
+        await client.query(
+          `UPDATE email_otps SET used_at = now()
+           WHERE user_id = $1 AND purpose = 'PHONE_CHANGE' AND used_at IS NULL`,
+          [ctx.userId],
+        );
+        await client.query(
+          `INSERT INTO email_otps (user_id, email, target_value, purpose, code_hmac, attempts, expires_at)
+           VALUES ($1, $2, $3, 'PHONE_CHANGE', $4, 0, $5::timestamptz)`,
+          [ctx.userId, user.email, newPhone, otpDigest, expiresAt],
+        );
+
+        phoneOutboxId = await phoneOtpAdapter.enqueueAndSend(client, {
+          toPhone: newPhone,
+          deliveryEmail: user.email,
+          code: otpCode,
+          purpose: 'PHONE_CHANGE',
+        });
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      await phoneOtpAdapter.dispatch(phoneOutboxId);
+
+      return reply.code(200).send({
+        message: 'A 6-digit phone verification code has been dispatched.',
+        maskedNewPhone: maskIndonesianPhone(newPhone),
+        expiresInSeconds: Math.floor(OTP_TTL_MS / 1000),
+        cooldownSeconds: Math.floor(OTP_RESEND_COOLDOWN_MS / 1000),
+      });
+    },
+  );
+
+  app.post(
+    '/api/account/profile/phone/confirm',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireCustomerOnShop(req, reply);
+      if (!ctx) return;
+
+      const parsed = phoneChangeConfirmSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Enter the new phone number and 6-digit verification code.',
+        });
+      }
+
+      const { newPhone, otpCode } = parsed.data;
+      const client = await pool.connect();
+      let updatedUser: UserDbRow | null = null;
+      let revokedSessions = 0;
+
+      try {
+        await client.query('BEGIN');
+        const userRes = await client.query<UserDbRow>(
+          `SELECT id, email, full_name, phone, dob, avatar_media_key, role, status,
+                  pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at
+           FROM users WHERE id = $1 LIMIT 1 FOR UPDATE`,
+          [ctx.userId],
+        );
+        const currentUser = userRes.rows[0];
+        if (!currentUser || currentUser.status !== 'ACTIVE') {
+          await client.query('ROLLBACK');
+          return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Please sign in to continue.' });
+        }
+
+        const otpRes = await client.query<{
+          id: string;
+          target_value: string | null;
+          code_hmac: string;
+          attempts: number;
+          expires_at: string | Date;
+        }>(
+          `SELECT id, target_value, code_hmac, attempts, expires_at
+           FROM email_otps
+           WHERE user_id = $1 AND purpose = 'PHONE_CHANGE' AND used_at IS NULL
+           ORDER BY created_at DESC LIMIT 1 FOR UPDATE`,
+          [ctx.userId],
+        );
+        const otp = otpRes.rows[0];
+        if (
+          !otp ||
+          otp.target_value !== newPhone ||
+          new Date(otp.expires_at).getTime() <= Date.now()
+        ) {
+          await client.query('ROLLBACK');
+          return reply.code(422).send({
+            error: 'VALIDATION_ERROR',
+            message: 'Verification code is invalid or expired. Request a new code.',
+          });
+        }
+
+        if (otp.attempts >= OTP_MAX_ATTEMPTS) {
+          await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
+          await client.query('COMMIT');
+          return reply.code(429).send({
+            error: 'RATE_LIMITED',
+            message: 'Verification code invalidated after 5 failed attempts. Request a new code.',
+          });
+        }
+
+        const validCode = verifyOtpCodeDigest(
+          otpCode,
+          `${ctx.userId}:${newPhone}`,
+          'PHONE_CHANGE',
+          otp.code_hmac,
+        );
+        if (!validCode) {
+          const nextAttempts = otp.attempts + 1;
+          const invalidate = nextAttempts >= OTP_MAX_ATTEMPTS;
+          await client.query(
+            `UPDATE email_otps
+             SET attempts = $2, used_at = CASE WHEN $3 THEN now() ELSE used_at END
+             WHERE id = $1`,
+            [otp.id, nextAttempts, invalidate],
+          );
+          await client.query('COMMIT');
+          return reply.code(invalidate ? 429 : 422).send({
+            error: invalidate ? 'RATE_LIMITED' : 'VALIDATION_ERROR',
+            message: invalidate
+              ? 'Verification code invalidated after 5 failed attempts. Request a new code.'
+              : `Invalid verification code. ${OTP_MAX_ATTEMPTS - nextAttempts} attempts remaining.`,
+          });
+        }
+
+        await client.query(`UPDATE email_otps SET used_at = now() WHERE id = $1`, [otp.id]);
+        const updRes = await client.query<UserDbRow>(
+          `UPDATE users SET phone = $2, updated_at = now()
+           WHERE id = $1
+           RETURNING id, email, full_name, phone, dob, avatar_media_key, role, status,
+                     pin_hash, pin_failed_attempts, pin_locked_until, email_verified_at`,
+          [ctx.userId, newPhone],
+        );
+        updatedUser = updRes.rows[0]!;
+
+        const revoked = await client.query(
+          `UPDATE user_sessions
+           SET revoked_at = now()
+           WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+          [ctx.userId, ctx.sessionId],
+        );
+        revokedSessions = revoked.rowCount ?? 0;
+
+        await client.query(
+          `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+           VALUES ($1, $2, $1, 'PROFILE_PHONE_CHANGED', 'SUCCESS', $3::jsonb)`,
+          [
+            ctx.userId,
+            ctx.role,
+            JSON.stringify({
+              maskedOldPhone: maskIndonesianPhone(currentUser.phone),
+              maskedNewPhone: maskIndonesianPhone(newPhone),
+              revokedOtherSessions: revokedSessions,
+            }),
+          ],
+        );
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      return reply.code(200).send({
+        profile: serializeSafeUser(updatedUser!),
+        revokedOtherSessions: revokedSessions,
+        message: 'Phone number updated. All other active devices have been signed out.',
+      });
+    },
+  );
+
+  app.post(
+    '/api/account/profile/password',
+    { config: { rateLimit: { max: 10, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireCustomerOnShop(req, reply);
+      if (!ctx) return;
+
+      const parsed = passwordChangeSchema.safeParse(req.body);
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid password change request.',
+        });
+      }
+
+      const { currentPassword, newPassword } = parsed.data;
+      const newPasswordHash = await hashPassword(newPassword);
+      const client = await pool.connect();
+      let alertOutboxId = '';
+      let revokedSessions = 0;
+
+      try {
+        await client.query('BEGIN');
+        const user = await verifyCurrentPasswordLocked(client, ctx.userId, currentPassword, reply);
+        if (!user) return;
+
+        await client.query(
+          `UPDATE users SET password_hash = $2, updated_at = now() WHERE id = $1`,
+          [ctx.userId, newPasswordHash],
+        );
+
+        const revoked = await client.query(
+          `UPDATE user_sessions
+           SET revoked_at = now()
+           WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL`,
+          [ctx.userId, ctx.sessionId],
+        );
+        revokedSessions = revoked.rowCount ?? 0;
+
+        await client.query(
+          `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+           VALUES ($1, $2, $1, 'PROFILE_PASSWORD_CHANGED', 'SUCCESS', $3::jsonb)`,
+          [
+            ctx.userId,
+            ctx.role,
+            JSON.stringify({
+              maskedEmail: maskEmailForAudit(user.email),
+              revokedOtherSessions: revokedSessions,
+            }),
+          ],
+        );
+
+        alertOutboxId = await enqueueEmailOutbox(client, {
+          toEmail: user.email,
+          template: 'PASSWORD_CHANGED_ALERT',
+          payload: {},
+        });
+
+        await client.query('COMMIT');
+      } catch (err) {
+        await client.query('ROLLBACK');
+        throw err;
+      } finally {
+        client.release();
+      }
+
+      if (alertOutboxId) await dispatchEmailOutboxRow(alertOutboxId);
+
+      return reply.code(200).send({
+        ok: true,
+        revokedOtherSessions: revokedSessions,
+        message: 'Password changed successfully. All other active devices have been signed out.',
+      });
+    },
+  );
 
   app.get('/api/account/avatar/:key', async (req, reply) => {
     setNoStoreHeaders(reply);

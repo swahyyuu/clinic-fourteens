@@ -220,6 +220,11 @@ export type EmailTemplate =
   | 'REGISTER_VERIFY_OTP'
   | 'PASSWORD_RESET_OTP'
   | 'PIN_RESET_OTP'
+  | 'EMAIL_CHANGE_OTP'
+  | 'EMAIL_CHANGE_REQUEST_ALERT'
+  | 'EMAIL_CHANGE_CONFIRMED_ALERT'
+  | 'PHONE_CHANGE_OTP_SINK'
+  | 'PASSWORD_CHANGED_ALERT'
   | 'WALLET_LINK_OTP'
   | 'STAFF_INVITE_OTP'
   | 'DEVELOPER_STEP_UP_OTP';
@@ -244,6 +249,39 @@ export function renderEmailTemplate(
     return {
       subject: 'Clinic Fourteens — Login PIN reset verification code',
       text: `Your Clinic Fourteens 6-digit login PIN reset code is ${code}. It expires in 10 minutes. Return to ${shopOrigin}/login to sign in. If you did not request this, you can safely ignore this message.`,
+    };
+  }
+  if (template === 'EMAIL_CHANGE_OTP') {
+    return {
+      subject: 'Clinic Fourteens — Confirm your new email address',
+      text: `Your 6-digit verification code to change your Clinic Fourteens email address is ${code}. It expires in 10 minutes. Enter this code on ${shopOrigin}/account/profile. If you did not request this, ignore this message.`,
+    };
+  }
+  if (template === 'EMAIL_CHANGE_REQUEST_ALERT') {
+    const maskedTarget = String(payload.maskedNewEmail ?? 'a new email address');
+    return {
+      subject: 'Clinic Fourteens — Security alert: Email change requested',
+      text: `A request was made to change your Clinic Fourteens account email to ${maskedTarget}. Your current email remains active until the 6-digit code sent to the new address is confirmed. If this was not you, change your password immediately at ${shopOrigin}/account/profile and contact support.`,
+    };
+  }
+  if (template === 'EMAIL_CHANGE_CONFIRMED_ALERT') {
+    const maskedTarget = String(payload.maskedNewEmail ?? 'a new email address');
+    return {
+      subject: 'Clinic Fourteens — Security alert: Account email changed',
+      text: `Your Clinic Fourteens account email address has been changed to ${maskedTarget}. Other active devices have been signed out. If you did not authorize this change, contact Clinic Fourteens support immediately.`,
+    };
+  }
+  if (template === 'PHONE_CHANGE_OTP_SINK') {
+    const maskedPhone = String(payload.maskedPhone ?? 'your new phone number');
+    return {
+      subject: 'Clinic Fourteens — Phone number verification code',
+      text: `SMS/WhatsApp OTP delivery for ${maskedPhone}: Your 6-digit verification code is ${code}. It expires in 10 minutes. Enter this code on ${shopOrigin}/account/profile to finish updating your phone number.`,
+    };
+  }
+  if (template === 'PASSWORD_CHANGED_ALERT') {
+    return {
+      subject: 'Clinic Fourteens — Security alert: Password changed',
+      text: `Your Clinic Fourteens account password was updated successfully. All other active devices have been signed out. If you did not make this change, reset your password immediately at ${shopOrigin}/forgot-password.`,
     };
   }
   if (template === 'WALLET_LINK_OTP') {
