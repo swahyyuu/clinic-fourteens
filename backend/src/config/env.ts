@@ -5,11 +5,13 @@ const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(4000),
   HOST: z.string().default('0.0.0.0'),
-  APP_BASE_URL: z.string().url().default('http://localhost:3000'),
-  ADMIN_ROUTE_PREFIX: z
+  APP_BASE_URL: z.string().url().optional(),
+  SHOP_ORIGIN: z.string().url().default('http://shop.localhost'),
+  DOCTOR_ORIGIN: z.string().url().default('http://doctor.localhost'),
+  OPS_ORIGIN: z.string().url().default('http://ops.localhost'),
+  TRUSTED_PROXY_CIDRS: z
     .string()
-    .min(12)
-    .regex(/^[a-z0-9-]+$/, 'ADMIN_ROUTE_PREFIX must be lowercase alphanumeric + hyphens'),
+    .default('127.0.0.1/32,::1/128,172.16.0.0/12,10.0.0.0/8,192.168.0.0/16'),
   DATABASE_URL: z.string().min(1),
   DATABASE_ADMIN_URL: z.string().optional(),
   CLINIC_APP_DB_PASSWORD: z.string().min(1).optional(),
@@ -47,4 +49,8 @@ export function getEnv(): AppEnv {
     cachedEnv = envSchema.parse(process.env);
   }
   return cachedEnv;
+}
+
+export function resetEnvCacheForTests(): void {
+  cachedEnv = null;
 }

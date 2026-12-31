@@ -9,7 +9,6 @@ dotenv.config();
 
 const { Client } = pg;
 
-const ADMIN_PREFIX = process.env.ADMIN_ROUTE_PREFIX ?? 'test-admin-prefix-001';
 const MAILPIT_API_URL = (process.env.MAILPIT_API_URL ?? 'http://127.0.0.1:8125').replace(/\/+$/, '');
 
 if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY_V1) {
@@ -17,7 +16,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
   process.env.RX_SIGNING_PRIVATE_KEY_V1 = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   process.env.RX_SIGNING_PUBLIC_KEY_V1 = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = ADMIN_PREFIX;
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -87,8 +88,8 @@ describe('Wave rc1-2 — 2-step customer PIN challenge & progressive login locko
   const createdEmails: string[] = [];
   const createdUserIds: string[] = [];
 
-  async function initCsrf() {
-    const res = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  async function initCsrf(host = 'shop.localhost') {
+    const res = await app.inject({ method: 'GET', url: '/api/auth/csrf', headers: { host } });
     const cookies = extractCookies(res.headers['set-cookie']);
     const csrfToken = cookies.get('cf_csrf') ?? (res.json() as { csrfToken: string }).csrfToken;
     return { cookies, csrfToken };
@@ -110,13 +111,13 @@ describe('Wave rc1-2 — 2-step customer PIN challenge & progressive login locko
     return { email, userId, password };
   }
 
-  async function loginWithIp(email: string, password: string, ip: string) {
-    const { cookies, csrfToken } = await initCsrf();
+  async function loginWithIp(email: string, password: string, ip: string, host = 'shop.localhost') {
+    const { cookies, csrfToken } = await initCsrf(host);
     const res = await app.inject({
       method: 'POST',
       url: '/api/auth/login',
       remoteAddress: ip,
-      headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrfToken },
+      headers: { host, cookie: cookieHeader(cookies), 'x-csrf-token': csrfToken },
       payload: { email, password },
     });
     mergeCookies(cookies, res.headers['set-cookie']);
@@ -174,14 +175,14 @@ describe('Wave rc1-2 — 2-step customer PIN challenge & progressive login locko
       [doctor.userId, admin.userId],
       dummyPinHash,
     ]);
-    const docLogin = await loginWithIp(doctor.email, doctor.password, '10.1.0.2');
+    const docLogin = await loginWithIp(doctor.email, doctor.password, '10.1.0.2', 'doctor.localhost');
     expect(docLogin.res.statusCode).toBe(200);
-    expect(docLogin.cookies.get('cf_session')).toBeTruthy();
+    expect(docLogin.cookies.get('cf_doctor_session')).toBeTruthy();
     expect(docLogin.res.json().requiresPin).toBeFalsy();
 
-    const admLogin = await loginWithIp(admin.email, admin.password, '10.1.0.3');
+    const admLogin = await loginWithIp(admin.email, admin.password, '10.1.0.3', 'ops.localhost');
     expect(admLogin.res.statusCode).toBe(200);
-    expect(admLogin.cookies.get('cf_session')).toBeTruthy();
+    expect(admLogin.cookies.get('cf_ops_session')).toBeTruthy();
     expect(admLogin.res.json().requiresPin).toBeFalsy();
 
     // Passwordless standalone /api/auth/login-pin route must no longer exist

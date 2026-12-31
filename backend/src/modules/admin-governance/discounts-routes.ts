@@ -6,7 +6,6 @@ import {
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import { buildDoctorPricing, loadDiscountMaps } from '../public-seo/consultation-discounts.js';
 import { checkAdminCsrf, requireManagerOrDev, toIsoOrNull } from './helpers.js';
@@ -14,7 +13,7 @@ import { checkAdminCsrf, requireManagerOrDev, toIsoOrNull } from './helpers.js';
 const uuidSchema = z.string().uuid();
 
 export async function adminDiscountsRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   // GET [ADMIN]/discounts — specialty defaults + per-doctor overrides + effective preview
   app.get(`${prefix}/discounts`, async (req, reply) => {

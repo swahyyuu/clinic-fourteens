@@ -18,6 +18,10 @@ import {
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
 import { createPaymentGatewayAdapter } from '../../adapters/payment-gateway.adapter.js';
 import { getEnv } from '../../config/env.js';
+import {
+  isRoleAllowedOnHost,
+  resolveRequestHostKind,
+} from '../../security/host-guard.js';
 import { pool } from '../../db/client.js';
 import { encryptAead } from '../../security/crypto.js';
 import { sanitizeAndConvertToWebp } from '../../security/media.js';
@@ -602,6 +606,10 @@ export async function authIdentityRoutes(app: FastifyInstance) {
               await client.query('COMMIT');
               return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
             }
+          } else if (!isRoleAllowedOnHost(user.role, resolveRequestHostKind(req))) {
+            // Anti-enumeration: reject cross-host sign-in with uniform 401
+            await client.query('COMMIT');
+            return reply.code(401).send({ error: 'UNAUTHENTICATED', message: 'Invalid email or password' });
           } else {
             // Customer with optional 6-digit PIN enabled enters 2-step challenge (NO session cookie yet).
             // Doctor and Admin logins remain completely exempt from customer PIN screen.
@@ -971,7 +979,7 @@ export async function authIdentityRoutes(app: FastifyInstance) {
     if (ctx) {
       await pool.query(`UPDATE user_sessions SET revoked_at = now() WHERE id = $1`, [ctx.sessionId]);
     }
-    clearAuthCookies(reply);
+    clearAuthCookies(reply, req);
     return reply.code(200).send({ ok: true });
   });
 
@@ -1259,7 +1267,7 @@ export async function authIdentityRoutes(app: FastifyInstance) {
 
     if (!updated.rows[0]) return sendUniformNotFound(reply);
     if (parsedId.data === ctx.sessionId) {
-      clearAuthCookies(reply);
+      clearAuthCookies(reply, req);
     }
 
     return reply.code(200).send({ ok: true, revokedCurrent: parsedId.data === ctx.sessionId });
@@ -1773,9 +1781,9 @@ export async function authIdentityRoutes(app: FastifyInstance) {
   });
 
   // -------------------------------------------------------------------------
-  // Hidden Store Dashboard Session Verification Endpoint (Stealth 404 Parity)
+  // Ops Portal Session Verification Endpoint (Host-Gated on ops.*)
   // -------------------------------------------------------------------------
-  app.get(`/api/${env.ADMIN_ROUTE_PREFIX}/session`, async (req, reply) => {
+  app.get('/api/ops/session', async (req, reply) => {
     setNoStoreHeaders(reply);
     const ctx = await loadSessionContext(req);
     if (!ctx || !isStaffRole(ctx.role)) {

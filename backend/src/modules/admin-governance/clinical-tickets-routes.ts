@@ -74,8 +74,7 @@ const resolveReconSchema = z
   .strict();
 
 export async function adminClinicalTicketsRoutes(app: FastifyInstance) {
-  const env = getEnv();
-  const prefix = `/api/${env.ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   // -------------------------------------------------------------------------
   // FR-60: Clinic Counter Offline Pickup Slip Lookup, Redemption & Void
@@ -260,7 +259,7 @@ export async function adminClinicalTicketsRoutes(app: FastifyInstance) {
             parsed.qrPayload,
             rx.id,
             rx.pickup_ref_id,
-            env.HMAC_PEPPER_KEY,
+            getEnv().HMAC_PEPPER_KEY,
           );
           if (!valid) {
             await client.query('ROLLBACK');

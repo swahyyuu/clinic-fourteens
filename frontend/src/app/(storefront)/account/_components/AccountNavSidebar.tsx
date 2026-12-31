@@ -10,7 +10,6 @@ import {
   MessageSquareHeart,
   Bell,
   ShieldCheck,
-  Stethoscope,
   User,
   Wallet,
 } from 'lucide-react';
@@ -31,7 +30,7 @@ const ACCOUNT_LINKS = [
   { href: '/account/wishlist', label: 'Wishlist', icon: Heart, built: true },
 ] as const;
 
-export function AccountNavSidebar({ isDoctor }: { isDoctor: boolean }) {
+export function AccountNavSidebar({ isDoctor: _isDoctor }: { isDoctor: boolean }) {
   const pathname = usePathname() ?? '';
 
   return (
@@ -58,16 +57,6 @@ export function AccountNavSidebar({ isDoctor }: { isDoctor: boolean }) {
           );
         })}
 
-        {isDoctor ? (
-          <Link
-            href="/doctor/workspace"
-            prefetch={false}
-            className="inline-flex shrink-0 items-center gap-2 rounded-pill bg-cf-apricot px-3.5 py-2 text-xs font-semibold text-cf-umber whitespace-nowrap transition-colors duration-micro hover:bg-cf-apricot-hover lg:mt-2 lg:w-full lg:rounded-md lg:px-3 lg:py-2.5 lg:text-sm"
-          >
-            <Stethoscope className="h-4 w-4 shrink-0" aria-hidden="true" />
-            <span>Doctor Workspace</span>
-          </Link>
-        ) : null}
       </nav>
     </aside>
   );

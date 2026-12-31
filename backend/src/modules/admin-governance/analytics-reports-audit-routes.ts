@@ -1,7 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { dispatchAnalyticsEvent } from '../../adapters/analytics.adapter.js';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import type { AuthenticatedContext } from '../auth-identity/helpers.js';
 import { setNoStoreHeaders } from '../auth-identity/helpers.js';
@@ -686,7 +685,7 @@ async function generateReportDataset(
 }
 
 export async function adminAnalyticsReportsAuditRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   // =========================================================================
   // FR-75: Analytics Dashboard (3 V1 OKR Funnels + Non-Blocking PostHog)

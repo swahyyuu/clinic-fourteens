@@ -8,7 +8,6 @@ import {
   Menu,
   Search,
   ShoppingCart,
-  Stethoscope,
   User,
   X,
 } from 'lucide-react';
@@ -796,9 +795,7 @@ export function StorefrontNavbar({
                         ) : (
                           <ul className="mt-2.5 max-h-64 space-y-2 overflow-y-auto">
                             {notifications.map((n) => {
-                              const defaultCenterHref = activeIsDoctor
-                                ? '/doctor/workspace/notifications'
-                                : '/account/notifications';
+                              const defaultCenterHref = '/account/notifications';
                               const safeTarget = isSafeRelativeUrl(n.targetUrl)
                                 ? n.targetUrl
                                 : defaultCenterHref;
@@ -862,11 +859,7 @@ export function StorefrontNavbar({
                           </ul>
                         )}
                         <Link
-                          href={
-                            activeIsDoctor
-                              ? '/doctor/workspace/notifications'
-                              : '/account/notifications'
-                          }
+                          href="/account/notifications"
                           data-testid="navbar-notifications-view-all"
                           className="mt-3 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-3 py-2 text-xs font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover"
                         >
@@ -893,16 +886,6 @@ export function StorefrontNavbar({
                   </span>
                 ) : null}
               </Link>
-
-              {activeIsDoctor ? (
-                <Link
-                  href="/doctor/workspace"
-                  className="hidden items-center gap-1.5 whitespace-nowrap rounded-pill bg-cf-apricot px-3 py-1.5 text-xs font-semibold text-cf-umber transition-colors duration-micro hover:bg-cf-apricot-hover md:inline-flex"
-                >
-                  <Stethoscope className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Doctor Workspace</span>
-                </Link>
-              ) : null}
 
               {activeUserLabel ? (
                 <div ref={accountRef} className="relative hidden sm:block">
@@ -1183,15 +1166,6 @@ export function StorefrontNavbar({
                 </Link>
               ) : null}
 
-              {activeIsDoctor ? (
-                <Link
-                  href="/doctor/workspace"
-                  className="mt-1 inline-flex items-center gap-2 rounded-md bg-cf-apricot px-3 py-2.5 text-sm font-semibold text-cf-umber"
-                >
-                  <Stethoscope className="h-4 w-4" aria-hidden="true" />
-                  <span>Doctor Workspace</span>
-                </Link>
-              ) : null}
               {activeUserLabel ? (
                 <>
                   <Link

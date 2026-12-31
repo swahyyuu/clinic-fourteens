@@ -27,7 +27,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
     .export({ type: 'spki', format: 'pem' })
     .toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = 'test-admin-prefix-001';
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -95,16 +97,16 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
-async function loginUser(app: FastifyInstance, email: string) {
+async function loginUser(app: FastifyInstance, email: string, host = 'shop.localhost') {
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
   const loginRes = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -122,6 +124,24 @@ function addDaysIso(days: number): string {
   const d = new Date();
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
+}
+
+
+function testInject(app: FastifyInstance, opts: Parameters<FastifyInstance["inject"]>[0]) {
+  if (typeof opts === "string") return app.inject(opts);
+  const url = opts.url ?? "";
+  const headers = { ...(opts.headers ?? {}) } as Record<string, string | undefined>;
+  if (!headers.host) {
+    const cookieStr = String(headers.cookie ?? "");
+    if (url.startsWith("/api/ops") || cookieStr.includes("cf_ops_session=")) {
+      headers.host = "ops.localhost";
+    } else if (url.startsWith("/api/doctor/") || cookieStr.includes("cf_doctor_session=")) {
+      headers.host = "doctor.localhost";
+    } else {
+      headers.host = "shop.localhost";
+    }
+  }
+  return app.inject({ ...opts, headers });
 }
 
 describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 5A PII, DEVELOPER Inline Audit)', () => {
@@ -176,17 +196,19 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     });
 
     await app.ready();
-    adminPrefix = `/api/${process.env.ADMIN_ROUTE_PREFIX}`;
+    adminPrefix = '/api/ops';
 
-    customer = await loginUser(app, 'siti.rahma@clinicfourteens.local');
-    doctor = await loginUser(app, 'dr.andi@clinicfourteens.local');
-    basicAdmin = await loginUser(app, 'admin@clinicfourteens.local');
-    manager = await loginUser(app, 'manager@clinicfourteens.local');
-    developer = await loginUser(app, 'dev@clinicfourteens.local');
+    customer = await loginUser(app, 'siti.rahma@clinicfourteens.local', 'shop.localhost');
+    doctor = await loginUser(app, 'dr.andi@clinicfourteens.local', 'doctor.localhost');
+    basicAdmin = await loginUser(app, 'admin@clinicfourteens.local', 'ops.localhost');
+    manager = await loginUser(app, 'manager@clinicfourteens.local', 'ops.localhost');
+    developer = await loginUser(app, 'dev@clinicfourteens.local', 'ops.localhost');
 
-    // Confirm DEVELOPER session cookie enforces SameSite=Strict
-    const devSessionCookie = developer.setCookie.find((c) => c.startsWith('cf_session=')) ?? '';
-    expect(devSessionCookie.toLowerCase()).toContain('samesite=strict');
+    // Confirm DEVELOPER session cookie is host-only cf_ops_session with HttpOnly + SameSite=Lax
+    const devSessionCookie = developer.setCookie.find((c) => c.startsWith('cf_ops_session=')) ?? '';
+    expect(devSessionCookie.toLowerCase()).toContain('samesite=lax');
+    expect(devSessionCookie.toLowerCase()).toContain('httponly');
+    expect(devSessionCookie.toLowerCase()).not.toContain('domain=');
 
     const specRes = await db.query<{ id: string }>(
       `SELECT id FROM doctor_specializations WHERE is_active = true ORDER BY name ASC LIMIT 1`,
@@ -297,7 +319,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
   });
 
   it('sanitizes unexpected 5xx database errors globally without leaking SQL or relation names', async () => {
-    const res = await app.inject({ method: 'GET', url: '/__test_5xx_sql_leak' });
+    const res = await testInject(app, { method: 'GET', url: '/__test_5xx_sql_leak' });
     expect(res.statusCode).toBe(500);
     const body = res.json() as { error: string; message: string; requestId?: string };
     expect(body.error).toBe('INTERNAL_ERROR');
@@ -307,21 +329,21 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
   it('enforces uniform 404 stealth parity and BASIC_ADMIN 403 across staff and PII routes', async () => {
     for (const url of [`${adminPrefix}/staff`, `${adminPrefix}/pii-requests`]) {
-      const guestRes = await app.inject({ method: 'GET', url });
+      const guestRes = await testInject(app, { method: 'GET', url });
       expect(guestRes.statusCode).toBe(404);
-      const custRes = await app.inject({
+      const custRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(customer.cookies) },
       });
       expect(custRes.statusCode).toBe(404);
-      const docRes = await app.inject({
+      const docRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(doctor.cookies) },
       });
       expect(docRes.statusCode).toBe(404);
-      const basicRes = await app.inject({
+      const basicRes = await testInject(app, {
         method: 'GET',
         url,
         headers: { cookie: cookieHeader(basicAdmin.cookies) },
@@ -333,7 +355,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
   it('enforces staff role hierarchy, email OTP invite, FR-55 paid-session protection, .pdf-only STR/SIP, and <=90d SIP alerts', async () => {
     // ADMIN_MANAGER blocked from creating ADMIN_MANAGER or DEVELOPER
     for (const forbiddenRole of ['ADMIN_MANAGER', 'DEVELOPER']) {
-      const forbidRes = await app.inject({
+      const forbidRes = await testInject(app, {
         method: 'POST',
         url: `${adminPrefix}/staff`,
         headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -348,7 +370,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     }
 
     // ADMIN_MANAGER blocked from modifying DEVELOPER
-    const editDevRes = await app.inject({
+    const editDevRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/staff/${developer.userId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -359,7 +381,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     // ADMIN_MANAGER provisions BASIC_ADMIN -> OTP queued in email_outbox
     const basicEmail = `staff-basic-${runTag}@clinicfourteens.local`;
     createdEmails.push(basicEmail);
-    const basicCreateRes = await app.inject({
+    const basicCreateRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -383,7 +405,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     // DEVELOPER provisions ADMIN_MANAGER successfully
     const mgrEmail = `staff-mgr-${runTag}@clinicfourteens.local`;
     createdEmails.push(mgrEmail);
-    const mgrCreateRes = await app.inject({
+    const mgrCreateRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff`,
       headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },
@@ -402,7 +424,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     createdEmails.push(docEmail);
     const strNum = `3174010000${String(Math.floor(100000 + Math.random() * 899999))}`;
     const sipNum = `SIP-W111-${runTag.toUpperCase()}`;
-    const docCreateRes = await app.inject({
+    const docCreateRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -433,7 +455,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
     // Reject renamed .png as .pdf (422)
     const fakePdf = buildMultipartSingleFile('file', 'sip.pdf', 'application/pdf', TINY_PNG);
-    const badPngRes = await app.inject({
+    const badPngRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff/${createdDocId}/credentials/sip`,
       headers: {
@@ -447,7 +469,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
     // Reject PDF containing /JavaScript (422)
     const jsPdfPart = buildMultipartSingleFile('file', 'str.pdf', 'application/pdf', JS_PDF);
-    const badJsRes = await app.inject({
+    const badJsRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff/${createdDocId}/credentials/str`,
       headers: {
@@ -461,7 +483,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
     // Reject PDF containing /Launch (422)
     const launchPdfPart = buildMultipartSingleFile('file', 'str.pdf', 'application/pdf', LAUNCH_PDF);
-    const badLaunchRes = await app.inject({
+    const badLaunchRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff/${createdDocId}/credentials/str`,
       headers: {
@@ -475,7 +497,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
     // Accept valid %PDF- for both STR and SIP and verify Wave 1.1 PDF.js stream serves it
     const validStr = buildMultipartSingleFile('file', 'str.pdf', 'application/pdf', VALID_PDF);
-    const strRes = await app.inject({
+    const strRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff/${createdDocId}/credentials/str`,
       headers: {
@@ -488,7 +510,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect(strRes.statusCode).toBe(200);
 
     const validSip = buildMultipartSingleFile('file', 'sip.pdf', 'application/pdf', VALID_PDF);
-    const sipRes = await app.inject({
+    const sipRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/staff/${createdDocId}/credentials/sip`,
       headers: {
@@ -500,13 +522,13 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     });
     expect(sipRes.statusCode).toBe(200);
 
-    const tokRes = await app.inject({
+    const tokRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${createdDocId}/credentials/str/token`,
     });
     expect(tokRes.statusCode).toBe(200);
     const token = (tokRes.json() as { token: string }).token;
-    const streamRes = await app.inject({
+    const streamRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${createdDocId}/credentials/str/stream?token=${encodeURIComponent(token)}`,
     });
@@ -562,7 +584,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
       [paidChatId, customer.userId, createdDocId],
     );
 
-    const suspendRes = await app.inject({
+    const suspendRes = await testInject(app, {
       method: 'PATCH',
       url: `${adminPrefix}/staff/${createdDocId}`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -583,7 +605,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
   });
 
   it('enforces 5A 15-minute single-record PII session with hard 403 relock on close/expiry', async () => {
-    const createRes = await app.inject({
+    const createRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/pii-requests`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -597,7 +619,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     const reqId = (createRes.json() as { request: { id: string } }).request.id;
     createdPiiReqIds.push(reqId);
 
-    const viewRes = await app.inject({
+    const viewRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/pii-requests/${reqId}/view`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -608,7 +630,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     const viewData = viewRes.json() as { record: { nik: string; faceImageUrl: string } };
     expect(viewData.record.nik).toBe(testNik);
 
-    const faceRes = await app.inject({
+    const faceRes = await testInject(app, {
       method: 'GET',
       url: viewData.record.faceImageUrl,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -618,7 +640,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect(faceRes.headers['cache-control']).toContain('no-store');
 
     // Close session -> hard 403 PII_SESSION_EXPIRED on both /view and /face
-    const closeRes = await app.inject({
+    const closeRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/pii-requests/${reqId}/close`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -626,7 +648,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     });
     expect(closeRes.statusCode).toBe(200);
 
-    const relockedView = await app.inject({
+    const relockedView = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/pii-requests/${reqId}/view`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -634,7 +656,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect(relockedView.statusCode).toBe(403);
     expect((relockedView.json() as { error: string }).error).toBe('PII_SESSION_EXPIRED');
 
-    const relockedFace = await app.inject({
+    const relockedFace = await testInject(app, {
       method: 'GET',
       url: viewData.record.faceImageUrl,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -642,7 +664,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect(relockedFace.statusCode).toBe(403);
 
     // Backdated expiry without close also enforces hard 403
-    const createRes2 = await app.inject({
+    const createRes2 = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/pii-requests`,
       headers: { cookie: cookieHeader(manager.cookies), 'x-csrf-token': manager.csrf },
@@ -660,7 +682,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
       `UPDATE pii_requests SET expires_at = now() - INTERVAL '1 minute' WHERE id = $1`,
       [reqId2],
     );
-    const expiredRes = await app.inject({
+    const expiredRes = await testInject(app, {
       method: 'GET',
       url: `${adminPrefix}/pii-requests/${reqId2}/view`,
       headers: { cookie: cookieHeader(manager.cookies) },
@@ -672,14 +694,14 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
   it('enforces DEVELOPER step-up, fail-closed immutable developer_access_logs, and keeps clinical-ops/chats metadata-only', async () => {
     // BASIC_ADMIN and ADMIN_MANAGER blocked from developer routes
     for (const actor of [basicAdmin, manager]) {
-      const su = await app.inject({
+      const su = await testInject(app, {
         method: 'POST',
         url: `${adminPrefix}/developer/step-up`,
         headers: { cookie: cookieHeader(actor.cookies), 'x-csrf-token': actor.csrf },
         payload: { method: 'OTP', code: '123456' },
       });
       expect(su.statusCode).toBe(403);
-      const ins = await app.inject({
+      const ins = await testInject(app, {
         method: 'POST',
         url: `${adminPrefix}/developer/inspect`,
         headers: { cookie: cookieHeader(actor.cookies), 'x-csrf-token': actor.csrf },
@@ -695,7 +717,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
 
     // Ensure clinical-ops/chats remains strictly metadata-only for BASIC_ADMIN and ADMIN_MANAGER
     for (const actor of [basicAdmin, manager]) {
-      const metaRes = await app.inject({
+      const metaRes = await testInject(app, {
         method: 'GET',
         url: `${adminPrefix}/clinical-ops/chats`,
         headers: { cookie: cookieHeader(actor.cookies) },
@@ -709,7 +731,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     await db.query(`UPDATE user_sessions SET step_up_verified_at = NULL WHERE user_id = $1`, [
       developer.userId,
     ]);
-    const noStepUpRes = await app.inject({
+    const noStepUpRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/developer/inspect`,
       headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },
@@ -724,7 +746,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect((noStepUpRes.json() as { error: string }).error).toBe('STEP_UP_REQUIRED');
 
     // Request OTP -> fetch from Mailpit (or email_outbox fallback if Mailpit offline)
-    const otpReqRes = await app.inject({
+    const otpReqRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/developer/step-up/request-otp`,
       headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },
@@ -740,7 +762,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     const otpCode = outboxOtpRes.rows[0]!.payload.code;
     expect(otpCode).toMatch(/^\d{6}$/);
 
-    const verifyStepUpRes = await app.inject({
+    const verifyStepUpRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/developer/step-up`,
       headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },
@@ -750,7 +772,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     expect((verifyStepUpRes.json() as { stepUpActive: boolean }).stepUpActive).toBe(true);
 
     // Inspect LIVE_CHAT_SESSION with inline reason -> decrypts text + symptom stream + writes developer_access_logs
-    const inspectRes = await app.inject({
+    const inspectRes = await testInject(app, {
       method: 'POST',
       url: `${adminPrefix}/developer/inspect`,
       headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },
@@ -772,7 +794,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
     const attachUrl = inspectData.chat.messages[0]?.attachmentUrl;
     expect(attachUrl).toBeTruthy();
 
-    const attachRes = await app.inject({
+    const attachRes = await testInject(app, {
       method: 'GET',
       url: attachUrl!,
       headers: { cookie: cookieHeader(developer.cookies) },
@@ -807,7 +829,7 @@ describe('Wave 1.11 Governance Integration (5xx Sanitizer, Staff & PDF STR/SIP, 
         FOR EACH ROW EXECUTE FUNCTION __test_block_dev_log_insert();
     `);
     try {
-      const failClosedRes = await app.inject({
+      const failClosedRes = await testInject(app, {
         method: 'POST',
         url: `${adminPrefix}/developer/inspect`,
         headers: { cookie: cookieHeader(developer.cookies), 'x-csrf-token': developer.csrf },

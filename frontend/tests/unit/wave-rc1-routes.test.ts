@@ -6,7 +6,7 @@ import { PROVIDER_LOGO_REGISTRY } from '../../src/lib/provider-logos';
 
 const FRONTEND_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
-describe('Wave rc1-1 routes and object-key media wiring', () => {
+describe('Wave rc1-1 & rc2-1 storefront routes and isolation', () => {
   it('exposes /appointments redirect route file for customers and guests', () => {
     const routePath = path.resolve(FRONTEND_ROOT, 'src/app/(storefront)/appointments/page.tsx');
     expect(fs.existsSync(routePath)).toBe(true);
@@ -26,11 +26,9 @@ describe('Wave rc1-1 routes and object-key media wiring', () => {
     expect(PROVIDER_LOGO_REGISTRY.GRAB_EXPRESS?.objectKey).toBe('brand-logo/grab-express.webp');
   });
 
-  it('keeps ADMIN_ROUTE_PREFIX strictly server-side with uniform 404 parity', () => {
-    const layoutPath = path.resolve(FRONTEND_ROOT, 'src/app/[adminPrefix]/layout.tsx');
-    const content = fs.readFileSync(layoutPath, 'utf8');
-    expect(content).toContain('isMatchingAdminPrefix');
-    expect(content).toContain('notFound()');
-    expect(content).not.toContain('NEXT_PUBLIC_');
+  it('removes [adminPrefix], Doctor Workspace, and admin-prefix helper from storefront app', () => {
+    expect(fs.existsSync(path.resolve(FRONTEND_ROOT, 'src/app/[adminPrefix]'))).toBe(false);
+    expect(fs.existsSync(path.resolve(FRONTEND_ROOT, 'src/app/(doctor)'))).toBe(false);
+    expect(fs.existsSync(path.resolve(FRONTEND_ROOT, 'src/lib/admin-prefix.ts'))).toBe(false);
   });
 });

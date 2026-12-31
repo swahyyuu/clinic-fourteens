@@ -13,7 +13,6 @@ import {
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import { sweepBatchExpiryStatuses } from '../../jobs/expiry-sweeps.js';
 import { sanitizeAndConvertToWebp } from '../../security/media.js';
@@ -407,7 +406,7 @@ function validateClinicalFieldsComplete(fields: {
 }
 
 export async function adminCatalogSeoRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
   const storage = createMediaStorageAdapter();
 
   // =========================================================================
@@ -1231,7 +1230,6 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
         const managersRes = await client.query<{ id: string }>(
           `SELECT id FROM users WHERE role IN ('ADMIN_MANAGER', 'DEVELOPER') AND status = 'ACTIVE'`,
         );
-        const adminPrefix = getEnv().ADMIN_ROUTE_PREFIX;
         for (const mgr of managersRes.rows) {
           await client.query(
             `INSERT INTO notifications (user_id, category, title, body, target_url)
@@ -1240,7 +1238,7 @@ export async function adminCatalogSeoRoutes(app: FastifyInstance) {
               mgr.id,
               `SEO Article Pending Review`,
               `"${current.title}" was submitted for editorial approval.`,
-              `/${adminPrefix}/articles`,
+              '/articles',
             ],
           );
         }

@@ -15,7 +15,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
   process.env.RX_SIGNING_PRIVATE_KEY_V1 = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
   process.env.RX_SIGNING_PUBLIC_KEY_V1 = publicKey.export({ type: 'spki', format: 'pem' }).toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = 'test-admin-prefix-001';
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -479,6 +481,7 @@ describe('M3 Pharmacy Catalog, Product Detail, Wishlist, Cart & OTC Coupon integ
     expect(sitemapRes.statusCode).toBe(200);
     const body = sitemapRes.json() as { products: Array<{ slug: string }> };
     expect(body.products.some((p) => p.slug === 'paracetamol-500mg')).toBe(true);
-    expect(sitemapRes.body).not.toContain(process.env.ADMIN_ROUTE_PREFIX!);
+    expect(sitemapRes.body).not.toContain('/api/ops');
+    expect(sitemapRes.body).not.toContain('/doctor/workspace');
   });
 });

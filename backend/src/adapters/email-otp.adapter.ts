@@ -227,43 +227,49 @@ export type EmailTemplate =
 export function renderEmailTemplate(
   template: string,
   payload: Record<string, unknown>,
+  origins?: { shopOrigin: string; doctorOrigin: string; opsOrigin: string },
 ): { subject: string; text: string } {
   const code = String(payload.code ?? '');
+  const shopOrigin = (origins?.shopOrigin ?? process.env.SHOP_ORIGIN ?? 'http://shop.localhost').replace(/\/+$/, '');
+  const doctorOrigin = (origins?.doctorOrigin ?? process.env.DOCTOR_ORIGIN ?? 'http://doctor.localhost').replace(/\/+$/, '');
+  const opsOrigin = (origins?.opsOrigin ?? process.env.OPS_ORIGIN ?? 'http://ops.localhost').replace(/\/+$/, '');
+
   if (template === 'PASSWORD_RESET_OTP') {
     return {
       subject: 'Clinic Fourteens — Password reset verification code',
-      text: `Your Clinic Fourteens password reset code is ${code}. It expires in 10 minutes. If you did not request this, you can safely ignore this message.`,
+      text: `Your Clinic Fourteens password reset code is ${code}. It expires in 10 minutes. Sign in at ${shopOrigin}/login once reset. If you did not request this, you can safely ignore this message.`,
     };
   }
   if (template === 'PIN_RESET_OTP') {
     return {
       subject: 'Clinic Fourteens — Login PIN reset verification code',
-      text: `Your Clinic Fourteens 6-digit login PIN reset code is ${code}. It expires in 10 minutes. If you did not request this, you can safely ignore this message.`,
+      text: `Your Clinic Fourteens 6-digit login PIN reset code is ${code}. It expires in 10 minutes. Return to ${shopOrigin}/login to sign in. If you did not request this, you can safely ignore this message.`,
     };
   }
   if (template === 'WALLET_LINK_OTP') {
     const provider = String(payload.provider ?? 'E-Wallet');
     return {
       subject: `Clinic Fourteens — Verify your ${provider} wallet link`,
-      text: `Your 6-digit verification code to link ${provider} is ${code}. It expires in 10 minutes.`,
+      text: `Your 6-digit verification code to link ${provider} is ${code}. It expires in 10 minutes. Manage linked wallets at ${shopOrigin}/account/wallets.`,
     };
   }
   if (template === 'STAFF_INVITE_OTP') {
     const roleLabel = String(payload.roleLabel ?? 'Staff');
+    const portalOrigin = /doctor/i.test(roleLabel) ? doctorOrigin : opsOrigin;
     return {
       subject: 'Clinic Fourteens — Staff account invitation & verification code',
-      text: `Your Clinic Fourteens ${roleLabel} account has been provisioned. Open Forgot Password with your work email and enter code ${code} (expires in 10 minutes) to set your password.`,
+      text: `Your Clinic Fourteens ${roleLabel} account has been provisioned. Open ${portalOrigin}/login (or Forgot Password) with your work email and enter code ${code} (expires in 10 minutes) to set your password.`,
     };
   }
   if (template === 'DEVELOPER_STEP_UP_OTP') {
     return {
       subject: 'Clinic Fourteens — Developer step-up verification code',
-      text: `Your 6-digit step-up verification code is ${code}. It expires in 10 minutes. Every inspection performed after step-up is permanently logged.`,
+      text: `Your 6-digit step-up verification code for ${opsOrigin} is ${code}. It expires in 10 minutes. Every inspection performed after step-up is permanently logged.`,
     };
   }
   return {
     subject: 'Clinic Fourteens — Verify your email address',
-    text: `Welcome to Clinic Fourteens. Your 6-digit email verification code is ${code}. It expires in 10 minutes.`,
+    text: `Welcome to Clinic Fourteens. Your 6-digit email verification code is ${code}. It expires in 10 minutes. Complete verification at ${shopOrigin}/verify-email.`,
   };
 }
 

@@ -1,0 +1,245 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Brand & Surfaces (docs/DESIGN.md) */
+  --cf-sky: #C6E7FF;
+  --cf-sky-hover: #AEDBFF;
+  --cf-cyan: #D4F6FF;
+  --cf-surface: #FBFBFB;
+  --cf-apricot: #FFDDAE;
+  --cf-apricot-hover: #FFCE8F;
+
+  /* Inks & Borders */
+  --cf-ink: #0F172A;
+  --cf-navy: #0F2942;
+  --cf-muted: #475569;
+  --cf-umber: #5C2D00;
+  --cf-border: rgba(15, 41, 66, 0.08);
+  --cf-border-strong: rgba(15, 41, 66, 0.16);
+
+  /* Semantic & Golongan Obat Regulatory Tokens */
+  --cf-obat-bebas: #16A34A;
+  --cf-obat-bebas-bg: #DCFCE7;
+  --cf-obat-bebas-text: #14532D;
+
+  --cf-obat-terbatas: #2563EB;
+  --cf-obat-terbatas-bg: #DBEAFE;
+  --cf-obat-terbatas-text: #1E3A8A;
+
+  --cf-obat-keras: #DC2626;
+  --cf-obat-keras-bg: #FEE2E2;
+  --cf-obat-keras-text: #7F1D1D;
+
+  --cf-danger: #DC2626;
+  --cf-danger-hover: #B91C1C;
+  --cf-success: #15803D;
+  --cf-success-bg: #DCFCE7;
+
+  /* Radii & Elevation */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-pill: 9999px;
+  --shadow-card: 0 4px 20px rgba(15, 41, 66, 0.05);
+  --shadow-nav: 0 8px 30px rgba(15, 41, 66, 0.08);
+  --shadow-modal: 0 20px 50px rgba(15, 41, 66, 0.14);
+
+  /* Motion Durations & Easing */
+  --dur-micro: 120ms;
+  --dur-base: 200ms;
+  --dur-panel: 280ms;
+  --ease-clinical: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+body {
+  color: var(--cf-ink);
+  background: linear-gradient(180deg, var(--cf-cyan) 0%, var(--cf-surface) 420px);
+  font-family: var(--font-inter), system-ui, sans-serif;
+  min-height: 100vh;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes cf-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.cf-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(198, 231, 255, 0.28) 25%,
+    rgba(212, 246, 255, 0.55) 50%,
+    rgba(198, 231, 255, 0.28) 75%
+  );
+  background-size: 200% 100%;
+  animation: cf-shimmer 1.6s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-skeleton {
+    animation: none;
+  }
+}
+
+:focus-visible {
+  outline: 2px solid var(--cf-navy);
+  outline-offset: 2px;
+}
+
+@media print {
+  .cf-credential-preview {
+    display: none !important;
+  }
+}
+
+/* Wave rc1-4: Lightweight CSS-only transform/opacity flow animations */
+@keyframes cf-flow-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: translateX(0);
+  }
+  50% {
+    opacity: 1;
+    transform: translateX(4px);
+  }
+}
+
+@keyframes cf-step-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+.cf-flow-arrow {
+  animation: cf-flow-pulse 2.2s var(--ease-clinical) infinite;
+}
+
+.cf-step-badge {
+  animation: cf-step-float 3s var(--ease-clinical) infinite;
+}
+
+/* Dual-range slider thumb hit targets */
+.cf-dual-range {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.cf-dual-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--cf-navy);
+  background: var(--cf-surface);
+  box-shadow: 0 2px 6px rgba(15, 41, 66, 0.16);
+  cursor: grab;
+}
+
+.cf-dual-range::-webkit-slider-thumb:active {
+  cursor: grabbing;
+  background: var(--cf-sky);
+}
+
+.cf-dual-range::-moz-range-thumb {
+  pointer-events: auto;
+  height: 18px;
+  width: 18px;
+  border-radius: 9999px;
+  border: 2px solid var(--cf-navy);
+  background: var(--cf-surface);
+  box-shadow: 0 2px 6px rgba(15, 41, 66, 0.16);
+  cursor: grab;
+}
+
+.cf-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.cf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cf-flow-arrow,
+  .cf-step-badge {
+    animation: none !important;
+  }
+}
+
+/* Wave rc1-7: GPU-composited 3D scroll-reveal & smooth interactive transitions */
+.cf-reveal-3d {
+  opacity: 0;
+  transform: perspective(1000px) translate3d(0, 18px, 0) rotateX(4deg) scale(0.985);
+  transform-origin: center top;
+  transition:
+    opacity var(--dur-panel) var(--ease-clinical),
+    transform var(--dur-panel) var(--ease-clinical);
+  will-change: opacity, transform;
+}
+
+.cf-reveal-3d--visible {
+  opacity: 1;
+  transform: none;
+  will-change: auto;
+}
+
+.cf-card-interactive {
+  transition:
+    transform var(--dur-micro) var(--ease-clinical),
+    box-shadow var(--dur-micro) var(--ease-clinical),
+    border-color var(--dur-micro) var(--ease-clinical),
+    opacity var(--dur-micro) var(--ease-clinical);
+}
+
+.cf-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+}
+
+@media (prefers-reduced-motion: reduce), print {
+  .cf-reveal-3d {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+    transition-delay: 0ms !important;
+    will-change: auto !important;
+  }
+  .cf-card-interactive:hover {
+    transform: none !important;
+  }
+}
+

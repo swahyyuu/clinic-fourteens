@@ -6,7 +6,6 @@ import {
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import { getWibClock } from '../public-seo/helpers.js';
 import {
@@ -23,7 +22,7 @@ import {
 const uuidSchema = z.string().uuid();
 
 export async function adminReviewsRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
 
   app.get(`${prefix}/reviews`, async (req, reply) => {
     const ctx = await requireStaff(req, reply);

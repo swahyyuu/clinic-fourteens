@@ -18,7 +18,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
     .export({ type: 'spki', format: 'pem' })
     .toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = 'test-admin-prefix-001';
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -128,7 +130,7 @@ describe('Wave 1.12 Analytics, Sanitized Reports, 7+1 Immutable Audit Logs & UU 
 
     const { buildServer } = await import('../../src/server.js');
     app = await buildServer();
-    adminPrefix = `/api/${process.env.ADMIN_ROUTE_PREFIX}`;
+    adminPrefix = '/api/ops';
 
     customer = await loginUser(app, 'siti.rahma@clinicfourteens.local');
     basicAdmin = await loginUser(app, 'admin@clinicfourteens.local');

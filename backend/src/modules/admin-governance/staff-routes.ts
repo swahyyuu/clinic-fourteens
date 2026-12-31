@@ -11,7 +11,6 @@ import {
   enqueueEmailOutbox,
 } from '../../adapters/email-otp.adapter.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
-import { getEnv } from '../../config/env.js';
 import { pool } from '../../db/client.js';
 import { sweepDoctorSipExpiryAlerts } from '../../jobs/expiry-sweeps.js';
 import { sanitizeAndConvertToWebp, validateCredentialPdf } from '../../security/media.js';
@@ -176,7 +175,7 @@ function roleDisplayLabel(role: string): string {
 }
 
 export async function adminStaffRoutes(app: FastifyInstance) {
-  const prefix = `/api/${getEnv().ADMIN_ROUTE_PREFIX}`;
+  const prefix = '/api/ops';
   const storage = createMediaStorageAdapter();
 
   // -------------------------------------------------------------------------
@@ -478,7 +477,7 @@ export async function adminStaffRoutes(app: FastifyInstance) {
           [
             `Staff Provisioned: ${roleDisplayLabel(input.role)}`,
             `${input.fullName} (${input.email}) was provisioned by ${ctx.user.full_name}. Onboarding verification invite queued.`,
-            `/${getEnv().ADMIN_ROUTE_PREFIX}/staff`,
+            '/staff',
           ],
         );
 

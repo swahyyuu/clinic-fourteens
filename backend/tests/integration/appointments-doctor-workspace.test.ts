@@ -27,7 +27,9 @@ if (!process.env.RX_SIGNING_PRIVATE_KEY_V1 || !process.env.RX_SIGNING_PUBLIC_KEY
     .export({ type: 'spki', format: 'pem' })
     .toString();
 }
-if (!process.env.ADMIN_ROUTE_PREFIX) process.env.ADMIN_ROUTE_PREFIX = 'test-admin-prefix-001';
+process.env.SHOP_ORIGIN = 'http://shop.localhost';
+process.env.DOCTOR_ORIGIN = 'http://doctor.localhost';
+process.env.OPS_ORIGIN = 'http://ops.localhost';
 if (!process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32) {
   process.env.SESSION_SECRET = crypto.randomBytes(32).toString('base64');
 }
@@ -61,16 +63,16 @@ function mergeCookies(target: Map<string, string>, incoming: string | string[] |
   }
 }
 
-async function loginUser(app: FastifyInstance, email: string) {
+async function loginUser(app: FastifyInstance, email: string, host = 'shop.localhost') {
   const cookies = new Map<string, string>();
-  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf' });
+  const csrfRes = await app.inject({ method: 'GET', url: '/api/auth/csrf', headers: { host } });
   mergeCookies(cookies, csrfRes.headers['set-cookie']);
   const csrf = cookies.get('cf_csrf') ?? '';
 
   const loginRes = await app.inject({
     method: 'POST',
     url: '/api/auth/login',
-    headers: { cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
+    headers: { host, cookie: cookieHeader(cookies), 'x-csrf-token': csrf },
     payload: { email, password: 'ClinicFourteens#2026' },
   });
   expect(loginRes.statusCode).toBe(200);
@@ -101,6 +103,24 @@ function buildMultipartSingleFile(params: {
     contentType: `multipart/form-data; boundary=${boundary}`,
     payload: Buffer.concat(chunks),
   };
+}
+
+
+function testInject(app: FastifyInstance, opts: Parameters<FastifyInstance["inject"]>[0]) {
+  if (typeof opts === "string") return app.inject(opts);
+  const url = opts.url ?? "";
+  const headers = { ...(opts.headers ?? {}) } as Record<string, string | undefined>;
+  if (!headers.host) {
+    const cookieStr = String(headers.cookie ?? "");
+    if (url.startsWith("/api/ops") || cookieStr.includes("cf_ops_session=")) {
+      headers.host = "ops.localhost";
+    } else if (url.startsWith("/api/doctor/") || cookieStr.includes("cf_doctor_session=")) {
+      headers.host = "doctor.localhost";
+    } else {
+      headers.host = "shop.localhost";
+    }
+  }
+  return app.inject({ ...opts, headers });
 }
 
 describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & FR-55 Suspension', () => {
@@ -148,11 +168,11 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     });
     await adminDb.connect();
 
-    budi = await loginUser(app, 'budi.santoso@clinicfourteens.local');
-    siti = await loginUser(app, 'siti.rahma@clinicfourteens.local');
-    drAndi = await loginUser(app, 'dr.andi@clinicfourteens.local');
-    drMaya = await loginUser(app, 'dr.maya@clinicfourteens.local');
-    adminManager = await loginUser(app, 'manager@clinicfourteens.local');
+    budi = await loginUser(app, 'budi.santoso@clinicfourteens.local', 'shop.localhost');
+    siti = await loginUser(app, 'siti.rahma@clinicfourteens.local', 'shop.localhost');
+    drAndi = await loginUser(app, 'dr.andi@clinicfourteens.local', 'doctor.localhost');
+    drMaya = await loginUser(app, 'dr.maya@clinicfourteens.local', 'doctor.localhost');
+    adminManager = await loginUser(app, 'manager@clinicfourteens.local', 'ops.localhost');
 
     for (const id of [drAndi.userId, drMaya.userId]) {
       const r = await adminDb.query<{
@@ -243,7 +263,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     const todayWib = getWibClock(new Date()).dateIso;
     const tomorrowWib = addDaysToDateIso(todayWib, 1);
 
-    const badRes = await app.inject({
+    const badRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}/slots?date=${tomorrowWib}`,
     });
@@ -253,7 +273,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     );
 
     // break_blocked = true -> 11 slots
-    const blockedBreakRes = await app.inject({
+    const blockedBreakRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}/slots?date=${targetDateWib}`,
     });
@@ -266,7 +286,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(blockedJson.slots.some((s) => s.startTime === '11:30')).toBe(false);
 
     // Toggle break open -> 14 slots
-    const openBreakPatch = await app.inject({
+    const openBreakPatch = await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -274,7 +294,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     });
     expect(openBreakPatch.statusCode).toBe(200);
 
-    const openBreakRes = await app.inject({
+    const openBreakRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}/slots?date=${targetDateWib}`,
     });
@@ -282,7 +302,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect((openBreakRes.json() as { totalSlotCount: number }).totalSlotCount).toBe(14);
 
     // Doctor manually blocks 14:00 WIB with zero bookings
-    const blockRes = await app.inject({
+    const blockRes = await testInject(app, {
       method: 'POST',
       url: '/api/doctor/blocks',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -292,7 +312,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     const blockId = (blockRes.json() as { id: string }).id;
     createdBlockIds.push(blockId);
 
-    const afterBlockRes = await app.inject({
+    const afterBlockRes = await testInject(app, {
       method: 'GET',
       url: `/api/public/doctors/${drAndi.userId}/slots?date=${targetDateWib}`,
     });
@@ -302,7 +322,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(slot14?.available).toBe(false);
 
     // Direct booking on blocked slot returns 409
-    const directBookRes = await app.inject({
+    const directBookRes = await testInject(app, {
       method: 'POST',
       url: '/api/appointments',
       headers: {
@@ -319,7 +339,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(directBookRes.statusCode).toBe(409);
 
     // Restore break_blocked = true for subsequent tests
-    await app.inject({
+    await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -330,7 +350,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
   it('prevents concurrent double-booking on the same 30-min WIB slot (1 succeeds, 1 gets 409)', async () => {
     const slotIso = wibDateTimeToUtcDate(targetDateWib, '10:00').toISOString();
     const [r1, r2] = await Promise.all([
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/appointments',
         headers: {
@@ -344,7 +364,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
           visitReason: 'Persistent cough and mild fever for four days',
         },
       }),
-      app.inject({
+      testInject(app, {
         method: 'POST',
         url: '/api/appointments',
         headers: {
@@ -371,7 +391,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
   it('handles confirm -> 24h hold expiry reopening slot, decline freeing slot, coupon reject (422), paid finality & late webhook alert', async () => {
     const slotIso = wibDateTimeToUtcDate(targetDate2Wib, '09:30').toISOString();
     // 1. Create & Decline frees slot immediately
-    const req1 = await app.inject({
+    const req1 = await testInject(app, {
       method: 'POST',
       url: '/api/appointments',
       headers: {
@@ -389,7 +409,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     const declId = (req1.json() as { appointment: { id: string } }).appointment.id;
     createdApptIds.push(declId);
 
-    const declRes = await app.inject({
+    const declRes = await testInject(app, {
       method: 'POST',
       url: `/api/doctor/appointments/${declId}/decision`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -399,7 +419,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect((declRes.json() as { status: string }).status).toBe('DECLINED_BY_DOCTOR');
 
     // 2. Re-book exact same slot -> confirm -> expire -> late webhook raises reconciliation alert
-    const req2 = await app.inject({
+    const req2 = await testInject(app, {
       method: 'POST',
       url: '/api/appointments',
       headers: {
@@ -417,7 +437,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     const expId = (req2.json() as { appointment: { id: string } }).appointment.id;
     createdApptIds.push(expId);
 
-    const confirmRes = await app.inject({
+    const confirmRes = await testInject(app, {
       method: 'POST',
       url: `/api/doctor/appointments/${expId}/decision`,
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -427,7 +447,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect((confirmRes.json() as { status: string }).status).toBe('AWAITING_PAYMENT_24H');
 
     // Reject coupon on payment (422)
-    const badCouponPay = await app.inject({
+    const badCouponPay = await testInject(app, {
       method: 'POST',
       url: `/api/appointments/${expId}/pay`,
       headers: {
@@ -440,7 +460,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(badCouponPay.statusCode).toBe(422);
 
     // Initiate valid payment -> backdate payment_expires_at -> run sweep
-    const initPay = await app.inject({
+    const initPay = await testInject(app, {
       method: 'POST',
       url: `/api/appointments/${expId}/pay`,
       headers: {
@@ -474,7 +494,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     });
     const whTs = String(Math.floor(Date.now() / 1000));
     const whSig = paymentAdapter.signWebhook(whBody, whTs);
-    const whRes = await app.inject({
+    const whRes = await testInject(app, {
       method: 'POST',
       url: '/api/webhooks/payments',
       headers: {
@@ -494,7 +514,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(alertRes.rows[0]?.status).toBe('OPEN');
 
     // 3. Reopen exact slot -> request -> confirm -> pay -> CONFIRMED_PAID -> block post-paid cancel (409) & block overwrite (409)
-    const req3 = await app.inject({
+    const req3 = await testInject(app, {
       method: 'POST',
       url: '/api/appointments',
       headers: {
@@ -514,7 +534,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
 
     expect(
       (
-        await app.inject({
+        await testInject(app, {
           method: 'POST',
           url: `/api/doctor/appointments/${paidId}/decision`,
           headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -523,7 +543,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
       ).statusCode,
     ).toBe(200);
 
-    const payInit2 = await app.inject({
+    const payInit2 = await testInject(app, {
       method: 'POST',
       url: `/api/appointments/${paidId}/pay`,
       headers: {
@@ -536,7 +556,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(payInit2.statusCode).toBe(200);
     const payId2 = (payInit2.json() as { payment: { id: string } }).payment.id;
 
-    const confirmPay2 = await app.inject({
+    const confirmPay2 = await testInject(app, {
       method: 'POST',
       url: `/api/payments/${payId2}/confirm`,
       headers: {
@@ -551,7 +571,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     );
 
     // Post-paid cancel strictly blocked (409)
-    const cancelPaid = await app.inject({
+    const cancelPaid = await testInject(app, {
       method: 'POST',
       url: `/api/appointments/${paidId}/cancel-unpaid`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -559,7 +579,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect(cancelPaid.statusCode).toBe(409);
 
     // Blocking slot with CONFIRMED_PAID strictly rejected (409)
-    const blockPaid = await app.inject({
+    const blockPaid = await testInject(app, {
       method: 'POST',
       url: '/api/doctor/blocks',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -570,15 +590,16 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
 
   it('enforces 4-hour Doctor Online notification cooldown, signature .webp conversion & SVG reject, and DOCTOR RBAC', async () => {
     // Non-doctor denied on /api/doctor/*
-    const nonDocRes = await app.inject({
+    const nonDocRes = await testInject(app, {
       method: 'GET',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(budi.cookies) },
     });
-    expect(nonDocRes.statusCode).toBe(403);
+    // Customer cf_session cookie is strictly rejected on doctor.localhost (401 Unauthenticated)
+    expect(nonDocRes.statusCode).toBe(401);
 
     // Opt-in follow
-    const followRes = await app.inject({
+    const followRes = await testInject(app, {
       method: 'POST',
       url: `/api/doctors/${drAndi.userId}/follow-online`,
       headers: { cookie: cookieHeader(budi.cookies), 'x-csrf-token': budi.csrf },
@@ -587,7 +608,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     expect((followRes.json() as { isFollowingOnline: boolean }).isFollowingOnline).toBe(true);
 
     // First OFFLINE -> ONLINE sends alert
-    const on1 = await app.inject({
+    const on1 = await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -600,13 +621,13 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     });
 
     // Toggle OFFLINE then ONLINE again within 4h -> suppressed
-    await app.inject({
+    await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
       payload: { availabilityStatus: 'OFFLINE' },
     });
-    const on2 = await app.inject({
+    const on2 = await testInject(app, {
       method: 'PATCH',
       url: '/api/doctor/availability',
       headers: { cookie: cookieHeader(drAndi.cookies), 'x-csrf-token': drAndi.csrf },
@@ -625,7 +646,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
       contentType: 'image/png',
       data: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'),
     });
-    const badSig = await app.inject({
+    const badSig = await testInject(app, {
       method: 'POST',
       url: '/api/doctor/signature',
       headers: {
@@ -649,7 +670,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
       contentType: 'image/png',
       data: pngBuf,
     });
-    const okSig = await app.inject({
+    const okSig = await testInject(app, {
       method: 'POST',
       url: '/api/doctor/signature',
       headers: {
@@ -663,7 +684,7 @@ describe('Wave 1.7: M5 30-Min Appointments, M6 Doctor Workspace, 4h Cooldown & F
     const sigUrl = (okSig.json() as { signatureUrl: string }).signatureUrl;
     expect(sigUrl).toMatch(/^\/api\/doctor\/signature\/[0-9a-f-]{36}\.webp$/);
 
-    const getSig = await app.inject({
+    const getSig = await testInject(app, {
       method: 'GET',
       url: sigUrl,
       headers: { cookie: cookieHeader(drAndi.cookies) },

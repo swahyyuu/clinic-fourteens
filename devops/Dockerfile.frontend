@@ -8,6 +8,8 @@ COPY package.json tsconfig.base.json ./
 COPY shared/package.json ./shared/
 COPY backend/package.json ./backend/
 COPY frontend/package.json ./frontend/
+COPY frontend-doctor/package.json ./frontend-doctor/
+COPY frontend-ops/package.json ./frontend-ops/
 
 RUN npm install --workspace=@clinic-fourteens/shared --workspace=@clinic-fourteens/frontend --include-workspace-root=true
 

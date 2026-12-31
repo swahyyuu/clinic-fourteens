@@ -3,7 +3,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ProductReviewsSection } from '../../src/app/(public)/pharmacy/[slug]/ProductReviewsSection';
-import { AdminReviewsView } from '../../src/app/[adminPrefix]/reviews/AdminReviewsView';
+import { AdminReviewsView } from '../../../frontend-ops/src/app/(console)/reviews/AdminReviewsView';
 import type { ProductReviewItem, ProductReviewSummary } from '../../src/lib/pharmacy-api';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -317,6 +317,6 @@ describe('Wave rc1-5 ProductReviewsSection & AdminReviewsView UI', () => {
 
     const patchCall = fetchMock.mock.calls.find((c) => c[1]?.method === 'PATCH');
     expect(patchCall).toBeDefined();
-    expect(String(patchCall?.[0])).toContain(`/api/safe-test-prefix/reviews/${SAMPLE_REVIEWS[0]!.id}/media-moderation`);
+    expect(String(patchCall?.[0])).toContain(`/api/ops/reviews/${SAMPLE_REVIEWS[0]!.id}/media-moderation`);
   });
 });
