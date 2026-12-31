@@ -5,6 +5,7 @@ import { Heart, Loader2, Pill, ShoppingCart, Stethoscope, Trash2 } from 'lucide-
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { FeedbackPopupModal, type FeedbackPopupModalProps } from '@/components/ui/FeedbackPopupModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import {
   ApiErrorBanner,
@@ -30,6 +31,7 @@ export default function WishlistPage() {
   const [removeTarget, setRemoveTarget] = useState<WishlistItem | null>(null);
   const [bulkClearOpen, setBulkClearOpen] = useState(false);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [popup, setPopup] = useState<Omit<FeedbackPopupModalProps, 'open' | 'onClose'> | null>(null);
 
   const loadWishlist = useCallback(async () => {
     setLoading(true);
@@ -63,6 +65,18 @@ export default function WishlistPage() {
     }
     emitCartUpdated(res.data.totalQuantity);
     setFeedback(`Added ${item.name} to your cart.`);
+    setPopup({
+      variant: 'thank-you',
+      title: 'Thank you!',
+      description: `${item.name} has been added to your shopping cart.`,
+      details: [
+        { label: 'Medicine', value: item.name },
+        { label: 'Quantity Added', value: '1', mono: true },
+        { label: 'Cart Total Items', value: `${res.data.totalQuantity}`, mono: true },
+      ],
+      secondaryAction: { label: 'Continue Shopping' },
+      primaryAction: { label: 'View Cart', href: '/cart' },
+    });
   };
 
   const confirmRemoveSingle = async () => {
@@ -78,9 +92,21 @@ export default function WishlistPage() {
       setRemoveTarget(null);
       return;
     }
+    const removedName = removeTarget.name;
     setItems((prev) => prev.filter((item) => item.productId !== removeTarget.productId));
-    setFeedback(`Removed ${removeTarget.name} from your wishlist.`);
+    setFeedback(`Removed ${removedName} from your wishlist.`);
     setRemoveTarget(null);
+    setPopup({
+      variant: 'success',
+      title: 'Success',
+      description: `${removedName} has been removed from your Wishlist.`,
+      details: [
+        { label: 'Medicine', value: removedName },
+        { label: 'Wishlist Status', value: 'Removed' },
+      ],
+      secondaryAction: { label: 'Stay on Wishlist' },
+      primaryAction: { label: 'Continue Shopping', href: '/pharmacy' },
+    });
   };
 
   const confirmClearAll = async () => {
@@ -97,10 +123,22 @@ export default function WishlistPage() {
         return;
       }
     }
+    const removedCount = current.length;
     setConfirmBusy(false);
     setItems([]);
     setFeedback('Cleared all items from your wishlist.');
     setBulkClearOpen(false);
+    setPopup({
+      variant: 'success',
+      title: 'Success',
+      description: `Removed ${removedCount} medicine${removedCount === 1 ? '' : 's'} from your Wishlist.`,
+      details: [
+        { label: 'Items Removed', value: `${removedCount}`, mono: true },
+        { label: 'Wishlist Status', value: 'Cleared' },
+      ],
+      secondaryAction: { label: 'Stay on Wishlist' },
+      primaryAction: { label: 'Continue Shopping', href: '/pharmacy' },
+    });
   };
 
   return (
@@ -269,6 +307,17 @@ export default function WishlistPage() {
         loading={confirmBusy}
         onConfirm={() => void confirmClearAll()}
         onCancel={() => setBulkClearOpen(false)}
+      />
+
+      <FeedbackPopupModal
+        open={Boolean(popup)}
+        variant={popup?.variant}
+        title={popup?.title ?? ''}
+        description={popup?.description ?? ''}
+        details={popup?.details}
+        primaryAction={popup?.primaryAction}
+        secondaryAction={popup?.secondaryAction}
+        onClose={() => setPopup(null)}
       />
     </section>
   );

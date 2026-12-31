@@ -152,3 +152,50 @@ export function parseCsvParam(raw: string | string[] | undefined): string[] {
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
 }
+
+export interface CouponTermsInput {
+  code: string;
+  discountType: 'PERCENTAGE' | 'FIXED_IDR';
+  discountValue: bigint;
+  minOtcSpendIdr: bigint;
+  maxDiscountIdr: bigint | null;
+  perUserLimit: number;
+  startsAtWib: string | null;
+  endsAtWib: string | null;
+}
+
+/**
+ * Derives clear structured Terms & Conditions bullets directly from coupons columns.
+ */
+export function buildCouponTermsList(coupon: CouponTermsInput): string[] {
+  const discountLine =
+    coupon.discountType === 'PERCENTAGE'
+      ? coupon.maxDiscountIdr !== null
+        ? `Discount of ${coupon.discountValue.toString()}% off eligible OTC items, capped at ${formatIdr(coupon.maxDiscountIdr)}.`
+        : `Discount of ${coupon.discountValue.toString()}% off eligible OTC items.`
+      : `Fixed discount of ${formatIdr(coupon.discountValue)} off eligible OTC items.`;
+
+  const minSpendLine =
+    coupon.minOtcSpendIdr > 0n
+      ? `Minimum OTC medicine spend of ${formatIdr(coupon.minOtcSpendIdr)} required (excluding shipping fees and Obat Keras items).`
+      : 'No minimum OTC spend required (applies strictly to eligible OTC items).';
+
+  const validityLine =
+    coupon.startsAtWib && coupon.endsAtWib
+      ? `Valid from ${coupon.startsAtWib} until ${coupon.endsAtWib}.`
+      : coupon.endsAtWib
+        ? `Valid until ${coupon.endsAtWib}.`
+        : coupon.startsAtWib
+          ? `Valid starting ${coupon.startsAtWib}.`
+          : 'Valid while active and while global redemptions remain available.';
+
+  return [
+    'Valid for OTC medicines (Obat Bebas and Obat Bebas Terbatas) only; cannot be applied to Obat Keras (prescription), live consultations, or clinic appointments.',
+    'Maximum 1 coupon per order. Coupons cannot be stacked or combined.',
+    discountLine,
+    minSpendLine,
+    `Redemption limit: ${coupon.perUserLimit} time(s) per account.`,
+    validityLine,
+    'Paid Finality: Once payment is completed, orders are final and cannot be cancelled or refunded.',
+  ];
+}

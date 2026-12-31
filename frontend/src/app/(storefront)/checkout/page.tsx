@@ -13,10 +13,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
-import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { FeedbackPopupModal } from '@/components/ui/FeedbackPopupModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import { PaymentSettlementPanel } from '@/components/ui/PaymentSettlementPanel';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
+import { SwipeToConfirm } from '@/components/ui/SwipeToConfirm';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -63,8 +64,9 @@ export default function CheckoutPage() {
   const [fulfillmentMode, setFulfillmentMode] = useState<FulfillmentOptionCode>('CLINIC_SELF_PICKUP');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('QRIS');
 
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  const [swipeResetSignal, setSwipeResetSignal] = useState(0);
+  const [thankYouOpen, setThankYouOpen] = useState(false);
 
   const [createdPayment, setCreatedPayment] = useState<{
     orderId: string;
@@ -157,28 +159,41 @@ export default function CheckoutPage() {
     return BigInt(cart.grandSubtotalIdr) + shippingFeeBigInt;
   }, [cart, shippingFeeBigInt]);
 
-  const handleOpenConfirm = () => {
-    setValidationError(null);
-    if (!cart || cart.items.length === 0) {
-      setValidationError('Your cart is empty.');
-      return;
+  const checkoutDisabledReason = useMemo(() => {
+    if (!cart || cart.items.length === 0) return 'Your cart is empty.';
+    if (cart.hasStockWarning) return 'Resolve stock warnings in your cart before checking out.';
+    const missingRxItem = cart.items.find((item) => item.isObatKeras && !item.prescriptionId);
+    if (missingRxItem) {
+      return `Verified E-Prescription required for ${missingRxItem.name} before checkout.`;
     }
-    if (cart.hasStockWarning) {
-      setValidationError('Resolve stock warnings in your cart before checking out.');
-      return;
+    const overQuotaItem = cart.items.find(
+      (item) =>
+        item.isObatTerbatas &&
+        typeof item.weeklyQuotaRemaining === 'number' &&
+        (item.weeklyQuotaRemaining <= 0 || item.quantity > item.weeklyQuotaRemaining),
+    );
+    if (overQuotaItem) {
+      return `Weekly limit exceeded for ${overQuotaItem.name}. Reduce quantity in your cart before checking out.`;
     }
     if (fulfillmentMode !== 'CLINIC_SELF_PICKUP' && !selectedAddressId) {
-      setValidationError('Select a saved delivery address or switch to Clinic Self-Pickup.');
-      return;
+      return 'Select a saved delivery address or switch to Clinic Self-Pickup.';
     }
     if (!selectedRate?.available) {
-      setValidationError('Selected fulfillment option is unavailable for this address.');
-      return;
+      return 'Selected fulfillment option is unavailable for this address.';
     }
-    setConfirmOpen(true);
-  };
+    if (!paymentMethod) {
+      return 'Select a payment method before confirming your order.';
+    }
+    return null;
+  }, [cart, fulfillmentMode, selectedAddressId, selectedRate, paymentMethod]);
 
   const handleCreateOrder = async () => {
+    if (checkoutDisabledReason) {
+      setValidationError(checkoutDisabledReason);
+      setSwipeResetSignal((n) => n + 1);
+      return;
+    }
+
     setCreating(true);
     setValidationError(null);
 
@@ -198,23 +213,39 @@ export default function CheckoutPage() {
       };
     }
 
-    const res = await apiRequest<{
-      order: { id: string; orderRef: string };
-      payment: { id: string };
-      paymentInstruction: PaymentInstruction;
-    }>('/api/checkout/orders', {
-      method: 'POST',
-      headers: {
-        'Idempotency-Key': attemptKeyRef.current.key,
-      },
-      body: JSON.stringify(bodyObj),
-    });
+    let res: Awaited<
+      ReturnType<
+        typeof apiRequest<{
+          order: { id: string; orderRef: string };
+          payment: { id: string };
+          paymentInstruction: PaymentInstruction;
+        }>
+      >
+    >;
+    try {
+      res = await apiRequest<{
+        order: { id: string; orderRef: string };
+        payment: { id: string };
+        paymentInstruction: PaymentInstruction;
+      }>('/api/checkout/orders', {
+        method: 'POST',
+        headers: {
+          'Idempotency-Key': attemptKeyRef.current.key,
+        },
+        body: JSON.stringify(bodyObj),
+      });
+    } catch {
+      setCreating(false);
+      setValidationError('Network error while creating your order. Please swipe again to retry.');
+      setSwipeResetSignal((n) => n + 1);
+      return;
+    }
 
     setCreating(false);
-    setConfirmOpen(false);
 
     if (!res.ok || !res.data) {
       setValidationError(res.message ?? 'Could not create your order. Please try again.');
+      setSwipeResetSignal((n) => n + 1);
       return;
     }
 
@@ -226,6 +257,7 @@ export default function CheckoutPage() {
       paymentId: res.data.payment.id,
       instruction: res.data.paymentInstruction,
     });
+    setThankYouOpen(true);
   };
 
   return (
@@ -651,38 +683,62 @@ export default function CheckoutPage() {
                     <span>Orders cannot be cancelled or refunded once payment is completed.</span>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={cart.hasStockWarning || creating}
-                    onClick={handleOpenConfirm}
-                    className="mt-4 inline-flex w-full items-center justify-center rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy transition-colors duration-micro hover:bg-cf-sky-hover disabled:cursor-not-allowed disabled:bg-slate-200 disabled:text-slate-600"
-                  >
-                    Place Order &amp; Pay
-                  </button>
+                  <div className="mt-4">
+                    <SwipeToConfirm
+                      label="Swipe to Place Order & Pay"
+                      loadingLabel="Placing order..."
+                      ariaLabel="Swipe right to Place Order & Pay"
+                      disabled={Boolean(checkoutDisabledReason)}
+                      disabledReason={checkoutDisabledReason}
+                      isSubmitting={creating}
+                      resetSignal={swipeResetSignal}
+                      onConfirm={handleCreateOrder}
+                    />
+                  </div>
                 </div>
               </aside>
             </div>
           )}
         </div>
 
-        <CrudConfirmModal
-          open={confirmOpen}
-          title="Confirm Order & Paid Finality"
-          description="Please review your order details carefully before reserving stock and proceeding to payment."
-          mode="paid-finality"
-          cautionNotice="Once payment is completed, orders cannot be cancelled or refunded in Clinic Fourteens."
-          impactSummary={[
-            `Items: ${cart?.totalQuantity ?? 0} unit(s)`,
-            `Fulfillment: ${selectedRate?.label ?? fulfillmentMode}`,
-            `Payment Method: ${paymentMethod.replaceAll('_', ' ')}`,
-            `OTC Coupon Discount: -${formatIdr(cart?.couponDiscountIdr ?? '0')}`,
-            `Shipping Fee: ${shippingFeeBigInt === 0n ? 'Rp 0' : formatIdr(shippingFeeBigInt)}`,
-            `Grand Total: ${formatIdr(grandTotalBigInt)}`,
-          ]}
-          confirmLabel="Confirm & Proceed to Payment"
-          loading={creating}
-          onConfirm={() => void handleCreateOrder()}
-          onCancel={() => setConfirmOpen(false)}
+        <FeedbackPopupModal
+          open={Boolean(createdPayment) && thankYouOpen}
+          variant="thank-you"
+          title="Thank you!"
+          description="Your order has been placed and stock is reserved for 24 hours. Complete your payment below or review your order anytime."
+          details={
+            createdPayment
+              ? [
+                  { label: 'Order Reference', value: createdPayment.orderRef, mono: true },
+                  {
+                    label: 'Total Amount',
+                    value: formatIdr(createdPayment.instruction.amountIdr),
+                    mono: true,
+                  },
+                  {
+                    label: 'Payment Method',
+                    value: createdPayment.instruction.providerLabel,
+                  },
+                  {
+                    label: 'Status',
+                    value: 'Awaiting Payment (24h Hold)',
+                  },
+                ]
+              : []
+          }
+          primaryAction={
+            createdPayment
+              ? {
+                  label: 'View Order Details',
+                  href: `/account/orders/${createdPayment.orderId}`,
+                }
+              : undefined
+          }
+          secondaryAction={{
+            label: 'Back to Orders',
+            href: '/account/orders',
+          }}
+          onClose={() => setThankYouOpen(false)}
         />
       </div>
     </StorefrontShell>
