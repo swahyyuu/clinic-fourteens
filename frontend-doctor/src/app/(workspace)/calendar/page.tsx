@@ -2,13 +2,17 @@
 
 import { formatIdr } from '@clinic-fourteens/shared';
 import {
+  ArrowRight,
   Ban,
   CalendarClock,
   CheckCircle2,
   Clock,
   Trash2,
 } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
+import { DoctorWibMonthCalendar } from '@/components/calendar/DoctorWibMonthCalendar';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import {
@@ -44,8 +48,10 @@ const BLOCK_TIMES = [
 ] as const;
 
 export default function DoctorCalendarPage() {
+  const toast = useToast();
   const [data, setData] = useState<DoctorCalendarResponse | null>(null);
   const [startDate, setStartDate] = useState('');
+  const [selectedDate, setSelectedDate] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -78,6 +84,7 @@ export default function DoctorCalendarPage() {
     setNowMs(now);
     const todayWib = getTodayWibDateIso(now);
     setStartDate(todayWib);
+    setSelectedDate(todayWib);
     setBlockDate(todayWib);
     const timer = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(timer);
@@ -88,7 +95,7 @@ export default function DoctorCalendarPage() {
     setLoading(true);
     setError(null);
     const res = await apiRequest<DoctorCalendarResponse>(
-      `/api/doctor/calendar?startDate=${encodeURIComponent(fromDate)}&days=7`,
+      `/api/doctor/calendar?startDate=${encodeURIComponent(fromDate)}&days=14`,
     );
     setLoading(false);
     if (!res.ok || !res.data) {
@@ -125,14 +132,17 @@ export default function DoctorCalendarPage() {
     setDeclineDraftId(null);
     setDeclineNote('');
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not process appointment decision.');
+      const msg = res.message ?? 'Could not process appointment decision.';
+      setActionError(msg);
+      toast.error('Decision failed', msg);
       return;
     }
-    setNotice(
+    const msg =
       decisionTarget.decision === 'CONFIRM'
         ? `Confirmed ${decisionTarget.appt.appointmentRef}. Patient has 24 hours to complete payment.`
-        : `Declined ${decisionTarget.appt.appointmentRef}. The 30-minute slot is now open.`,
-    );
+        : `Declined ${decisionTarget.appt.appointmentRef}. The 30-minute slot is now open.`;
+    setNotice(msg);
+    toast.success('Appointment updated', msg);
     await load(startDate);
   };
 
@@ -145,10 +155,14 @@ export default function DoctorCalendarPage() {
     });
     setBusy(false);
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not update visit status.');
+      const msg = res.message ?? 'Could not update visit status.';
+      setActionError(msg);
+      toast.error('Visit status failed', msg);
       return;
     }
-    setNotice(`Appointment marked ${status.replaceAll('_', ' ')}.`);
+    const msg = `Appointment marked ${status.replaceAll('_', ' ')}.`;
+    setNotice(msg);
+    toast.success('Visit status updated', msg);
     await load(startDate);
   };
 
@@ -163,10 +177,18 @@ export default function DoctorCalendarPage() {
     setBusy(false);
     setBreakConfirmOpen(false);
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not toggle break window.');
+      const msg = res.message ?? 'Could not toggle break window.';
+      setActionError(msg);
+      if (res.status === 429) {
+        toast.warning('Rate limit reached', msg);
+      } else {
+        toast.error('Break window update failed', msg);
+      }
       return;
     }
-    setNotice(`11:30–13:00 WIB break window is now ${!data.breakBlocked ? 'blocked' : 'open'}.`);
+    const msg = `11:30–13:00 WIB break window is now ${!data.breakBlocked ? 'blocked' : 'open'}.`;
+    setNotice(msg);
+    toast.success('Break hours updated', msg);
     await load(startDate);
   };
 
@@ -185,15 +207,17 @@ export default function DoctorCalendarPage() {
     setBusy(false);
     setBlockModalOpen(false);
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not block the selected date or slot.');
+      const msg = res.message ?? 'Could not block the selected date or slot.';
+      setActionError(msg);
+      toast.error('Schedule block failed', msg);
       return;
     }
     setBlockReason('');
-    setNotice(
-      blockSlot
-        ? `Blocked ${blockDate} ${blockSlot} WIB.`
-        : `Blocked full date ${blockDate} WIB.`,
-    );
+    const msg = blockSlot
+      ? `Blocked ${blockDate} ${blockSlot} WIB.`
+      : `Blocked full date ${blockDate} WIB.`;
+    setNotice(msg);
+    toast.success('Schedule blocked', msg);
     await load(startDate);
   };
 
@@ -207,10 +231,13 @@ export default function DoctorCalendarPage() {
     setBusy(false);
     setDeleteBlockId(null);
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not remove schedule block.');
+      const msg = res.message ?? 'Could not remove schedule block.';
+      setActionError(msg);
+      toast.error('Remove block failed', msg);
       return;
     }
     setNotice('Manual schedule block removed.');
+    toast.success('Block removed', 'Manual schedule block removed.');
     await load(startDate);
   };
 
@@ -273,6 +300,19 @@ export default function DoctorCalendarPage() {
         </div>
       ) : null}
       {actionError ? <ValidationErrorBanner message={actionError} /> : null}
+
+      {/* Zero-dep WIB Month Grid & Selected-Day Agenda ([ITEM-31]) */}
+      <DoctorWibMonthCalendar
+        appointments={data.appointments}
+        blocks={data.blocks}
+        breakBlocked={data.breakBlocked}
+        selectedDate={selectedDate || startDate}
+        onSelectDate={(dateIso) => {
+          setSelectedDate(dateIso);
+          setStartDate(dateIso);
+          setBlockDate(dateIso);
+        }}
+      />
 
       {/* Incoming PENDING_DOCTOR_CONFIRM Queue */}
       <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
@@ -515,7 +555,15 @@ export default function DoctorCalendarPage() {
                     ) : null}
                   </div>
 
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Link
+                      href={`/appointments/${appt.id}`}
+                      data-testid={`doctor-visit-detail-link-${appt.id}`}
+                      className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline hover:bg-cf-cyan/60"
+                    >
+                      <span>View Details</span>
+                      <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Link>
                     {appt.status === 'CONFIRMED_PAID' ? (
                       <button
                         type="button"

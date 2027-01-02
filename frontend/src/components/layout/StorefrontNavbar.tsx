@@ -449,6 +449,14 @@ export function StorefrontNavbar({
                       role="menu"
                       className="absolute right-0 top-10 z-50 w-52 rounded-lg border border-cf-border-strong bg-cf-surface p-1.5 shadow-modal"
                     >
+                      {activeIsDoctor ? (
+                        <div
+                          data-testid="navbar-shopping-as-doctor"
+                          className="mb-1 rounded-md border border-cf-border bg-cf-cyan/70 px-3 py-1.5 text-[11px] font-semibold text-cf-navy"
+                        >
+                          Shopping as Doctor
+                        </div>
+                      ) : null}
                       <Link href="/account/profile" role="menuitem" className="block rounded-md px-3 py-2 text-xs font-medium text-cf-ink hover:bg-cf-cyan/60">
                         Profile
                       </Link>

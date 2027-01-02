@@ -288,10 +288,15 @@ describe('Wave rc2-1 — 3-Subdomain Host Gating, Cookie Isolation & CORS/CSRF M
       ).statusCode,
     ).toBe(401);
 
-    // Wrong-role login blocked with uniform 401
+    // Wrong-role login blocked with uniform 401 (Wave rc3-4 [ITEM-23]: DOCTOR may sign in on shop.localhost for host-only cf_session)
     expect((await loginOnHost('ops.localhost', customer.email, customer.password)).res.statusCode).toBe(401);
     expect((await loginOnHost('doctor.localhost', customer.email, customer.password)).res.statusCode).toBe(401);
-    expect((await loginOnHost('shop.localhost', doctor.email, doctor.password)).res.statusCode).toBe(401);
+    const docOnShop = await loginOnHost('shop.localhost', doctor.email, doctor.password, 'http://shop.localhost');
+    expect(docOnShop.res.statusCode).toBe(200);
+    const docOnShopCookie = docOnShop.setCookies.find((c) => c.startsWith('cf_session=')) ?? '';
+    expect(docOnShopCookie).toContain('HttpOnly');
+    expect(docOnShopCookie).toMatch(/SameSite=Lax/i);
+    expect(docOnShopCookie).not.toMatch(/Domain=/i);
     expect((await loginOnHost('ops.localhost', doctor.email, doctor.password)).res.statusCode).toBe(401);
     expect((await loginOnHost('shop.localhost', admin.email, admin.password)).res.statusCode).toBe(401);
     expect((await loginOnHost('doctor.localhost', admin.email, admin.password)).res.statusCode).toBe(401);

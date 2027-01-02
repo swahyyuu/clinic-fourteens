@@ -139,6 +139,13 @@ export async function liveChatRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
+      if (ctx.role === 'DOCTOR') {
+        return reply.code(403).send({
+          error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+          message: 'Doctor accounts cannot initiate live consultations with other doctors.',
+        });
+      }
+
       // Reject ANY coupon or tampered fee/discount field explicitly with 422
       const rawBody = (req.body ?? {}) as Record<string, unknown>;
       if (

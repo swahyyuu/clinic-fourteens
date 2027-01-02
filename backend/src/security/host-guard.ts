@@ -144,7 +144,7 @@ export function resolveRequestHostKind(req: FastifyRequest): HostKind {
 }
 
 export function isRoleAllowedOnHost(role: UserRole, host: HostKind): boolean {
-  if (host === 'shop') return role === 'CUSTOMER';
+  if (host === 'shop') return role === 'CUSTOMER' || role === 'DOCTOR';
   if (host === 'doctor') return role === 'DOCTOR';
   if (host === 'ops') {
     return role === 'BASIC_ADMIN' || role === 'ADMIN_MANAGER' || role === 'DEVELOPER';

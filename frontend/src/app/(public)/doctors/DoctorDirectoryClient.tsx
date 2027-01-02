@@ -104,6 +104,7 @@ export function DoctorDirectoryClient({
   const [validationError, setValidationError] = useState<string | null>(null);
 
   const viewerAuthenticated = Boolean(data?.viewerAuthenticated);
+  const viewerIsDoctor = Boolean(data?.viewerIsDoctor);
   const specialtyList = data?.specialties ?? [];
 
   const {
@@ -754,14 +755,37 @@ export function DoctorDirectoryClient({
                         >
                           Profile
                         </Link>
-                        <Link
-                          href={`/doctors/${doctor.id}/book`}
-                          className="inline-flex h-8 items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-cyan/60"
-                        >
-                          <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Book Visit</span>
-                        </Link>
-                        {viewerAuthenticated && doctor.notifyEnabled ? (
+                        {viewerIsDoctor ? (
+                          <button
+                            type="button"
+                            disabled
+                            title="Unavailable for doctor accounts"
+                            data-testid={`doctor-card-book-disabled-${doctor.id}`}
+                            className="inline-flex h-8 cursor-not-allowed items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 text-xs font-semibold text-cf-muted"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Book Visit</span>
+                          </button>
+                        ) : (
+                          <Link
+                            href={`/doctors/${doctor.id}/book`}
+                            className="inline-flex h-8 items-center justify-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3 text-xs font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-cyan/60"
+                          >
+                            <CalendarClock className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Book Visit</span>
+                          </Link>
+                        )}
+                        {viewerIsDoctor ? (
+                          <button
+                            type="button"
+                            disabled
+                            title="Unavailable for doctor accounts"
+                            data-testid={`doctor-card-notify-disabled-${doctor.id}`}
+                            className="inline-flex h-8 cursor-not-allowed items-center justify-center rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 text-xs font-semibold text-cf-muted"
+                          >
+                            Notify
+                          </button>
+                        ) : viewerAuthenticated && doctor.notifyEnabled ? (
                           <NotifyWhenOnlineButton
                             doctorId={doctor.id}
                             initialFollowing={Boolean(doctor.isFollowingOnline)}
@@ -813,7 +837,17 @@ export function DoctorDirectoryClient({
                     </div>
 
                     <div className="mt-auto pt-5">
-                      {isBusy ? (
+                      {viewerIsDoctor ? (
+                        <button
+                          type="button"
+                          disabled
+                          data-testid={`doctor-card-consult-disabled-${doctor.id}`}
+                          className="inline-flex h-10 w-full cursor-not-allowed items-center justify-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3 text-xs font-semibold text-cf-muted"
+                        >
+                          <MessageSquareHeart className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Unavailable for doctor accounts</span>
+                        </button>
+                      ) : isBusy ? (
                         <button
                           type="button"
                           disabled

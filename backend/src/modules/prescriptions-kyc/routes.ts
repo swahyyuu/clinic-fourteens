@@ -872,6 +872,13 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           await client.query('ROLLBACK');
           return sendUniformNotFound(reply);
         }
+        if (rx.doctor_id === ctx.userId) {
+          await client.query('ROLLBACK');
+          return reply.code(403).send({
+            error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+            message: 'Doctors cannot redeem self-issued E-Prescriptions.',
+          });
+        }
 
         const expired = await sweepSinglePrescriptionIfExpired(client, rx.id, now);
         if (expired) {
@@ -1191,6 +1198,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
 
         const rxRes = await client.query<{
           id: string;
+          doctor_id: string;
           patient_id: string;
           has_obat_keras: boolean;
           canonical_snapshot: Record<string, unknown>;
@@ -1199,7 +1207,7 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
           expires_at: string | Date;
           kyc_verified_at: string | Date | null;
         }>(
-          `SELECT id, patient_id, has_obat_keras, canonical_snapshot, signature_ed25519,
+          `SELECT id, doctor_id, patient_id, has_obat_keras, canonical_snapshot, signature_ed25519,
                   status, expires_at, kyc_verified_at
            FROM e_prescriptions
            WHERE id = $1
@@ -1211,6 +1219,13 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
         if (!rx || rx.patient_id !== ctx.userId) {
           await client.query('ROLLBACK');
           return sendUniformNotFound(reply);
+        }
+        if (rx.doctor_id === ctx.userId) {
+          await client.query('ROLLBACK');
+          return reply.code(403).send({
+            error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+            message: 'Doctors cannot redeem self-issued E-Prescriptions.',
+          });
         }
 
         const expired = await sweepSinglePrescriptionIfExpired(client, rx.id, now);

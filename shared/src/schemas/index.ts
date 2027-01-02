@@ -1050,3 +1050,72 @@ export function buildAppointmentIcs(input: AppointmentCalendarPayload): string {
   ];
   return `${lines.join('\r\n')}\r\n`;
 }
+
+// ---------------------------------------------------------------------------
+// Iteration 4 (Wave rc3-4) — Doctor Storefront, Profile, Credentials & Alerts
+// ---------------------------------------------------------------------------
+export const OPS_ORDER_BUYER_ROLES = ['CUSTOMER', 'DOCTOR'] as const;
+export type OpsOrderBuyerRole = (typeof OPS_ORDER_BUYER_ROLES)[number];
+export const opsOrdersBuyerRoleSchema = z.enum(OPS_ORDER_BUYER_ROLES);
+
+export const doctorProfileUpdateSchema = z
+  .object({
+    bio: z
+      .string()
+      .trim()
+      .min(10, 'Bio must be at least 10 characters.')
+      .max(1500, 'Bio must be at most 1500 characters.'),
+  })
+  .strict();
+
+export const doctorCredentialTypeSchema = z.enum(['STR', 'SIP']);
+export type DoctorCredentialType = z.infer<typeof doctorCredentialTypeSchema>;
+
+export const doctorCredentialUploadMetaSchema = z
+  .object({
+    credentialType: doctorCredentialTypeSchema,
+    licenseNumber: z.string().trim().max(40).optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (!data.licenseNumber) return;
+    if (data.credentialType === 'STR' && !STR_REGEX.test(data.licenseNumber)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['licenseNumber'],
+        message: 'STR number must be exactly 16 digits.',
+      });
+    }
+    if (data.credentialType === 'SIP' && !SIP_REGEX.test(data.licenseNumber.toUpperCase())) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['licenseNumber'],
+        message: 'Invalid SIP number format.',
+      });
+    }
+  });
+
+export const doctorNotificationsQuerySchema = z.object({
+  categories: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw);
+      if (!list) return undefined;
+      const filtered = list.filter((v) => v.toLowerCase() !== 'all');
+      return filtered.length > 0 ? filtered : undefined;
+    })
+    .pipe(z.array(z.enum(DOCTOR_NOTIFICATION_AREA_KEYS)).max(DOCTOR_NOTIFICATION_AREA_KEYS.length).optional()),
+  category: z
+    .unknown()
+    .transform((raw) => {
+      const list = normalizeMultiParam(raw);
+      if (!list) return undefined;
+      const filtered = list.filter((v) => v.toLowerCase() !== 'all');
+      return filtered.length > 0 ? filtered : undefined;
+    })
+    .pipe(z.array(z.enum(DOCTOR_NOTIFICATION_AREA_KEYS)).max(DOCTOR_NOTIFICATION_AREA_KEYS.length).optional()),
+  unreadOnly: optionalBoolQuerySchema,
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  pageSize: z.coerce.number().int().min(1).max(30).default(12),
+  limit: z.coerce.number().int().min(1).max(30).optional(),
+});
