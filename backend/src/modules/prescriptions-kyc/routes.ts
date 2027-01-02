@@ -1,4 +1,12 @@
-import { nikSchema, POLICY_VERSION_UUPDP } from '@clinic-fourteens/shared';
+import {
+  accountPrescriptionsQuerySchema,
+  deriveRxFulfillmentPath,
+  nikSchema,
+  POLICY_VERSION_UUPDP,
+  RX_PATH_A_STATUSES,
+  RX_PATH_B_STATUSES,
+  RX_STATUSES,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createKycLivenessAdapter } from '../../adapters/kyc-liveness.adapter.js';
@@ -161,6 +169,7 @@ function serializePrescription(
     id: row.id,
     pickupRefId: row.pickup_ref_id,
     status: effectiveStatus,
+    fulfillmentPath: deriveRxFulfillmentPath(effectiveStatus),
     hasObatKeras: row.has_obat_keras,
     clinicalNotes: row.clinical_notes ?? null,
     issuedAt: new Date(row.issued_at).toISOString(),
@@ -237,9 +246,19 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
 
   app.get('/api/account/prescriptions', async (req, reply) => {
     setNoStoreHeaders(reply);
+    if (resolveRequestHostKind(req) !== 'shop') return sendUniformNotFound(reply);
     const ctx = await requireAuth(req, reply);
     if (!ctx) return;
 
+    const parsed = accountPrescriptionsQuerySchema.safeParse(req.query ?? {});
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid prescription filter parameters.',
+      });
+    }
+
+    const { status: statusList, path: pathList, fromDate, toDate, page, pageSize } = parsed.data;
     const now = new Date();
     const todayWib = getWibClock(now).dateIso;
 
@@ -256,22 +275,74 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
       await sweepSinglePrescriptionIfExpired(pool, due.id, now);
     }
 
-    const rowsRes = await pool.query<PrescriptionRow>(
-      `SELECT
-         ep.id, ep.pickup_ref_id, ep.consultation_session_id, ep.doctor_id, ep.patient_id,
-         ep.has_obat_keras, ep.clinical_notes, ep.canonical_snapshot, ep.signature_ed25519,
-         ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
-         ep.redeemed_at, ep.void_reason,
-         u.full_name AS doctor_name, ds.name AS specialty_name,
-         dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
-       FROM e_prescriptions ep
-       JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
-       JOIN users u ON u.id = dp.user_id
-       JOIN doctor_specializations ds ON ds.id = dp.specialization_id
-       WHERE ep.patient_id = $1
-       ORDER BY ep.issued_at DESC`,
-      [ctx.userId],
-    );
+    const conditions = ['ep.patient_id = $1'];
+    const values: unknown[] = [ctx.userId];
+
+    if (statusList && statusList.length > 0) {
+      values.push(statusList);
+      conditions.push(`ep.status::text = ANY($${values.length}::text[])`);
+    }
+
+    if (pathList && pathList.length > 0) {
+      const pathStatuses = new Set<string>();
+      for (const p of pathList) {
+        if (p === 'PATH_A_ONLINE') {
+          for (const s of RX_PATH_A_STATUSES) pathStatuses.add(s);
+        } else if (p === 'PATH_B_PICKUP') {
+          for (const s of RX_PATH_B_STATUSES) pathStatuses.add(s);
+        } else if (p === 'UNASSIGNED') {
+          for (const s of RX_STATUSES) {
+            if (
+              !(RX_PATH_A_STATUSES as readonly string[]).includes(s) &&
+              !(RX_PATH_B_STATUSES as readonly string[]).includes(s)
+            ) {
+              pathStatuses.add(s);
+            }
+          }
+        }
+      }
+      values.push(Array.from(pathStatuses));
+      conditions.push(`ep.status::text = ANY($${values.length}::text[])`);
+    }
+
+    if (fromDate) {
+      values.push(fromDate);
+      conditions.push(`ep.issued_at >= ($${values.length}::date::timestamp AT TIME ZONE 'Asia/Jakarta')`);
+    }
+
+    if (toDate) {
+      values.push(toDate);
+      conditions.push(
+        `ep.issued_at < (($${values.length}::date + INTERVAL '1 day')::timestamp AT TIME ZONE 'Asia/Jakarta')`,
+      );
+    }
+
+    const whereSql = conditions.join(' AND ');
+    const offset = (page - 1) * pageSize;
+
+    const [countRes, rowsRes] = await Promise.all([
+      pool.query<{ cnt: number }>(
+        `SELECT COUNT(*)::int AS cnt FROM e_prescriptions ep WHERE ${whereSql}`,
+        values,
+      ),
+      pool.query<PrescriptionRow>(
+        `SELECT
+           ep.id, ep.pickup_ref_id, ep.consultation_session_id, ep.doctor_id, ep.patient_id,
+           ep.has_obat_keras, ep.clinical_notes, ep.canonical_snapshot, ep.signature_ed25519,
+           ep.signing_key_id, ep.status, ep.issued_at, ep.expires_at, ep.kyc_verified_at,
+           ep.redeemed_at, ep.void_reason,
+           u.full_name AS doctor_name, ds.name AS specialty_name,
+           dp.str_number, dp.sip_number, dp.sip_expiry_date, dp.signature_webp_key
+         FROM e_prescriptions ep
+         JOIN doctor_profiles dp ON dp.user_id = ep.doctor_id
+         JOIN users u ON u.id = dp.user_id
+         JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+         WHERE ${whereSql}
+         ORDER BY ep.issued_at DESC, ep.id DESC
+         LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        [...values, pageSize, offset],
+      ),
+    ]);
 
     const rxIds = rowsRes.rows.map((r) => r.id);
     const itemsByRx = new Map<string, PrescriptionItemRow[]>();
@@ -303,7 +374,14 @@ export async function prescriptionsKycRoutes(app: FastifyInstance) {
       }
     }
 
+    const total = countRes.rows[0]?.cnt ?? 0;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
     return reply.code(200).send({
+      page,
+      pageSize,
+      total,
+      totalPages,
+      pagination: { page, pageSize, total, totalPages },
       items: rowsRes.rows.map((row) =>
         serializePrescription(
           row,

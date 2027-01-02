@@ -20,6 +20,7 @@ import {
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useState } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { PaymentSettlementPanel } from '@/components/ui/PaymentSettlementPanel';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
@@ -41,6 +42,7 @@ const PAID_STATES = new Set(['CONFIRMED_PAID', 'CHECKED_IN', 'COMPLETED', 'NO_SH
 
 export default function AppointmentDetailPage() {
   const params = useParams<{ id: string }>();
+  const toast = useToast();
   const apptId = params?.id ?? '';
 
   const [appt, setAppt] = useState<AppointmentDetailResponse | null>(null);
@@ -117,10 +119,13 @@ export default function AppointmentDetailPage() {
     setActionBusy(false);
     setPayModalOpen(false);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not prepare payment instructions.');
+      const msg = res.message ?? 'Could not prepare payment instructions.';
+      setActionError(msg);
+      toast.error('Payment setup failed', msg);
       if (res.status === 409) await load();
       return;
     }
+    toast.success('Payment instructions ready', 'Complete your payment within the 24-hour hold.');
     setPendingInstruction({
       paymentId: res.data.payment.id,
       instruction: res.data.paymentInstruction,
@@ -138,9 +143,12 @@ export default function AppointmentDetailPage() {
     setActionBusy(false);
     setCancelModalOpen(false);
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not cancel this appointment.');
+      const msg = res.message ?? 'Could not cancel this appointment.';
+      setActionError(msg);
+      toast.error('Cancellation failed', msg);
       return;
     }
+    toast.success('Appointment cancelled', `${appt.appointmentRef} has been cancelled.`);
     await load();
   };
 

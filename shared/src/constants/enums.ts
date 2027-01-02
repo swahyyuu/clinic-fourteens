@@ -113,6 +113,30 @@ export const RX_STATUSES = [
 ] as const;
 export type RxStatus = (typeof RX_STATUSES)[number];
 
+export const RX_FULFILLMENT_PATHS = [
+  'PATH_A_ONLINE',
+  'PATH_B_PICKUP',
+  'UNASSIGNED',
+] as const;
+export type RxFulfillmentPath = (typeof RX_FULFILLMENT_PATHS)[number];
+
+export const RX_PATH_A_STATUSES: readonly RxStatus[] = [
+  'IN_CART_HOLD',
+  'PENDING_PAYMENT',
+  'CONSUMED_ONLINE',
+];
+
+export const RX_PATH_B_STATUSES: readonly RxStatus[] = [
+  'ACTIVE_PICKUP',
+  'REDEEMED_OFFLINE',
+];
+
+export function deriveRxFulfillmentPath(status: string): RxFulfillmentPath {
+  if ((RX_PATH_A_STATUSES as readonly string[]).includes(status)) return 'PATH_A_ONLINE';
+  if ((RX_PATH_B_STATUSES as readonly string[]).includes(status)) return 'PATH_B_PICKUP';
+  return 'UNASSIGNED';
+}
+
 export const APPOINTMENT_STATUSES = [
   'PENDING_DOCTOR_CONFIRM',
   'DECLINED_BY_DOCTOR',

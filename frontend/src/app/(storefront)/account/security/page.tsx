@@ -5,6 +5,7 @@ import { CheckCircle2, KeyRound, Laptop, LogOut, ShieldCheck } from 'lucide-reac
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import {
@@ -18,6 +19,7 @@ import { apiRequest, type AuthUser, type DeviceSessionItem } from '@/lib/auth-ap
 
 export default function AccountSecurityPage() {
   const router = useRouter();
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
   const [apiError, setApiError] = useState('');
@@ -105,13 +107,20 @@ export default function AccountSecurityPage() {
     setPinModalAction(null);
 
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not update login PIN.');
+      const msg = res.message ?? 'Could not update login PIN.';
+      setValidationError(msg);
+      toast.error('PIN update failed', msg);
       return;
     }
 
+    const okMsg = res.data?.message ?? 'Security preferences updated.';
     setCurrentPassword('');
     setPin('');
-    setSuccessMsg(res.data?.message ?? 'Security preferences updated.');
+    setSuccessMsg(okMsg);
+    toast.success(
+      pinModalAction === 'disable' ? 'Login PIN disabled' : 'Login PIN updated',
+      okMsg,
+    );
     await loadData();
   };
 
@@ -119,6 +128,8 @@ export default function AccountSecurityPage() {
     if (!revokeTarget) return;
     setRevoking(true);
     const isAllOthers = revokeTarget === 'others';
+    const revokedCount = isAllOthers ? devices.filter((d) => !d.isCurrentDevice).length : 1;
+    const deviceLabel = !isAllOthers ? revokeTarget.deviceLabel : '';
     const res = isAllOthers
       ? await apiRequest<{ ok: boolean }>('/api/account/devices', { method: 'DELETE' })
       : await apiRequest<{ ok: boolean; revokedCurrent: boolean }>(
@@ -130,21 +141,24 @@ export default function AccountSecurityPage() {
     setRevokeTarget(null);
 
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not sign out the selected device.');
+      const msg = res.message ?? 'Could not sign out the selected device.';
+      setValidationError(msg);
+      toast.error('Session revocation failed', msg);
       return;
     }
 
     if (targetWasCurrent) {
+      toast.info('Signed out', 'This device session has been revoked.');
       router.replace('/login');
       router.refresh();
       return;
     }
 
-    setSuccessMsg(
-      isAllOthers
-        ? 'All other active device sessions have been signed out.'
-        : 'Selected device session revoked immediately.',
-    );
+    const okMsg = isAllOthers
+      ? `Signed out ${revokedCount} other active device session${revokedCount === 1 ? '' : 's'}.`
+      : `Revoked session on ${deviceLabel || 'selected device'}.`;
+    setSuccessMsg(okMsg);
+    toast.success(isAllOthers ? 'Other devices signed out' : 'Device session revoked', okMsg);
     await loadData();
   };
 

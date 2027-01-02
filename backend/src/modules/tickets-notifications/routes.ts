@@ -218,8 +218,10 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
           message: parsed.error.issues[0]?.message ?? 'Invalid ticket filter parameters.',
         });
       }
-      const { page, limit, status: statusList, category: categoryList } = parsed.data;
-      const offset = (page - 1) * limit;
+      const { page, limit, pageSize: rawPageSize, status: statusList, category: categoryList } =
+        parsed.data;
+      const effectivePageSize = rawPageSize ?? limit;
+      const offset = (page - 1) * effectivePageSize;
 
       const conditions = ['st.user_id = $1'];
       const values: unknown[] = [ctx.userId];
@@ -279,18 +281,21 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
                   ) AS reply_count
            FROM support_tickets st
            WHERE ${whereSql}
-           ORDER BY st.updated_at DESC, st.created_at DESC
+           ORDER BY st.created_at DESC, st.id DESC
            LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
-          [...values, limit, offset],
+          [...values, effectivePageSize, offset],
         ),
       ]);
 
       const total = countRes.rows[0]?.cnt ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / effectivePageSize));
       return reply.code(200).send({
         page,
-        limit,
+        limit: effectivePageSize,
+        pageSize: effectivePageSize,
         total,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
+        totalPages,
+        pagination: { page, pageSize: effectivePageSize, total, totalPages },
         items: listRes.rows.map((r) => {
           const status = normalizeTicketStatus(r.status);
           return {
@@ -816,7 +821,9 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
           message: parsed.error.issues[0]?.message ?? 'Invalid notification filters.',
         });
       }
-      const { page, limit, unreadOnly, category: rawCategories } = parsed.data;
+      const { page, limit, pageSize: rawPageSize, unreadOnly, category: rawCategories } =
+        parsed.data;
+      const effectivePageSize = rawPageSize ?? limit;
       const roleCategories = new Set(getCategoriesForRole(ctx.role));
       let requestedCategories: Set<string> | null = null;
       if (rawCategories && rawCategories.length > 0) {
@@ -870,14 +877,17 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
         : normalizedItems;
 
       const total = filtered.length;
-      const offset = (page - 1) * limit;
-      const pageItems = filtered.slice(offset, offset + limit);
+      const totalPages = Math.max(1, Math.ceil(total / effectivePageSize));
+      const offset = (page - 1) * effectivePageSize;
+      const pageItems = filtered.slice(offset, offset + effectivePageSize);
 
       return reply.code(200).send({
         page,
-        limit,
+        limit: effectivePageSize,
+        pageSize: effectivePageSize,
         total,
-        totalPages: Math.max(1, Math.ceil(total / limit)),
+        totalPages,
+        pagination: { page, pageSize: effectivePageSize, total, totalPages },
         unreadCount: summary.totalUnreadCount,
         totalUnreadCount: summary.totalUnreadCount,
         categories: summary.categories,

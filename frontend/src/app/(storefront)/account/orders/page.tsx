@@ -7,7 +7,7 @@ import {
   type DrugClassification,
   type OrderStatus,
 } from '@clinic-fourteens/shared';
-import { ChevronLeft, ChevronRight, ClipboardList, FileSignature } from 'lucide-react';
+import { ChevronRight, ClipboardList, FileSignature } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
@@ -15,6 +15,7 @@ import {
   CompactFilterPanel,
   type FilterChipItem,
 } from '@/components/ui/CompactFilterPanel';
+import { PaginationBar } from '@/components/ui/PaginationBar';
 import { ProviderLogoSlot } from '@/components/ui/ProviderLogoSlot';
 import { ApiErrorBanner, EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
 import { apiRequest } from '@/lib/auth-api';
@@ -160,7 +161,7 @@ function OrdersHistoryContent() {
   };
 
   const handleApply = () => {
-    setAppliedFilters(draftFilters);
+    setAppliedFilters({ ...draftFilters });
     setPage(1);
     setFiltersOpen(false);
   };
@@ -356,34 +357,14 @@ function OrdersHistoryContent() {
             ))}
           </ul>
 
-          {totalPages > 1 ? (
-            <nav
-              aria-label="Orders pagination"
-              className="flex items-center justify-between gap-3 rounded-lg border border-cf-border bg-cf-surface px-4 py-3 text-xs"
-            >
-              <button
-                type="button"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 font-semibold text-cf-navy hover:bg-cf-cyan/50 disabled:opacity-50"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Previous</span>
-              </button>
-              <span className="font-mono font-semibold text-cf-muted tabular-nums">
-                Page {page} of {totalPages}
-              </span>
-              <button
-                type="button"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                className="inline-flex items-center gap-1 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 font-semibold text-cf-navy hover:bg-cf-cyan/50 disabled:opacity-50"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-              </button>
-            </nav>
-          ) : null}
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            totalItems={total}
+            pageSize={12}
+            onPageChange={setPage}
+            itemLabel="orders"
+          />
         </>
       )}
     </div>

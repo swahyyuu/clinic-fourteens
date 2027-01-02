@@ -579,7 +579,19 @@ export async function appointmentsRoutes(app: FastifyInstance) {
         conditions.push(`ds.id = ANY($${values.length}::uuid[])`);
       }
 
-      const [listRes, specRes] = await Promise.all([
+      const { page, pageSize } = parsed.data;
+      const offset = (page - 1) * pageSize;
+      const whereSql = conditions.join(' AND ');
+
+      const [countRes, listRes, specRes] = await Promise.all([
+        client.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt
+           FROM appointments a
+           JOIN doctor_profiles dp ON dp.user_id = a.doctor_id
+           JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+           WHERE ${whereSql}`,
+          values,
+        ),
         client.query<AppointmentDbRow>(
           `SELECT a.id, a.appointment_ref, a.patient_id, pu.full_name AS patient_name,
                   a.doctor_id, du.full_name AS doctor_name, ds.name AS specialty_name,
@@ -592,10 +604,10 @@ export async function appointmentsRoutes(app: FastifyInstance) {
            JOIN doctor_profiles dp ON dp.user_id = a.doctor_id
            JOIN users du ON du.id = dp.user_id
            JOIN doctor_specializations ds ON ds.id = dp.specialization_id
-           WHERE ${conditions.join(' AND ')}
-           ORDER BY a.slot_start_at DESC, a.created_at DESC
-           LIMIT 100`,
-          values,
+           WHERE ${whereSql}
+           ORDER BY a.created_at DESC, a.id DESC
+           LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+          [...values, pageSize, offset],
         ),
         client.query<{ id: string; slug: string; name: string }>(
           `SELECT id, slug, name FROM doctor_specializations WHERE is_active = true ORDER BY name ASC`,
@@ -603,7 +615,14 @@ export async function appointmentsRoutes(app: FastifyInstance) {
       ]);
       await client.query('COMMIT');
 
+      const total = countRes.rows[0]?.cnt ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
       return reply.code(200).send({
+        page,
+        pageSize,
+        total,
+        totalPages,
+        pagination: { page, pageSize, total, totalPages },
         items: listRes.rows.map(serializeAppointment),
         specialties: specRes.rows,
         serverNow: now.toISOString(),

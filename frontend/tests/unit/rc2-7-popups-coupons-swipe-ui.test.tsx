@@ -8,6 +8,7 @@ import WishlistPage from '../../src/app/(storefront)/account/wishlist/page';
 import CouponsTermsPage from '../../src/app/(storefront)/cart/coupons/page';
 import CartPage from '../../src/app/(storefront)/cart/page';
 import CheckoutPage from '../../src/app/(storefront)/checkout/page';
+import { ToastProvider } from '../../src/components/providers/ToastProvider';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -23,7 +24,7 @@ let root: Root;
 
 function render(el: React.ReactElement) {
   act(() => {
-    root.render(el);
+    root.render(<ToastProvider>{el}</ToastProvider>);
   });
 }
 
@@ -247,42 +248,46 @@ describe('Wave rc2-7 — Popups, Coupons T&C Route & SwipeToConfirm Checkout', (
     );
     await flush();
 
-    // Wishlist Add -> Success popup
+    // Wishlist Add -> Toast notification (Wave rc3-3 Item #11 overrides rc2-7 popup on Wishlist)
     const wishBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="Save Paracetamol"]')!;
     act(() => wishBtn.click());
     await flush();
-    let dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Success');
-    expect(dialog?.textContent?.toLowerCase()).toContain('added');
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    });
-    await flushModalExit();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    let toasts = Array.from(document.querySelectorAll('[data-testid="cf-toast"]'));
+    expect(
+      toasts.some(
+        (t) =>
+          t.getAttribute('data-toast-variant') === 'success' &&
+          t.textContent?.includes('Paracetamol 500mg'),
+      ),
+    ).toBe(true);
 
-    // Wishlist Remove -> Success popup
+    // Wishlist Remove -> Toast notification
     const removeWishBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="Remove Paracetamol"]')!;
     act(() => removeWishBtn.click());
     await flush();
-    dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Success');
-    expect(dialog?.textContent?.toLowerCase()).toContain('removed');
-    act(() => {
-      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
-    });
-    await flushModalExit();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    toasts = Array.from(document.querySelectorAll('[data-testid="cf-toast"]'));
+    expect(
+      toasts.some(
+        (t) =>
+          t.getAttribute('data-toast-variant') === 'success' &&
+          t.textContent?.toLowerCase().includes('removed'),
+      ),
+    ).toBe(true);
 
-    // Add to Cart -> Thank you popup
+    // Add to Cart -> Thank you popup (preserved)
     const addBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Add to Cart'),
     )!;
     act(() => addBtn.click());
     await flush();
-    dialog = document.querySelector('[role="dialog"]');
+    const dialog = document.querySelector('[role="dialog"]');
     expect(dialog?.textContent).toContain('Thank you');
     expect(dialog?.textContent).toContain('Paracetamol 500mg');
   });
 
-  it('Item #34: WishlistPage shows Success popup when an item is removed and stays hidden on API error', async () => {
+  it('Item #34 (rc3-3 Item #11 override): WishlistPage fires error toast on API error and success toast on remove without FeedbackPopupModal', async () => {
     let deleteOk = false;
     vi.stubGlobal(
       'fetch',
@@ -301,6 +306,7 @@ describe('Wave rc2-7 — Popups, Coupons T&C Route & SwipeToConfirm Checkout', (
               name: 'Paracetamol 500mg',
               priceIdr: '15000',
               bpomNie: 'DBL1234567890A1',
+              imageUrls: ['/media/medicine-image/paracetamol-500mg.webp'],
               classification: { code: 'OBAT_BEBAS', label: 'Obat Bebas' },
               dosageForm: 'Tablet',
               manufacturerName: 'Kimia Farma',
@@ -328,11 +334,13 @@ describe('Wave rc2-7 — Popups, Coupons T&C Route & SwipeToConfirm Checkout', (
     ) as HTMLButtonElement;
     act(() => confirmBtn.click());
     await flushModalExit();
-    // Error -> no Success popup
+    // Error -> error toast, zero success toast, zero FeedbackPopupModal
     expect(container.textContent).toContain('Failed to remove');
     expect(document.querySelector('[role="dialog"]')).toBeNull();
+    let toasts = Array.from(document.querySelectorAll('[data-testid="cf-toast"]'));
+    expect(toasts.some((t) => t.getAttribute('data-toast-variant') === 'error')).toBe(true);
 
-    // Retry with success -> Success popup
+    // Retry with success -> success toast (no FeedbackPopupModal)
     deleteOk = true;
     act(() => removeBtn.click());
     await flush();
@@ -340,11 +348,16 @@ describe('Wave rc2-7 — Popups, Coupons T&C Route & SwipeToConfirm Checkout', (
       b.textContent?.includes('Remove Item'),
     ) as HTMLButtonElement;
     act(() => confirmBtn.click());
-    await flush(320);
-    const dialogs = [...document.querySelectorAll('[role="dialog"]')];
-    const successDialog = dialogs.find((d) => d.textContent?.includes('Success'));
-    expect(successDialog).toBeTruthy();
-    expect(successDialog?.textContent?.toLowerCase()).toContain('removed');
+    await flushModalExit();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    toasts = Array.from(document.querySelectorAll('[data-testid="cf-toast"]'));
+    expect(
+      toasts.some(
+        (t) =>
+          t.getAttribute('data-toast-variant') === 'success' &&
+          t.textContent?.toLowerCase().includes('removed'),
+      ),
+    ).toBe(true);
   });
 
   it('Item #38: Checkout disables SwipeToConfirm with clear reason when preconditions fail', async () => {

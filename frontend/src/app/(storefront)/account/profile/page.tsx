@@ -4,6 +4,7 @@ import { indonesianPhoneSchema } from '@clinic-fourteens/shared';
 import { Camera, CheckCircle2, Stethoscope, User } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import {
   ApiErrorBanner,
@@ -15,6 +16,7 @@ import { apiRequest, type AuthUser } from '@/lib/auth-api';
 import { ProfileSecuritySections } from './_components/ProfileSecuritySections';
 
 export default function AccountProfilePage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [apiError, setApiError] = useState('');
   const [unauthorized, setUnauthorized] = useState(false);
@@ -99,7 +101,9 @@ export default function AccountProfilePage() {
     setSaving(false);
     setConfirmSaveOpen(false);
     if (!res.ok || !res.data?.profile) {
-      setValidationError(res.message ?? 'Unable to save profile changes.');
+      const msg = res.message ?? 'Unable to save profile changes.';
+      setValidationError(msg);
+      toast.error('Profile update failed', msg);
       return;
     }
     setProfile(res.data.profile);
@@ -107,6 +111,7 @@ export default function AccountProfilePage() {
     setPhone(res.data.profile.phone);
     setDob(res.data.profile.dob ?? '');
     setSuccessMsg('Profile updated successfully.');
+    toast.success('Profile updated', 'Your personal information has been saved.');
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -138,7 +143,9 @@ export default function AccountProfilePage() {
     setConfirmAvatarOpen(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
     if (!res.ok || !res.data?.profile) {
-      setValidationError(res.message ?? 'Only valid JPEG, PNG, or WebP images under 5 MB are accepted.');
+      const msg = res.message ?? 'Only valid JPEG, PNG, or WebP images under 5 MB are accepted.';
+      setValidationError(msg);
+      toast.error('Avatar upload failed', msg);
       setSelectedFile(null);
       if (previewUrl) {
         URL.revokeObjectURL(previewUrl);
@@ -153,6 +160,7 @@ export default function AccountProfilePage() {
       setPreviewUrl(null);
     }
     setSuccessMsg('Avatar converted to EXIF-stripped WebP and updated.');
+    toast.success('Avatar updated', 'Your profile photo was converted to WebP and saved.');
   };
 
   if (loading) {

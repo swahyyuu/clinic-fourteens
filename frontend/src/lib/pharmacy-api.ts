@@ -4,6 +4,7 @@ import type {
   ReviewMediaStatus,
   ReviewSort,
   ReviewTopic,
+  RxFulfillmentPath,
 } from '@clinic-fourteens/shared';
 import type { ComputedDoctorStatus, DoctorPricingDto } from './public-api';
 
@@ -175,6 +176,7 @@ export interface PrescriptionDetail {
   id: string;
   pickupRefId: string;
   status: string;
+  fulfillmentPath?: RxFulfillmentPath;
   hasObatKeras: boolean;
   clinicalNotes: string | null;
   issuedAt: string;
@@ -353,6 +355,7 @@ export interface WishlistItem {
   name: string;
   priceIdr: string;
   bpomNie: string;
+  imageUrls?: string[];
   classification: { code: DrugClassification; label: string };
   dosageForm: string;
   manufacturerName: string;
