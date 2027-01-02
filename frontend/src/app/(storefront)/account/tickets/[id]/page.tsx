@@ -20,6 +20,7 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -47,6 +48,7 @@ interface ReplyAttachment {
 
 export default function TicketDetailPage() {
   const params = useParams<{ id: string }>();
+  const toast = useToast();
   const ticketId = params?.id ?? '';
 
   const [ticket, setTicket] = useState<TicketDetailResponse | null>(null);
@@ -148,9 +150,12 @@ export default function TicketDetailPage() {
     );
     setSending(false);
     if (!res.ok || !res.data) {
-      setReplyError(res.message ?? 'Could not send reply.');
+      const msg = res.message ?? 'Could not send reply.';
+      setReplyError(msg);
+      toast.error('Reply failed', msg);
       return;
     }
+    toast.success('Reply sent', 'Your message has been added to the ticket thread.');
     attachments.forEach((a) => URL.revokeObjectURL(a.previewUrl));
     setAttachments([]);
     setReplyBody('');

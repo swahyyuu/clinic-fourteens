@@ -4,10 +4,12 @@ import { ArrowRight, Bell, CheckCheck, CheckCircle2, Loader2 } from 'lucide-reac
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import {
   CompactFilterPanel,
   type FilterChipItem,
 } from '@/components/ui/CompactFilterPanel';
+import { PaginationBar } from '@/components/ui/PaginationBar';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -44,6 +46,7 @@ function NotificationCenterInner({
   initialTab,
 }: NotificationCenterViewProps) {
   const searchParams = useSearchParams();
+  const toast = useToast();
 
   const initialFilters = useMemo<NotifFilterState>(() => {
     const rawCats = searchParams.get('category');
@@ -61,10 +64,15 @@ function NotificationCenterInner({
       unreadOnly: unreadRaw === 'true' || unreadRaw === '1',
     };
   }, []);
+  const initialPage = Math.max(1, Number(searchParams.get('page') ?? 1) || 1);
 
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState<NotifFilterState>(initialFilters);
   const [draftFilters, setDraftFilters] = useState<NotifFilterState>(initialFilters);
+  const [page, setPage] = useState(initialPage);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const pageSize = 12;
 
   const [items, setItems] = useState<CategorizedNotificationItem[]>([]);
   const [countsByCategory, setCountsByCategory] = useState<Record<string, number>>({});
@@ -75,11 +83,14 @@ function NotificationCenterInner({
   const [markingId, setMarkingId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
 
-  const loadNotifications = useCallback(async (filters: NotifFilterState) => {
+  const loadNotifications = useCallback(async (filters: NotifFilterState, nextPage: number) => {
     setLoading(true);
     setError(null);
     setActionError(null);
-    const params = new URLSearchParams({ limit: '30' });
+    const params = new URLSearchParams({
+      page: String(nextPage),
+      pageSize: String(pageSize),
+    });
     if (filters.categories.length > 0) {
       params.set('category', filters.categories.join(','));
     }
@@ -91,6 +102,7 @@ function NotificationCenterInner({
       const urlParams = new URLSearchParams();
       if (filters.categories.length > 0) urlParams.set('category', filters.categories.join(','));
       if (filters.unreadOnly) urlParams.set('unreadOnly', 'true');
+      if (nextPage > 1) urlParams.set('page', String(nextPage));
       const nextUrl = urlParams.toString()
         ? `${window.location.pathname}?${urlParams.toString()}`
         : window.location.pathname;
@@ -106,13 +118,15 @@ function NotificationCenterInner({
       return;
     }
     setItems(res.data.items);
+    setTotal(res.data.total ?? res.data.items.length);
+    setTotalPages(res.data.totalPages ?? 1);
     setCountsByCategory(res.data.countsByCategory ?? {});
     setTotalUnread(res.data.totalUnreadCount ?? res.data.unreadCount ?? 0);
   }, []);
 
   useEffect(() => {
-    void loadNotifications(appliedFilters);
-  }, [appliedFilters, loadNotifications]);
+    void loadNotifications(appliedFilters, page);
+  }, [appliedFilters, page, loadNotifications]);
 
   const emitGlobalCount = (nextTotal: number) => {
     if (typeof window !== 'undefined') {
@@ -136,7 +150,9 @@ function NotificationCenterInner({
     });
     setMarkingId(null);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not mark notification as read.');
+      const msg = res.message ?? 'Could not mark notification as read.';
+      setActionError(msg);
+      toast.error('Notification update failed', msg);
       return;
     }
     setItems((prev) =>
@@ -169,9 +185,12 @@ function NotificationCenterInner({
     });
     setMarkingAll(false);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not mark notifications as read.');
+      const msg = res.message ?? 'Could not mark notifications as read.';
+      setActionError(msg);
+      toast.error('Notification update failed', msg);
       return;
     }
+    toast.success('Notifications marked read');
     const nowIso = new Date().toISOString();
     setItems((prev) =>
       appliedFilters.unreadOnly
@@ -195,7 +214,8 @@ function NotificationCenterInner({
   };
 
   const handleApplyFilters = () => {
-    setAppliedFilters(draftFilters);
+    setAppliedFilters({ ...draftFilters });
+    setPage(1);
     setFiltersOpen(false);
   };
 
@@ -203,6 +223,7 @@ function NotificationCenterInner({
     const empty: NotifFilterState = { categories: [], unreadOnly: false };
     setDraftFilters(empty);
     setAppliedFilters(empty);
+    setPage(1);
     setFiltersOpen(false);
   };
 
@@ -217,6 +238,7 @@ function NotificationCenterInner({
         };
         setAppliedFilters(next);
         setDraftFilters(next);
+        setPage(1);
       },
     })),
     ...(appliedFilters.unreadOnly
@@ -228,6 +250,7 @@ function NotificationCenterInner({
               const next = { ...appliedFilters, unreadOnly: false };
               setAppliedFilters(next);
               setDraftFilters(next);
+              setPage(1);
             },
           },
         ]
@@ -342,7 +365,7 @@ function NotificationCenterInner({
           <LoadingSkeleton heightClass="h-20" label="Loading notifications" />
         </div>
       ) : error ? (
-        <ApiErrorBanner message={error} onRetry={() => void loadNotifications(appliedFilters)} />
+        <ApiErrorBanner message={error} onRetry={() => void loadNotifications(appliedFilters, page)} />
       ) : items.length === 0 ? (
         <EmptyState
           title="All caught up"
@@ -435,6 +458,17 @@ function NotificationCenterInner({
           })}
         </ul>
       )}
+
+      {!loading && !error && total > 0 ? (
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          totalItems={total}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          itemLabel="notifications"
+        />
+      ) : null}
     </div>
   );
 }

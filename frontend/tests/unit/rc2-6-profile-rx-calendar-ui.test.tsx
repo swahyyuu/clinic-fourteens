@@ -259,10 +259,20 @@ describe('Wave rc2-6 Account UI', () => {
     expect(icsLinks.length).toBe(1);
     expect(icsLinks[0]?.getAttribute('href')).toBe('/api/account/appointments/apt-active/calendar.ics');
 
-    // Switch to Calendar view
-    const calBtn = container.querySelector<HTMLButtonElement>('[data-testid="appt-view-calendar-btn"]')!;
+    // Switch to Calendar view via CompactFilterPanel -> Apply (Wave rc3-3 Item #15)
+    const filterToggle = container.querySelector<HTMLButtonElement>('[data-testid="filter-toggle-btn"]')!;
     act(() => {
-      calBtn.click();
+      filterToggle.click();
+    });
+    await flush();
+    const calRadio = container.querySelector<HTMLInputElement>('[data-testid="appt-filter-view-calendar"]')!;
+    act(() => {
+      calRadio.click();
+    });
+    await flush();
+    const applyBtn = container.querySelector<HTMLButtonElement>('[data-testid="filter-apply-btn"]')!;
+    act(() => {
+      applyBtn.click();
     });
     await flush();
 

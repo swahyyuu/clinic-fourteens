@@ -10,6 +10,8 @@ import {
   REVIEW_MEDIA_STATUSES,
   REVIEW_SORTS,
   REVIEW_TOPICS,
+  RX_FULFILLMENT_PATHS,
+  RX_STATUSES,
   TICKET_CATEGORIES,
   TICKET_STATUSES,
   USER_ROLES,
@@ -783,6 +785,7 @@ export const accountTicketsQuerySchema = z.object({
     .pipe(z.array(z.enum(TICKET_CATEGORIES)).max(TICKET_CATEGORIES.length).optional()),
   page: z.coerce.number().int().min(1).max(500).default(1),
   limit: z.coerce.number().int().min(1).max(24).default(12),
+  pageSize: z.coerce.number().int().min(1).max(24).optional(),
 });
 
 export const accountAppointmentsQuerySchema = z.object({
@@ -804,7 +807,60 @@ export const accountAppointmentsQuerySchema = z.object({
     .unknown()
     .transform(normalizeMultiParam)
     .pipe(z.array(z.string().uuid()).max(20).optional()),
+  page: z.coerce.number().int().min(1).max(500).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(12),
 });
+
+export function isValidIsoCalendarDate(raw: string): boolean {
+  const m = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/.exec(raw);
+  if (!m) return false;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const dt = new Date(Date.UTC(year, month - 1, day));
+  return (
+    dt.getUTCFullYear() === year &&
+    dt.getUTCMonth() === month - 1 &&
+    dt.getUTCDate() === day
+  );
+}
+
+const strictWibDateParamSchema = z
+  .string()
+  .trim()
+  .refine(isValidIsoCalendarDate, 'Date must be a valid YYYY-MM-DD calendar date.');
+
+export const accountPrescriptionsQuerySchema = z
+  .object({
+    status: z
+      .unknown()
+      .transform((raw) => {
+        const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+        return list && list.length > 0 ? list : undefined;
+      })
+      .pipe(z.array(z.enum(RX_STATUSES)).max(RX_STATUSES.length).optional()),
+    path: z
+      .unknown()
+      .transform((raw) => {
+        const list = normalizeMultiParam(raw)?.map((v) => v.toUpperCase()).filter((v) => v !== 'ALL');
+        return list && list.length > 0 ? list : undefined;
+      })
+      .pipe(z.array(z.enum(RX_FULFILLMENT_PATHS)).max(RX_FULFILLMENT_PATHS.length).optional()),
+    fromDate: strictWibDateParamSchema.optional(),
+    toDate: strictWibDateParamSchema.optional(),
+    page: z.coerce.number().int().min(1).max(500).default(1),
+    pageSize: z.coerce.number().int().min(1).max(24).default(12),
+  })
+  .superRefine((data, ctx) => {
+    if (data.fromDate && data.toDate && data.fromDate > data.toDate) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['fromDate'],
+        message: 'Start date cannot be after end date.',
+      });
+    }
+  });
 
 export function canonicalizeNotificationFilterToken(raw: string): string | null {
   const cleaned = raw.trim().toLowerCase().replace(/[_-]+/g, ' ');
@@ -833,6 +889,7 @@ export const accountNotificationsQuerySchema = z.object({
   unreadOnly: optionalBoolQuerySchema,
   page: z.coerce.number().int().min(1).max(500).default(1),
   limit: z.coerce.number().int().min(1).max(30).default(20),
+  pageSize: z.coerce.number().int().min(1).max(30).optional(),
 });
 
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
 } from '@clinic-fourteens/shared';
 import { Check, CheckCircle2, KeyRound, Mail, Phone, ShieldAlert, X } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { PasswordInput } from '@/components/ui/PasswordInput';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
@@ -45,6 +46,7 @@ export function ProfileSecuritySections({
   profile,
   onProfileUpdated,
 }: ProfileSecuritySectionsProps) {
+  const toast = useToast();
   // Change Email state
   const [emailCurrentPassword, setEmailCurrentPassword] = useState('');
   const [newEmail, setNewEmail] = useState('');
@@ -210,17 +212,20 @@ export function ProfileSecuritySections({
       if (!res.ok) {
         const retry = extractRetryAfter(res);
         if (retry > 0) setEmailCooldown(retry);
-        setEmailError(res.message ?? 'Could not send email verification code.');
+        const msg = res.message ?? 'Could not send email verification code.';
+        setEmailError(msg);
+        toast.error('Email verification failed', msg);
         return;
       }
       setEmailPendingTarget(normalized);
       setEmailCurrentPassword('');
       setEmailOtpCode('');
       setEmailCooldown(res.data?.cooldownSeconds ?? 60);
-      setEmailSuccess(
+      const okMsg =
         res.data?.message ??
-          'Verification code sent to your new email. A security alert was sent to your current email.',
-      );
+        'Verification code sent to your new email. A security alert was sent to your current email.';
+      setEmailSuccess(okMsg);
+      toast.success('Verification code sent', okMsg);
       return;
     }
 
@@ -239,7 +244,9 @@ export function ProfileSecuritySections({
       setBusy(false);
       setPendingModal(null);
       if (!res.ok || !res.data?.profile) {
-        setEmailError(res.message ?? 'Invalid or expired verification code.');
+        const msg = res.message ?? 'Invalid or expired verification code.';
+        setEmailError(msg);
+        toast.error('Email change failed', msg);
         return;
       }
       onProfileUpdated(res.data.profile);
@@ -247,6 +254,7 @@ export function ProfileSecuritySections({
       setNewEmail('');
       setEmailOtpCode('');
       setEmailSuccess(res.data.message);
+      toast.success('Email updated', res.data.message);
       return;
     }
 
@@ -269,14 +277,19 @@ export function ProfileSecuritySections({
       if (!res.ok) {
         const retry = extractRetryAfter(res);
         if (retry > 0) setPhoneCooldown(retry);
-        setPhoneError(res.message ?? 'Could not send phone verification code.');
+        const msg = res.message ?? 'Could not send phone verification code.';
+        setPhoneError(msg);
+        toast.error('Phone verification failed', msg);
         return;
       }
       setPhonePendingTarget(targetPhone);
       setPhoneCurrentPassword('');
       setPhoneOtpCode('');
       setPhoneCooldown(res.data?.cooldownSeconds ?? 60);
-      setPhoneSuccess(res.data?.message ?? 'A 6-digit phone verification code has been dispatched.');
+      const okMsg =
+        res.data?.message ?? 'A 6-digit phone verification code has been dispatched.';
+      setPhoneSuccess(okMsg);
+      toast.success('Phone code sent', okMsg);
       return;
     }
 
@@ -294,7 +307,9 @@ export function ProfileSecuritySections({
       setBusy(false);
       setPendingModal(null);
       if (!res.ok || !res.data?.profile) {
-        setPhoneError(res.message ?? 'Invalid or expired verification code.');
+        const msg = res.message ?? 'Invalid or expired verification code.';
+        setPhoneError(msg);
+        toast.error('Phone change failed', msg);
         return;
       }
       onProfileUpdated(res.data.profile);
@@ -302,6 +317,7 @@ export function ProfileSecuritySections({
       setNewPhone('');
       setPhoneOtpCode('');
       setPhoneSuccess(res.data.message);
+      toast.success('Phone number updated', res.data.message);
       return;
     }
 
@@ -320,16 +336,19 @@ export function ProfileSecuritySections({
     setBusy(false);
     setPendingModal(null);
     if (!res.ok) {
-      setPwError(res.message ?? 'Unable to update password.');
+      const msg = res.message ?? 'Unable to update password.';
+      setPwError(msg);
+      toast.error('Password change failed', msg);
       return;
     }
     setPwCurrentPassword('');
     setPwNewPassword('');
     setPwConfirmPassword('');
-    setPwSuccess(
+    const okMsg =
       res.data?.message ??
-        'Password changed successfully. All other active devices have been signed out.',
-    );
+      'Password changed successfully. All other active devices have been signed out.';
+    setPwSuccess(okMsg);
+    toast.success('Password updated', okMsg);
   };
 
   const modalCopy = (() => {

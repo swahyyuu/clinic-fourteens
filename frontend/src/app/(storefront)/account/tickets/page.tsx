@@ -27,11 +27,13 @@ import {
   TICKET_STATUSES,
   type TicketCategory,
 } from '@clinic-fourteens/shared';
+import { useToast } from '@/components/providers/ToastProvider';
 import {
   CompactFilterPanel,
   type FilterChipItem,
 } from '@/components/ui/CompactFilterPanel';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { PaginationBar } from '@/components/ui/PaginationBar';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -80,6 +82,7 @@ function parseAllowedCsv(raw: string | null, allowed: readonly string[]): string
 function SupportTicketsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const toast = useToast();
   const prefillRef = searchParams.get('ref') ?? '';
 
   const initialFilters = useMemo<TicketFilterState>(
@@ -89,11 +92,16 @@ function SupportTicketsContent() {
     }),
     [],
   );
+  const initialPage = Math.max(1, Number(searchParams.get('page') ?? 1) || 1);
 
   const [tickets, setTickets] = useState<TicketListItem[]>([]);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [appliedFilters, setAppliedFilters] = useState<TicketFilterState>(initialFilters);
   const [draftFilters, setDraftFilters] = useState<TicketFilterState>(initialFilters);
+  const [page, setPage] = useState(initialPage);
+  const [total, setTotal] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
+  const pageSize = 12;
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [mounted, setMounted] = useState(false);
@@ -146,10 +154,13 @@ function SupportTicketsContent() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [createOpen, confirmOpen, submitting]);
 
-  const loadTickets = useCallback(async (filters: TicketFilterState) => {
+  const loadTickets = useCallback(async (filters: TicketFilterState, nextPage: number) => {
     setLoading(true);
     setError(null);
-    const params = new URLSearchParams({ limit: '24' });
+    const params = new URLSearchParams({
+      page: String(nextPage),
+      pageSize: String(pageSize),
+    });
     if (filters.statuses.length > 0) params.set('status', filters.statuses.join(','));
     if (filters.categories.length > 0) params.set('category', filters.categories.join(','));
 
@@ -157,6 +168,7 @@ function SupportTicketsContent() {
       const urlParams = new URLSearchParams();
       if (filters.categories.length > 0) urlParams.set('category', filters.categories.join(','));
       if (filters.statuses.length > 0) urlParams.set('status', filters.statuses.join(','));
+      if (nextPage > 1) urlParams.set('page', String(nextPage));
       const nextUrl = urlParams.toString()
         ? `/account/tickets?${urlParams.toString()}`
         : '/account/tickets';
@@ -170,11 +182,13 @@ function SupportTicketsContent() {
       return;
     }
     setTickets(res.data.items);
+    setTotal(res.data.total ?? res.data.items.length);
+    setTotalPages(res.data.totalPages ?? 1);
   }, []);
 
   useEffect(() => {
-    void loadTickets(appliedFilters);
-  }, [appliedFilters, loadTickets]);
+    void loadTickets(appliedFilters, page);
+  }, [appliedFilters, page, loadTickets]);
 
   const toggleDraftCategory = (val: string) => {
     setDraftFilters((prev) => ({
@@ -195,7 +209,8 @@ function SupportTicketsContent() {
   };
 
   const handleApplyFilters = () => {
-    setAppliedFilters(draftFilters);
+    setAppliedFilters({ ...draftFilters });
+    setPage(1);
     setFiltersOpen(false);
   };
 
@@ -203,6 +218,7 @@ function SupportTicketsContent() {
     const empty: TicketFilterState = { categories: [], statuses: [] };
     setDraftFilters(empty);
     setAppliedFilters(empty);
+    setPage(1);
     setFiltersOpen(false);
   };
 
@@ -292,9 +308,12 @@ function SupportTicketsContent() {
     setSubmitting(false);
     setConfirmOpen(false);
     if (!res.ok || !res.data) {
-      setFormError(res.message ?? 'Could not create support ticket.');
+      const msg = res.message ?? 'Could not create support ticket.';
+      setFormError(msg);
+      toast.error('Ticket submission failed', msg);
       return;
     }
+    toast.success('Support ticket created', 'Your request has been logged with our support team.');
     const createdId = res.data.id;
     resetModal();
     router.push(`/account/tickets/${createdId}`);
@@ -312,6 +331,7 @@ function SupportTicketsContent() {
         };
         setAppliedFilters(next);
         setDraftFilters(next);
+        setPage(1);
       },
     })),
     ...appliedFilters.statuses.map((st) => ({
@@ -324,6 +344,7 @@ function SupportTicketsContent() {
         };
         setAppliedFilters(next);
         setDraftFilters(next);
+        setPage(1);
       },
     })),
   ];
@@ -396,7 +417,7 @@ function SupportTicketsContent() {
           <LoadingSkeleton heightClass="h-24" label="Loading support tickets" />
         </div>
       ) : error ? (
-        <ApiErrorBanner message={error} onRetry={() => void loadTickets(appliedFilters)} />
+        <ApiErrorBanner message={error} onRetry={() => void loadTickets(appliedFilters, page)} />
       ) : tickets.length === 0 ? (
         <EmptyState
           title="No support tickets found"
@@ -487,6 +508,17 @@ function SupportTicketsContent() {
           })}
         </ul>
       )}
+
+      {!loading && !error && total > 0 ? (
+        <PaginationBar
+          page={page}
+          totalPages={totalPages}
+          totalItems={total}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          itemLabel="tickets"
+        />
+      ) : null}
 
       {/* Enlarged New Support Ticket Modal (max-w-3xl, spacious fields, Escape close) */}
       {createOpen ? (

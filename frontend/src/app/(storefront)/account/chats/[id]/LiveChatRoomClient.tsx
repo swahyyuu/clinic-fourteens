@@ -13,13 +13,15 @@ import {
   ImagePlus,
   Loader2,
   Lock,
+  Maximize2,
+  Minimize2,
   Send,
   ShieldCheck,
   WifiOff,
   X,
 } from 'lucide-react';
 import Link from 'next/link';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { PaymentSettlementPanel } from '@/components/ui/PaymentSettlementPanel';
 import {
@@ -43,6 +45,9 @@ const ALLOWED_UPLOAD_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 export interface LiveChatRoomClientProps {
   sessionId: string;
   embedded?: boolean;
+  fullView?: boolean;
+  fullViewToggleRef?: RefObject<HTMLButtonElement | null>;
+  onToggleFullView?: () => void;
   onBackToList?: () => void;
   onMessagesRead?: (sessionId: string) => void;
 }
@@ -50,6 +55,9 @@ export interface LiveChatRoomClientProps {
 export function LiveChatRoomClient({
   sessionId,
   embedded = false,
+  fullView = false,
+  fullViewToggleRef,
+  onToggleFullView,
   onBackToList,
   onMessagesRead,
 }: LiveChatRoomClientProps) {
@@ -524,7 +532,29 @@ export function LiveChatRoomClient({
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {onToggleFullView ? (
+                <button
+                  ref={fullViewToggleRef}
+                  type="button"
+                  data-testid="chat-full-view-toggle"
+                  aria-pressed={fullView}
+                  onClick={onToggleFullView}
+                  className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1.5 text-xs font-semibold transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy ${
+                    fullView
+                      ? 'border-cf-navy bg-cf-sky text-cf-navy hover:bg-cf-sky-hover'
+                      : 'border-cf-border-strong bg-white text-cf-navy hover:bg-cf-cyan/60'
+                  }`}
+                >
+                  {fullView ? (
+                    <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{fullView ? 'Exit full view' : 'Full chat view'}</span>
+                </button>
+              ) : null}
+
               {session.status === 'ACTIVE' ? (
                 <div
                   data-testid="chat-countdown-timer"

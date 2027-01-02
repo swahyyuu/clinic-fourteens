@@ -1118,6 +1118,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
       name: string;
       price_idr: string;
       bpom_nie: string;
+      image_media_keys: string[];
       class_code: DrugClassification;
       class_label: string;
       dosage_form: string;
@@ -1133,6 +1134,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
          p.name,
          p.price_idr::text,
          p.bpom_nie,
+         p.image_media_keys,
          dc.code AS class_code,
          dc.display_name AS class_label,
          df.name AS dosage_form,
@@ -1157,7 +1159,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            AND (b.quantity - b.reserved_quantity) > 0
        ) fefo ON true
        WHERE w.user_id = $1 AND p.status = 'PUBLISHED'
-       ORDER BY w.created_at DESC`,
+       ORDER BY w.created_at DESC, w.product_id DESC`,
       [ctx.userId, todayWib],
     );
 
@@ -1171,6 +1173,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
           name: r.name,
           priceIdr: String(r.price_idr),
           bpomNie: r.bpom_nie.trim(),
+          imageUrls: toProductImageUrls(r.image_media_keys),
           classification: { code: r.class_code, label: r.class_label },
           dosageForm: r.dosage_form,
           manufacturerName: r.manufacturer_name,

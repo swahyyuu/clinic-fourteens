@@ -21,6 +21,7 @@ import {
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import {
   ApiErrorBanner,
@@ -74,6 +75,7 @@ const DEFAULT_FORM: AddressFormState = {
 };
 
 export default function AccountAddressesPage() {
+  const toast = useToast();
   const [loading, setLoading] = useState(true);
   const [unauthorized, setUnauthorized] = useState(false);
   const [apiError, setApiError] = useState('');
@@ -249,14 +251,18 @@ export default function AccountAddressesPage() {
     setSaving(false);
     setConfirmSaveOpen(false);
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not save address.');
+      const msg = res.message ?? 'Could not save address.';
+      setValidationError(msg);
+      toast.error('Address save failed', msg);
       return;
     }
 
+    const okMsg = editingId ? 'Address updated.' : 'Address saved.';
     setFormOpen(false);
     setEditingId(null);
     setStep(1);
-    setSuccessMsg(editingId ? 'Address updated.' : 'Address saved.');
+    setSuccessMsg(okMsg);
+    toast.success(okMsg);
     await loadAddresses();
   };
 
@@ -269,10 +275,13 @@ export default function AccountAddressesPage() {
     setDeleting(false);
     setDeleteTarget(null);
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not delete address.');
+      const msg = res.message ?? 'Could not delete address.';
+      setValidationError(msg);
+      toast.error('Address delete failed', msg);
       return;
     }
     setSuccessMsg('Address deleted.');
+    toast.success('Address deleted');
     await loadAddresses();
   };
 
@@ -286,13 +295,17 @@ export default function AccountAddressesPage() {
     );
     setSettingDefaultId(null);
     if (!res.ok) {
-      setValidationError(res.message ?? 'Could not update default address.');
+      const msg = res.message ?? 'Could not update default address.';
+      setValidationError(msg);
+      toast.error('Default address update failed', msg);
       return;
     }
     setAddresses((prev) =>
       prev.map((item) => ({ ...item, isPrimary: item.id === addr.id })),
     );
-    setSuccessMsg(`"${addr.label}" is now your default delivery address.`);
+    const okMsg = `"${addr.label}" is now your default delivery address.`;
+    setSuccessMsg(okMsg);
+    toast.success('Default address updated', okMsg);
   };
 
   const handleReverseGeocode = (result: ReverseGeocodeResult) => {

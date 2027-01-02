@@ -30,6 +30,7 @@ import {
   type FormEvent,
   type PointerEvent,
 } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { FeedbackPopupModal, type FeedbackPopupModalProps } from '@/components/ui/FeedbackPopupModal';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
@@ -78,6 +79,7 @@ export function PharmacyCatalogClient({
   initialQuery,
 }: PharmacyCatalogClientProps) {
   const router = useRouter();
+  const toast = useToast();
   const gridTopRef = useRef<HTMLDivElement | null>(null);
   const tabsScrollRef = useRef<HTMLDivElement | null>(null);
   const dragStateRef = useRef<{ active: boolean; startX: number; scrollLeft: number; moved: boolean }>({
@@ -405,7 +407,9 @@ export function PharmacyCatalogClient({
     setBusyProductId(null);
 
     if (!res.ok) {
-      setActionError(res.message ?? 'Could not update your wishlist.');
+      const msg = res.message ?? 'Could not update your wishlist.';
+      setActionError(msg);
+      toast.error('Wishlist update failed', msg);
       return;
     }
     setWishlistedIds((prev) => {
@@ -416,19 +420,11 @@ export function PharmacyCatalogClient({
     });
     const nextAdded = !alreadySaved;
     setFeedback(nextAdded ? `${name} saved to wishlist.` : `${name} removed from wishlist.`);
-    setPopup({
-      variant: 'success',
-      title: 'Success',
-      description: nextAdded
-        ? `${name} has been added to your Wishlist.`
-        : `${name} has been removed from your Wishlist.`,
-      details: [
-        { label: 'Medicine', value: name },
-        { label: 'Wishlist Status', value: nextAdded ? 'Added' : 'Removed' },
-      ],
-      secondaryAction: { label: 'Continue Shopping' },
-      primaryAction: { label: 'View Wishlist', href: '/account/wishlist' },
-    });
+    if (nextAdded) {
+      toast.success('Added to wishlist', `${name} is saved in your Wishlist.`);
+    } else {
+      toast.success('Removed from wishlist', `${name} was removed from your Wishlist.`);
+    }
   };
 
   const handleAddToCart = async (productId: string, name: string) => {
