@@ -320,7 +320,8 @@ body {
   .cf-toast-enter,
   .cf-toggle-thumb--squash-on,
   .cf-toggle-thumb--squash-off,
-  .cf-page-enter {
+  .cf-page-enter,
+  .cf-helpful-pop {
     animation: none !important;
   }
   .cf-toggle-thumb {
@@ -330,5 +331,43 @@ body {
   .cf-toggle-switch:active:not(:disabled) .cf-toggle-thumb {
     transform: none !important;
   }
+}
+
+/* Wave rc3-2: Tactile helpful vote pop & subtle edge scroll fade mask */
+@keyframes cf-helpful-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.13);
+  }
+  72% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.cf-helpful-pop {
+  animation: cf-helpful-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1);
+  will-change: transform;
+}
+
+.cf-edge-fade-x {
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 12px,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    #000 12px,
+    #000 calc(100% - 12px),
+    transparent 100%
+  );
 }
 

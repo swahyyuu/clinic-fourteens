@@ -241,7 +241,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
                   dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
                   dp.updated_at
          ORDER BY dp.str_number ASC
-         LIMIT 4`,
+         LIMIT 5`,
         [[...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
       pool.query<{

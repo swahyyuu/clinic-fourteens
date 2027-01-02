@@ -75,23 +75,30 @@ export function ProductFlowsSection() {
               </span>
               <div className="min-w-0 flex-1">
                 <p className="font-display text-sm font-semibold text-cf-ink">
-                  Ship fast with GoSend / GrabExpress
+                  Fast Courier Delivery
                 </p>
-                <div className="mt-2.5 flex flex-wrap items-center gap-4">
-                  <ProviderLogoSlot
-                    provider="brand-logo/gosend.webp"
-                    size="md"
-                    width={116}
-                    height={44}
-                    showLabel
-                  />
-                  <ProviderLogoSlot
-                    provider="brand-logo/grab-express.webp"
-                    size="md"
-                    width={116}
-                    height={44}
-                    showLabel
-                  />
+                <div
+                  data-testid="fast-delivery-logo-row"
+                  className="mt-2.5 grid grid-cols-2 items-center gap-4"
+                >
+                  <div className="flex items-center justify-center">
+                    <ProviderLogoSlot
+                      provider="brand-logo/gosend.webp"
+                      size="md"
+                      width={120}
+                      height={44}
+                      showLabel={false}
+                    />
+                  </div>
+                  <div className="flex items-center justify-center">
+                    <ProviderLogoSlot
+                      provider="brand-logo/grab-express.webp"
+                      size="md"
+                      width={120}
+                      height={44}
+                      showLabel={false}
+                    />
+                  </div>
                 </div>
               </div>
             </div>

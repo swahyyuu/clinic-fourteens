@@ -7,10 +7,14 @@ import {
   type ReviewSort,
   type ReviewTopic,
 } from '@clinic-fourteens/shared';
+import { useGSAP } from '@gsap/react';
+import gsap from 'gsap';
+import { ScrollTrigger } from 'gsap/ScrollTrigger';
 import {
   CheckCircle2,
   Clock,
   EyeOff,
+  Play,
   ShieldAlert,
   Star,
   ThumbsUp,
@@ -18,7 +22,9 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { LazySection } from '@/components/ui/LazySection';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 import { ApiErrorBanner, EmptyState, LoadingSkeleton } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 import type {
@@ -27,7 +33,20 @@ import type {
   ProductReviewSummary,
 } from '@/lib/pharmacy-api';
 
+let scrollTriggerRegistered = false;
+if (typeof window !== 'undefined') {
+  gsap.registerPlugin(useGSAP);
+}
+
 const STAR_OPTIONS = [5, 4, 3, 2, 1] as const;
+const REVIEW_TRUNCATE_CHARS = 220;
+
+type ReviewViewMode = 'list' | 'cards';
+
+const VIEW_MODE_TABS: ReadonlyArray<{ id: ReviewViewMode; label: string; testId: string }> = [
+  { id: 'list', label: 'List', testId: 'reviews-view-list' },
+  { id: 'cards', label: 'Cards', testId: 'reviews-view-cards' },
+];
 
 const SORT_OPTIONS: ReadonlyArray<{ value: ReviewSort; label: string }> = [
   { value: 'newest', label: 'Newest' },
@@ -149,6 +168,7 @@ export function ProductReviewsSection({
   initialUser,
 }: ProductReviewsSectionProps) {
   const sortSelectId = useId();
+  const toast = useToast();
   const [summary, setSummary] = useState<ProductReviewSummary>(initialSummary ?? EMPTY_SUMMARY);
   const [reviews, setReviews] = useState<ProductReviewItem[]>(initialReviews);
   const [pagination, setPagination] = useState(
@@ -162,6 +182,10 @@ export function ProductReviewsSection({
   );
   const [sort, setSort] = useState<ReviewSort>('newest');
   const [page, setPage] = useState(1);
+  const [viewMode, setViewMode] = useState<ReviewViewMode>('list');
+  const [expandedReviewIds, setExpandedReviewIds] = useState<Record<string, boolean>>({});
+  const [poppingHelpfulId, setPoppingHelpfulId] = useState<string | null>(null);
+  const popTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [appliedFilters, setAppliedFilters] = useState<ReviewFilterDraft>({
     stars: [],
@@ -182,9 +206,20 @@ export function ProductReviewsSection({
   const [helpfulBusyId, setHelpfulBusyId] = useState<string | null>(null);
   const [helpfulError, setHelpfulError] = useState<string | null>(null);
 
-  const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const [lightbox, setLightbox] = useState<{
+    type: 'image' | 'video';
+    url: string;
+    alt: string;
+  } | null>(null);
   const prevFocusRef = useRef<HTMLElement | null>(null);
+  const reviewsListRef = useRef<HTMLUListElement | null>(null);
   const [sectionNearViewport, setSectionNearViewport] = useState(initialUser !== undefined);
+
+  useEffect(() => {
+    return () => {
+      if (popTimerRef.current !== null) clearTimeout(popTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (initialUser !== undefined) return;
@@ -295,14 +330,26 @@ export function ProductReviewsSection({
     void fetchReviews({ filters: appliedFilters, sortValue: sort, pageNum: nextPage });
   };
 
+  const triggerHelpfulPop = (reviewId: string) => {
+    setPoppingHelpfulId(reviewId);
+    if (popTimerRef.current !== null) clearTimeout(popTimerRef.current);
+    popTimerRef.current = setTimeout(() => {
+      setPoppingHelpfulId(null);
+      popTimerRef.current = null;
+    }, 320);
+  };
+
   const handleToggleHelpful = async (review: ProductReviewItem) => {
     setHelpfulError(null);
     if (!user) {
       setLoginPrompt(true);
+      toast.info('Sign in required', 'Please sign in to mark a review as helpful.');
       return;
     }
     if (review.isOwner) {
-      setHelpfulError('You cannot mark your own review as helpful.');
+      const msg = 'You cannot mark your own review as helpful.';
+      setHelpfulError(msg);
+      toast.warning(msg);
       return;
     }
     setHelpfulBusyId(review.id);
@@ -316,12 +363,16 @@ export function ProductReviewsSection({
     if (!res.ok || !res.data) {
       if (res.status === 401) {
         setLoginPrompt(true);
+        toast.info('Sign in required', 'Please sign in to mark a review as helpful.');
         return;
       }
-      setHelpfulError(res.message ?? 'Could not update helpful vote.');
+      const errMsg = res.message ?? 'Could not update helpful vote.';
+      setHelpfulError(errMsg);
+      toast.error('Helpful vote failed', errMsg);
       return;
     }
 
+    triggerHelpfulPop(review.id);
     setReviews((prev) =>
       prev.map((item) =>
         item.id === review.id
@@ -333,7 +384,118 @@ export function ProductReviewsSection({
           : item,
       ),
     );
+    toast.success(
+      res.data.viewerHasVotedHelpful ? 'Marked as helpful' : 'Helpful vote removed',
+    );
   };
+
+  const approvedGalleryMedia = useMemo(() => {
+    const seen = new Set<string>();
+    const items: Array<{
+      type: 'image' | 'video';
+      url: string;
+      reviewerName: string;
+      alt: string;
+    }> = [];
+    for (const rev of reviews) {
+      const rawMedia =
+        rev.mediaItems && rev.mediaItems.length > 0
+          ? rev.mediaItems
+          : rev.photoUrls.map((url) => ({
+              type: 'image' as const,
+              url,
+              mimeType: 'image/webp',
+              sizeBytes: 0,
+              moderationStatus: 'APPROVED' as ReviewMediaStatus,
+            }));
+      let photoIdx = 0;
+      for (const media of rawMedia) {
+        if (media.moderationStatus !== 'APPROVED' || seen.has(media.url)) continue;
+        seen.add(media.url);
+        if (media.type === 'image') {
+          photoIdx += 1;
+          items.push({
+            type: 'image',
+            url: media.url,
+            reviewerName: rev.reviewerName,
+            alt: `Customer review photo ${photoIdx} by ${rev.reviewerName}`,
+          });
+        } else {
+          items.push({
+            type: 'video',
+            url: media.url,
+            reviewerName: rev.reviewerName,
+            alt: `Customer review video by ${rev.reviewerName}`,
+          });
+        }
+      }
+    }
+    return items;
+  }, [reviews]);
+
+  const reviewsKey = useMemo(() => reviews.map((r) => r.id).join(','), [reviews]);
+
+  useGSAP(
+    () => {
+      const containerEl = reviewsListRef.current;
+      if (!containerEl) return;
+      const cards = Array.from(containerEl.querySelectorAll<HTMLElement>('[data-review-card]'));
+      if (cards.length === 0) return;
+
+      const reducedMotion =
+        typeof window === 'undefined' ||
+        typeof window.matchMedia !== 'function' ||
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const rect = containerEl.getBoundingClientRect();
+      const noLayout = rect.width === 0 && rect.height === 0;
+
+      if (reducedMotion || noLayout) {
+        gsap.set(cards, { opacity: 1, y: 0, clearProps: 'transform,opacity' });
+        return;
+      }
+
+      const alreadyInView = rect.top <= window.innerHeight * 0.95;
+      if (!alreadyInView && !scrollTriggerRegistered) {
+        gsap.registerPlugin(ScrollTrigger);
+        scrollTriggerRegistered = true;
+      }
+      const tween = gsap.fromTo(
+        cards,
+        { opacity: 0, y: 14 },
+        {
+          opacity: 1,
+          y: 0,
+          duration: 0.34,
+          stagger: 0.05,
+          ease: 'power2.out',
+          clearProps: 'transform,opacity',
+          ...(alreadyInView
+            ? {}
+            : {
+                scrollTrigger: {
+                  trigger: containerEl,
+                  start: 'top 92%',
+                  once: true,
+                },
+              }),
+        },
+      );
+
+      if (!alreadyInView) {
+        ScrollTrigger.refresh();
+      }
+
+      const onBeforePrint = () => {
+        tween.progress(1);
+        gsap.set(cards, { opacity: 1, y: 0, clearProps: 'transform,opacity' });
+      };
+      window.addEventListener('beforeprint', onBeforePrint);
+      return () => {
+        window.removeEventListener('beforeprint', onBeforePrint);
+      };
+    },
+    { scope: reviewsListRef, dependencies: [reviewsKey, viewMode, loading], revertOnUpdate: true },
+  );
 
   const activeChips = useMemo(() => {
     const chips: Array<{ key: string; label: string; remove: () => void }> = [];
@@ -417,9 +579,12 @@ export function ProductReviewsSection({
           data-testid="reviews-two-column"
           className="mt-4 grid grid-cols-1 items-start gap-6 lg:grid-cols-[300px_1fr]"
         >
-          {/* Left Column: Summary + Staged Multi-Checkbox Filters */}
-          <aside className="space-y-4">
-            <div className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+          {/* Left Column: Sticky Tabular Score Anchor + Staged Multi-Checkbox Filters */}
+          <aside className="space-y-4 lg:sticky lg:top-24">
+            <div
+              data-testid="review-score-anchor"
+              className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card tabular-nums"
+            >
               {summary.totalReviews > 0 ? (
                 <div>
                   <div className="flex items-center gap-3">
@@ -585,10 +750,74 @@ export function ProductReviewsSection({
             </div>
           </aside>
 
-          {/* Right Column: Sort Dropdown + Active Chips + Review Cards + Pagination */}
+          {/* Right Column: Media Strip + View Toggle + Sort + Active Chips + Reviews + Pagination */}
           <div className="min-w-0 space-y-4">
+            {approvedGalleryMedia.length > 0 ? (
+              <div
+                data-testid="review-media-strip"
+                className="rounded-lg border border-cf-border bg-cf-surface/90 p-3.5 shadow-card"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="font-display text-xs font-bold text-cf-ink">
+                    Customer Photos &amp; Videos
+                  </span>
+                  <span className="font-mono text-[11px] text-cf-muted tabular-nums">
+                    {approvedGalleryMedia.length}{' '}
+                    {approvedGalleryMedia.length === 1 ? 'item' : 'items'}
+                  </span>
+                </div>
+                <div className="cf-edge-fade-x cf-no-scrollbar flex gap-2.5 overflow-x-auto px-3 py-1">
+                  {approvedGalleryMedia.map((media) =>
+                    media.type === 'image' ? (
+                      <button
+                        key={media.url}
+                        type="button"
+                        onClick={() =>
+                          setLightbox({ type: 'image', url: media.url, alt: media.alt })
+                        }
+                        className="group relative h-20 w-20 shrink-0 overflow-hidden rounded-md border border-cf-border bg-white shadow-sm transition-transform duration-micro hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy"
+                      >
+                        <img
+                          src={media.url}
+                          alt={media.alt}
+                          width={80}
+                          height={80}
+                          loading="lazy"
+                          decoding="async"
+                          className="h-full w-full object-cover"
+                        />
+                      </button>
+                    ) : (
+                      <button
+                        key={media.url}
+                        type="button"
+                        data-testid="review-media-strip-video"
+                        aria-label={`Play ${media.alt}`}
+                        onClick={() =>
+                          setLightbox({ type: 'video', url: media.url, alt: media.alt })
+                        }
+                        className="group relative flex h-20 w-28 shrink-0 items-center justify-center overflow-hidden rounded-md border border-cf-border bg-cf-navy text-white shadow-sm transition-transform duration-micro hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy"
+                      >
+                        <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-cf-navy shadow-sm">
+                          <Play className="ml-0.5 h-4 w-4 fill-current" aria-hidden="true" />
+                        </span>
+                        <span className="sr-only">Play video review</span>
+                      </button>
+                    ),
+                  )}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <TabPillGlide<ReviewViewMode>
+                  items={VIEW_MODE_TABS}
+                  activeId={viewMode}
+                  onChange={setViewMode}
+                  ariaLabel="Review layout view"
+                  size="sm"
+                />
                 {activeChips.map((chip) => (
                   <span
                     key={chip.key}
@@ -676,7 +905,16 @@ export function ProductReviewsSection({
                 <LoadingSkeleton heightClass="h-32" label="Loading review card" />
               </div>
             ) : reviews.length > 0 ? (
-              <ul className="space-y-3" aria-label="Customer reviews">
+              <ul
+                ref={reviewsListRef}
+                data-testid="reviews-items-container"
+                className={
+                  viewMode === 'cards'
+                    ? 'grid grid-cols-1 gap-4 md:grid-cols-2'
+                    : 'space-y-3'
+                }
+                aria-label="Customer reviews"
+              >
                 {reviews.map((rev) => {
                   const mediaItems =
                     rev.mediaItems && rev.mediaItems.length > 0
@@ -690,11 +928,14 @@ export function ProductReviewsSection({
                         }));
                   const photos = mediaItems.filter((m) => m.type === 'image');
                   const videos = mediaItems.filter((m) => m.type === 'video');
+                  const isLongComment = rev.comment.length > REVIEW_TRUNCATE_CHARS;
+                  const isExpanded = Boolean(expandedReviewIds[rev.id]);
 
                   return (
                     <li
                       key={rev.id}
-                      className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card"
+                      data-review-card
+                      className="flex h-full flex-col rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -729,7 +970,30 @@ export function ProductReviewsSection({
                         </div>
                       </div>
 
-                      <p className="mt-2.5 text-sm leading-relaxed text-cf-ink">{rev.comment}</p>
+                      <p
+                        className={`mt-2.5 text-sm leading-relaxed text-cf-ink ${
+                          isLongComment && !isExpanded ? 'line-clamp-4' : ''
+                        }`}
+                      >
+                        {rev.comment}
+                      </p>
+
+                      {isLongComment ? (
+                        <button
+                          type="button"
+                          data-testid="review-read-more"
+                          aria-expanded={isExpanded}
+                          onClick={() =>
+                            setExpandedReviewIds((prev) => ({
+                              ...prev,
+                              [rev.id]: !prev[rev.id],
+                            }))
+                          }
+                          className="mt-1.5 w-fit rounded-sm text-xs font-semibold text-cf-navy transition-colors hover:text-cf-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy"
+                        >
+                          {isExpanded ? 'Show less' : 'Read more'}
+                        </button>
+                      ) : null}
 
                       {photos.length > 0 ? (
                         <div className="mt-3 flex flex-wrap gap-2">
@@ -739,6 +1003,7 @@ export function ProductReviewsSection({
                               type="button"
                               onClick={() =>
                                 setLightbox({
+                                  type: 'image',
                                   url: photo.url,
                                   alt: `Review photo ${idx + 1} by ${rev.reviewerName}`,
                                 })
@@ -773,13 +1038,15 @@ export function ProductReviewsSection({
                         </div>
                       ) : null}
 
-                      <div className="mt-3.5 flex items-center gap-3 pt-1">
+                      <div className="mt-auto flex items-center gap-3 pt-4">
                         <button
                           type="button"
                           disabled={helpfulBusyId === rev.id || Boolean(rev.isOwner)}
                           aria-pressed={Boolean(rev.viewerHasVotedHelpful)}
                           onClick={() => void handleToggleHelpful(rev)}
-                          className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
+                          className={`inline-flex items-center gap-1.5 rounded-pill border px-3 py-1 text-xs font-semibold transition-all duration-micro disabled:cursor-not-allowed disabled:opacity-60 ${
+                            poppingHelpfulId === rev.id ? 'cf-helpful-pop' : ''
+                          } ${
                             rev.viewerHasVotedHelpful
                               ? 'border-cf-navy bg-cf-sky text-cf-navy'
                               : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'
@@ -840,12 +1107,12 @@ export function ProductReviewsSection({
         </div>
       </LazySection>
 
-      {/* Accessible Photo Lightbox */}
+      {/* Accessible Photo & Video Lightbox */}
       {lightbox ? (
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="Review photo viewer"
+          aria-label={lightbox.type === 'video' ? 'Review video viewer' : 'Review photo viewer'}
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#0F2942]/70 p-4 backdrop-blur-[2px]"
           onMouseDown={(event) => {
             if (event.target === event.currentTarget) setLightbox(null);
@@ -854,17 +1121,27 @@ export function ProductReviewsSection({
           <div className="relative max-h-[90vh] max-w-3xl overflow-hidden rounded-lg border border-cf-border-strong bg-cf-surface p-3 shadow-modal">
             <button
               type="button"
-              aria-label="Close photo lightbox"
+              aria-label={lightbox.type === 'video' ? 'Close video viewer' : 'Close photo lightbox'}
               onClick={() => setLightbox(null)}
-              className="absolute right-3 top-3 rounded-full bg-cf-surface/95 p-1.5 text-cf-navy shadow-card hover:bg-cf-cyan"
+              className="absolute right-3 top-3 z-10 rounded-full bg-cf-surface/95 p-1.5 text-cf-navy shadow-card hover:bg-cf-cyan"
             >
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
-            <img
-              src={lightbox.url}
-              alt={lightbox.alt}
-              className="max-h-[82vh] w-auto max-w-full rounded object-contain"
-            />
+            {lightbox.type === 'video' ? (
+              <video
+                src={lightbox.url}
+                controls
+                preload="metadata"
+                aria-label={lightbox.alt}
+                className="max-h-[82vh] w-full max-w-2xl rounded bg-slate-900"
+              />
+            ) : (
+              <img
+                src={lightbox.url}
+                alt={lightbox.alt}
+                className="max-h-[82vh] w-auto max-w-full rounded object-contain"
+              />
+            )}
           </div>
         </div>
       ) : null}
