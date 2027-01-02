@@ -412,6 +412,13 @@ export async function doctorPrescriptionRoutes(app: FastifyInstance) {
           await client.query('ROLLBACK');
           return sendUniformNotFound(reply);
         }
+        if (consult.patient_id === ctx.userId) {
+          await client.query('ROLLBACK');
+          return reply.code(403).send({
+            error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+            message: 'Doctors cannot issue E-Prescriptions for themselves.',
+          });
+        }
         if (!(ELIGIBLE_CONSULTATION_STATUSES as readonly string[]).includes(consult.status)) {
           await client.query('ROLLBACK');
           return reply.code(409).send({

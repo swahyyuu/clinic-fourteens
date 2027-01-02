@@ -54,6 +54,7 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
   }
 
   const doctor = result.data;
+  const viewerIsDoctor = Boolean(doctor.viewerIsDoctor);
   const showOnline = Boolean(doctor.onlineBadgeVisible && doctor.availabilityStatus);
   const isBusy = showOnline && doctor.availabilityStatus === 'BUSY';
   const isOffline = showOnline && doctor.availabilityStatus === 'OFFLINE';
@@ -102,48 +103,81 @@ export default async function DoctorProfilePage({ params }: DoctorProfileProps) 
           </div>
 
           <div className="flex flex-col gap-2 sm:min-w-[230px]">
-            {isBusy ? (
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-sm font-semibold text-cf-muted"
-              >
-                <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
-                <span>Busy (5/5)</span>
-              </button>
-            ) : isOffline ? (
-              <button
-                type="button"
-                disabled
-                className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-sm font-semibold text-cf-muted"
-              >
-                <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
-                <span>Offline</span>
-              </button>
+            {viewerIsDoctor ? (
+              <>
+                <button
+                  type="button"
+                  disabled
+                  data-testid="doctor-detail-consult-disabled"
+                  className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-xs font-semibold text-cf-muted"
+                >
+                  <MessageSquareHeart className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Unavailable for doctor accounts</span>
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  data-testid="doctor-detail-book-disabled"
+                  className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-xs font-semibold text-cf-muted"
+                >
+                  <CalendarClock className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>Book Visit — Unavailable</span>
+                </button>
+                <button
+                  type="button"
+                  disabled
+                  data-testid="doctor-detail-notify-disabled"
+                  className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2 text-xs font-semibold text-cf-muted"
+                >
+                  <span>Notify — Unavailable</span>
+                </button>
+              </>
             ) : (
-              <Link
-                href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
-                className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-apricot px-5 py-2.5 text-sm font-semibold text-cf-umber no-underline transition-colors hover:bg-cf-apricot-hover"
-              >
-                <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
-                <span>Start Live Consultation</span>
-              </Link>
+              <>
+                {isBusy ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-sm font-semibold text-cf-muted"
+                  >
+                    <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
+                    <span>Busy (5/5)</span>
+                  </button>
+                ) : isOffline ? (
+                  <button
+                    type="button"
+                    disabled
+                    className="inline-flex cursor-not-allowed items-center justify-center gap-2 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-5 py-2.5 text-sm font-semibold text-cf-muted"
+                  >
+                    <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
+                    <span>Offline</span>
+                  </button>
+                ) : (
+                  <Link
+                    href={`/consultations/new?doctorId=${encodeURIComponent(doctor.id)}&type=GENERAL_SPECIALIST`}
+                    className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-apricot px-5 py-2.5 text-sm font-semibold text-cf-umber no-underline transition-colors hover:bg-cf-apricot-hover"
+                  >
+                    <MessageSquareHeart className="h-4 w-4" aria-hidden="true" />
+                    <span>Start Live Consultation</span>
+                  </Link>
+                )}
+                <Link
+                  href={`/doctors/${doctor.id}/book`}
+                  className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-sky-hover"
+                >
+                  <CalendarClock className="h-4 w-4" aria-hidden="true" />
+                  <span>Book Clinic Visit</span>
+                </Link>
+                {doctor.viewerAuthenticated && doctor.notifyEnabled ? (
+                  <NotifyWhenOnlineButton
+                    doctorId={doctor.id}
+                    initialFollowing={Boolean(doctor.isFollowingOnline)}
+                    enabled={Boolean(doctor.notifyEnabled)}
+                    isAuthenticated={Boolean(doctor.viewerAuthenticated)}
+                  />
+                ) : null}
+              </>
             )}
-            <Link
-              href={`/doctors/${doctor.id}/book`}
-              className="inline-flex items-center justify-center gap-2 rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy no-underline transition-colors hover:bg-cf-sky-hover"
-            >
-              <CalendarClock className="h-4 w-4" aria-hidden="true" />
-              <span>Book Clinic Visit</span>
-            </Link>
-            {doctor.viewerAuthenticated && doctor.notifyEnabled ? (
-              <NotifyWhenOnlineButton
-                doctorId={doctor.id}
-                initialFollowing={Boolean(doctor.isFollowingOnline)}
-                enabled={Boolean(doctor.notifyEnabled)}
-                isAuthenticated={Boolean(doctor.viewerAuthenticated)}
-              />
-            ) : null}
           </div>
         </div>
       </section>

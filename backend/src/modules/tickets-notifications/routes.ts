@@ -3,6 +3,7 @@ import {
   accountNotificationsQuerySchema,
   accountTicketsQuerySchema,
   canonicalizeNotificationFilterToken,
+  doctorNotificationsQuerySchema,
 } from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
@@ -893,6 +894,108 @@ export async function ticketsNotificationsRoutes(app: FastifyInstance) {
         categories: summary.categories,
         countsByCategory: summary.countsByCategory,
         items: pageItems,
+      });
+    },
+  );
+
+  // -------------------------------------------------------------------------
+  // 6b. Doctor Notifications — Multi-Select Categories + SQL Pagination ([ITEM-34])
+  // -------------------------------------------------------------------------
+  app.get(
+    '/api/doctor/notifications',
+    { config: { rateLimit: { max: 180, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      const ctx = await requireAuth(req, reply);
+      if (!ctx) return;
+      if (ctx.role !== 'DOCTOR') {
+        return reply.code(403).send({
+          error: 'FORBIDDEN',
+          message: 'Doctor notifications are restricted to licensed clinicians.',
+        });
+      }
+
+      const parsed = doctorNotificationsQuerySchema.safeParse(req.query ?? {});
+      if (!parsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid notification filters.',
+        });
+      }
+
+      const { page, pageSize: rawPageSize, limit, unreadOnly } = parsed.data;
+      const effectivePageSize = limit ?? rawPageSize;
+      const selectedCategories = Array.from(
+        new Set([...(parsed.data.categories ?? []), ...(parsed.data.category ?? [])]),
+      );
+
+      const categoryExpr = `CASE
+        WHEN lower(replace(replace(btrim(category), '_', ' '), '-', ' ')) = 'live chat' THEN 'Live Chat'
+        WHEN lower(replace(replace(btrim(category), '_', ' '), '-', ' ')) IN ('appointments', 'appointment') THEN 'Appointments'
+        ELSE 'System'
+      END`;
+
+      const conditions: string[] = ['user_id = $1'];
+      const values: unknown[] = [ctx.userId];
+      if (unreadOnly) {
+        conditions.push('read_at IS NULL');
+      }
+      if (selectedCategories.length > 0) {
+        values.push(selectedCategories);
+        conditions.push(`${categoryExpr} = ANY($${values.length}::text[])`);
+      }
+
+      const whereSql = conditions.join(' AND ');
+      const offset = (page - 1) * effectivePageSize;
+
+      const [summary, countRes, listRes] = await Promise.all([
+        computeRoleUnreadSummary(ctx.userId, ctx.role),
+        pool.query<{ cnt: number }>(
+          `SELECT COUNT(*)::int AS cnt FROM notifications WHERE ${whereSql}`,
+          values,
+        ),
+        pool.query<{
+          id: string;
+          category: string;
+          title: string;
+          body: string;
+          target_url: string | null;
+          read_at: string | Date | null;
+          created_at: string | Date;
+        }>(
+          `SELECT id, category, title, body, target_url, read_at, created_at
+           FROM notifications
+           WHERE ${whereSql}
+           ORDER BY created_at DESC, id DESC
+           LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+          [...values, effectivePageSize, offset],
+        ),
+      ]);
+
+      const total = countRes.rows[0]?.cnt ?? 0;
+      const totalPages = Math.max(1, Math.ceil(total / effectivePageSize));
+
+      return reply.code(200).send({
+        page,
+        limit: effectivePageSize,
+        pageSize: effectivePageSize,
+        total,
+        totalPages,
+        pagination: { page, pageSize: effectivePageSize, total, totalPages },
+        unreadCount: summary.totalUnreadCount,
+        totalUnreadCount: summary.totalUnreadCount,
+        categories: summary.categories,
+        countsByCategory: summary.countsByCategory,
+        items: listRes.rows.map((r) => ({
+          id: r.id,
+          category: normalizeNotificationCategory(r.category, ctx.role),
+          title: r.title,
+          body: r.body,
+          targetUrl: sanitizeTargetUrl(r.target_url),
+          readAt: r.read_at ? new Date(r.read_at).toISOString() : null,
+          createdAt: new Date(r.created_at).toISOString(),
+          createdAtWib: getWibClock(new Date(r.created_at)).timestampLabel,
+        })),
       });
     },
   );

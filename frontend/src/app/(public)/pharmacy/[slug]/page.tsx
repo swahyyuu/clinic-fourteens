@@ -19,6 +19,7 @@ import { notFound } from 'next/navigation';
 import { GolonganObatBadge } from '@/components/ui/GolonganObatBadge';
 import type { PharmacyProductDetail } from '@/lib/pharmacy-api';
 import { fetchServerPublicJson } from '@/lib/public-api';
+import { fetchServerSessionUser } from '@/lib/server-auth';
 import { ConsultSpecialistSection } from './ConsultSpecialistSection';
 import { ProductDetailActions } from './ProductDetailActions';
 import { ProductDetailTabs } from './ProductDetailTabs';
@@ -46,14 +47,18 @@ export async function generateMetadata({ params }: ProductDetailPageProps): Prom
 
 export default async function ProductDetailPage({ params }: ProductDetailPageProps) {
   const { slug } = await params;
-  const res = await fetchServerPublicJson<PharmacyProductDetail>(
-    `/api/public/pharmacy/${slug}?doctorPage=1&doctorPageSize=4`,
-  );
+  const [res, sessionUser] = await Promise.all([
+    fetchServerPublicJson<PharmacyProductDetail>(
+      `/api/public/pharmacy/${slug}?doctorPage=1&doctorPageSize=4`,
+    ),
+    fetchServerSessionUser(),
+  ]);
   if (!res.ok) {
     notFound();
   }
 
   const product = res.data;
+  const viewerIsDoctor = sessionUser?.role === 'DOCTOR';
 
   const clinicalLeftColumn = [
     { title: 'Active Ingredients', value: product.activeIngredients, icon: FlaskConical },
@@ -238,6 +243,7 @@ export default async function ProductDetailPage({ params }: ProductDetailPagePro
         isObatKeras={product.isObatKeras}
         initialDoctors={product.recommendedSpecialists}
         initialPagination={doctorPagination}
+        viewerIsDoctor={viewerIsDoctor}
       />
 
       {/* Animated Shipping & Consumption Flows (Item #15) */}

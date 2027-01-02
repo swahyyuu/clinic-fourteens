@@ -1,3 +1,4 @@
+import { opsOrdersBuyerRoleSchema } from '@clinic-fourteens/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { pool } from '../../db/client.js';
@@ -475,6 +476,8 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     const query = req.query as {
       status?: string;
       fulfillmentMode?: string;
+      placedByRole?: string;
+      buyerRole?: string;
       from?: string;
       to?: string;
       q?: string;
@@ -486,6 +489,19 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     const { fromIso, toExclusiveIso } = parseDateRange(query.from, query.to);
     const where: string[] = [];
     const params: unknown[] = [];
+
+    const rawBuyerRole = query.placedByRole ?? query.buyerRole;
+    if (rawBuyerRole !== undefined && rawBuyerRole.trim() !== '' && rawBuyerRole.trim().toUpperCase() !== 'ALL') {
+      const roleCheck = opsOrdersBuyerRoleSchema.safeParse(rawBuyerRole.trim().toUpperCase());
+      if (!roleCheck.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'placedByRole filter must be CUSTOMER or DOCTOR.',
+        });
+      }
+      params.push(roleCheck.data);
+      where.push(`o.placed_by_role::text = $${params.length}`);
+    }
 
     if (query.status) {
       const statuses = query.status
@@ -546,6 +562,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
         shipping_fee_idr: string;
         status: string;
         prescription_id: string | null;
+        placed_by_role: string;
         full_name: string;
         paid_at: string | Date | null;
         created_at: string | Date;
@@ -554,7 +571,8 @@ export async function adminOpsRoutes(app: FastifyInstance) {
         `SELECT o.id, o.order_ref, o.fulfillment_mode, o.courier_code, o.tracking_number,
                 o.grand_total_idr::text, o.otc_subtotal_idr::text, o.rx_subtotal_idr::text,
                 o.coupon_discount_idr::text, o.shipping_fee_idr::text,
-                o.status, o.prescription_id, u.full_name, o.paid_at, o.created_at, o.updated_at
+                o.status, o.prescription_id, o.placed_by_role::text AS placed_by_role,
+                u.full_name, o.paid_at, o.created_at, o.updated_at
          FROM orders o
          JOIN users u ON u.id = o.user_id
          ${whereSql}
@@ -581,6 +599,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
         id: r.id,
         orderRef: r.order_ref,
         customerLabel: maskPatientLabel(r.full_name),
+        placedByRole: r.placed_by_role,
         fulfillmentMode: r.fulfillment_mode,
         courierCode: r.courier_code,
         trackingNumber: r.tracking_number,
@@ -623,6 +642,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
       prescription_id: string | null;
       rx_status: string | null;
       rx_pickup_ref: string | null;
+      placed_by_role: string;
       full_name: string;
       paid_at: string | Date | null;
       completed_at: string | Date | null;
@@ -633,6 +653,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
               o.otc_subtotal_idr::text, o.rx_subtotal_idr::text, o.coupon_discount_idr::text,
               o.shipping_fee_idr::text, o.grand_total_idr::text, o.status,
               o.prescription_id, ep.status::text AS rx_status, ep.pickup_ref_id AS rx_pickup_ref,
+              o.placed_by_role::text AS placed_by_role,
               u.full_name, o.paid_at, o.completed_at, o.created_at
        FROM orders o
        JOIN users u ON u.id = o.user_id
@@ -681,6 +702,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
         id: o.id,
         orderRef: o.order_ref,
         customerLabel: maskPatientLabel(o.full_name),
+        placedByRole: o.placed_by_role,
         fulfillmentMode: o.fulfillment_mode,
         courierCode: o.courier_code,
         trackingNumber: o.tracking_number,

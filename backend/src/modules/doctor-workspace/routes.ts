@@ -1,4 +1,9 @@
-import { wibDateOnlySchema } from '@clinic-fourteens/shared';
+import {
+  MAX_MEDIA_BYTES,
+  doctorCredentialUploadMetaSchema,
+  doctorProfileUpdateSchema,
+  wibDateOnlySchema,
+} from '@clinic-fourteens/shared';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
@@ -7,7 +12,7 @@ import {
   sweepSingleAppointmentIfExpiredInTx,
   sweepSingleChatIfDue,
 } from '../../jobs/expiry-sweeps.js';
-import { sanitizeAndConvertToWebp } from '../../security/media.js';
+import { sanitizeAndConvertToWebp, validateCredentialPdf } from '../../security/media.js';
 import {
   ACTIVE_APPOINTMENT_STATUSES,
   ALL_DAILY_SLOT_TIMES,
@@ -136,6 +141,13 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
     if (!checkCsrf(req, reply)) return;
     const ctx = await requireAuth(req, reply);
     if (!ctx) return;
+
+    if (ctx.role === 'DOCTOR') {
+      return reply.code(403).send({
+        error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+        message: 'Doctor accounts cannot subscribe to online notifications for other doctors.',
+      });
+    }
 
     const params = req.params as { id?: string };
     const parsedId = uuidSchema.safeParse(params.id);
@@ -1225,5 +1237,493 @@ export async function doctorWorkspaceRoutes(app: FastifyInstance) {
     if (!res.rows[0]) return sendUniformNotFound(reply);
 
     return reply.code(200).send({ deleted: true, id: parsedId.data });
+  });
+
+  // -------------------------------------------------------------------------
+  // 8. Doctor Scheduled Visit Detail ([ITEM-33], owner-only, zero raw KTP NIK)
+  // -------------------------------------------------------------------------
+  app.get('/api/doctor/appointments/:id', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const params = req.params as { id?: string };
+    const parsedId = uuidSchema.safeParse(params.id);
+    if (!parsedId.success) return sendUniformNotFound(reply);
+
+    const now = new Date();
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      await sweepSingleAppointmentIfExpiredInTx(client, parsedId.data, now);
+
+      const res = await client.query<{
+        id: string;
+        appointment_ref: string;
+        doctor_id: string;
+        patient_name: string;
+        slot_start_at: string | Date;
+        slot_end_at: string | Date;
+        visit_reason: string;
+        fee_idr: string;
+        original_fee_idr: string | null;
+        discount_percent: number;
+        final_fee_idr: string | null;
+        discount_source: string;
+        status: string;
+        decline_note: string | null;
+        confirmed_at: string | Date | null;
+        payment_expires_at: string | Date | null;
+        paid_at: string | Date | null;
+        created_at: string | Date;
+        updated_at: string | Date;
+      }>(
+        `SELECT a.id, a.appointment_ref, a.doctor_id, pu.full_name AS patient_name,
+                a.slot_start_at, a.slot_end_at, a.visit_reason,
+                a.fee_idr::text, a.original_fee_idr::text, a.discount_percent,
+                a.final_fee_idr::text, a.discount_source, a.status,
+                a.decline_note, a.confirmed_at, a.payment_expires_at, a.paid_at,
+                a.created_at, a.updated_at
+         FROM appointments a
+         JOIN users pu ON pu.id = a.patient_id
+         WHERE a.id = $1 AND a.doctor_id = $2
+         LIMIT 1`,
+        [parsedId.data, ctx.userId],
+      );
+      await client.query('COMMIT');
+
+      const appt = res.rows[0];
+      if (!appt) return sendUniformNotFound(reply);
+
+      const slotMeta = getWibSlotDateAndTime(appt.slot_start_at);
+      const allowedActions =
+        appt.status === 'PENDING_DOCTOR_CONFIRM'
+          ? (['CONFIRM', 'DECLINE'] as const)
+          : appt.status === 'CONFIRMED_PAID'
+            ? (['CHECKED_IN', 'COMPLETED'] as const)
+            : appt.status === 'CHECKED_IN'
+              ? (['COMPLETED'] as const)
+              : ([] as const);
+
+      return reply.code(200).send({
+        id: appt.id,
+        appointmentRef: appt.appointment_ref,
+        patientName: appt.patient_name,
+        slotStartAt: new Date(appt.slot_start_at).toISOString(),
+        slotEndAt: new Date(appt.slot_end_at).toISOString(),
+        slotDateWib: slotMeta.dateWib,
+        slotTimeWib: slotMeta.startTime,
+        slotLabelWib: slotMeta.labelWib,
+        visitReason: appt.visit_reason,
+        status: appt.status,
+        feeIdr: appt.fee_idr,
+        originalFeeIdr: appt.original_fee_idr ?? appt.fee_idr,
+        discountPercent: Number(appt.discount_percent ?? 0),
+        finalFeeIdr: appt.final_fee_idr ?? appt.fee_idr,
+        discountSource: appt.discount_source ?? 'NONE',
+        declineNote: appt.decline_note ?? null,
+        confirmedAt: appt.confirmed_at ? new Date(appt.confirmed_at).toISOString() : null,
+        paymentExpiresAt: appt.payment_expires_at ? new Date(appt.payment_expires_at).toISOString() : null,
+        paidAt: appt.paid_at ? new Date(appt.paid_at).toISOString() : null,
+        allowedActions,
+        createdAt: new Date(appt.created_at).toISOString(),
+        updatedAt: new Date(appt.updated_at).toISOString(),
+        serverNow: now.toISOString(),
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // 9. Doctor Profile Settings & STR/SIP Re-Upload ([ITEM-27], [ITEM-35])
+  // -------------------------------------------------------------------------
+  app.get('/api/doctor/profile', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const [docRes, experiencesRes, submissionsRes] = await Promise.all([
+      pool.query<{
+        user_id: string;
+        full_name: string;
+        email: string;
+        phone: string;
+        specialty_name: string;
+        bio: string | null;
+        general_chat_fee_idr: string;
+        obat_keras_chat_fee_idr: string;
+        appointment_fee_idr: string;
+        str_number: string;
+        sip_number: string;
+        sip_expiry_date: string | Date;
+        signature_webp_key: string | null;
+      }>(
+        `SELECT dp.user_id, u.full_name, u.email, u.phone, ds.name AS specialty_name,
+                dp.bio, dp.general_chat_fee_idr::text, dp.obat_keras_chat_fee_idr::text,
+                dp.appointment_fee_idr::text, dp.str_number, dp.sip_number,
+                dp.sip_expiry_date, dp.signature_webp_key
+         FROM doctor_profiles dp
+         JOIN users u ON u.id = dp.user_id
+         JOIN doctor_specializations ds ON ds.id = dp.specialization_id
+         WHERE dp.user_id = $1
+         LIMIT 1`,
+        [ctx.userId],
+      ),
+      pool.query<{
+        id: string;
+        institution: string;
+        role_title: string;
+        start_year: number;
+        end_year: number | null;
+      }>(
+        `SELECT id, institution, role_title, start_year, end_year
+         FROM doctor_experiences
+         WHERE doctor_id = $1
+         ORDER BY sort_order ASC, start_year DESC, id ASC`,
+        [ctx.userId],
+      ),
+      pool.query<{
+        id: string;
+        credential_type: 'STR' | 'SIP';
+        license_number: string | null;
+        status: 'PENDING_VERIFICATION' | 'APPROVED' | 'REJECTED';
+        submitted_at: string | Date;
+        reviewed_at: string | Date | null;
+        review_note: string | null;
+      }>(
+        `SELECT id, credential_type, license_number, status,
+                submitted_at, reviewed_at, review_note
+         FROM doctor_credential_submissions
+         WHERE doctor_id = $1
+         ORDER BY submitted_at DESC, id DESC
+         LIMIT 50`,
+        [ctx.userId],
+      ),
+    ]);
+
+    const doc = docRes.rows[0];
+    if (!doc) return sendUniformNotFound(reply);
+
+    const sipExpiryDate =
+      typeof doc.sip_expiry_date === 'string'
+        ? doc.sip_expiry_date.slice(0, 10)
+        : new Date(doc.sip_expiry_date).toISOString().slice(0, 10);
+
+    return reply.code(200).send({
+      doctorId: doc.user_id,
+      fullName: doc.full_name,
+      email: doc.email,
+      phone: doc.phone,
+      specialtyName: doc.specialty_name,
+      bio: doc.bio ?? '',
+      generalChatFeeIdr: doc.general_chat_fee_idr,
+      obatKerasChatFeeIdr: doc.obat_keras_chat_fee_idr,
+      appointmentFeeIdr: doc.appointment_fee_idr,
+      signatureUrl: toDoctorSignatureUrl(doc.signature_webp_key),
+      activeCredentials: {
+        str: {
+          type: 'STR',
+          licenseNumber: doc.str_number,
+          validityLabel: 'Valid Seumur Hidup',
+          previewUrl: '/api/doctor/credentials/active-str/stream',
+        },
+        sip: {
+          type: 'SIP',
+          licenseNumber: doc.sip_number,
+          expiryDate: sipExpiryDate,
+          previewUrl: '/api/doctor/credentials/active-sip/stream',
+        },
+      },
+      experiences: experiencesRes.rows.map((e) => ({
+        id: e.id,
+        institution: e.institution,
+        roleTitle: e.role_title,
+        startYear: Number(e.start_year),
+        endYear: e.end_year === null ? null : Number(e.end_year),
+      })),
+      credentialSubmissions: submissionsRes.rows.map((s) => ({
+        id: s.id,
+        credentialType: s.credential_type,
+        licenseNumber: s.license_number,
+        status: s.status,
+        submittedAt: new Date(s.submitted_at).toISOString(),
+        submittedAtWib: getWibClock(new Date(s.submitted_at)).timestampLabel,
+        reviewedAt: s.reviewed_at ? new Date(s.reviewed_at).toISOString() : null,
+        reviewNote: s.review_note,
+        previewUrl: `/api/doctor/credentials/${s.id}/stream`,
+      })),
+    });
+  });
+
+  app.patch('/api/doctor/profile', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    if (!checkCsrf(req, reply)) return;
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const parsed = doctorProfileUpdateSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return reply.code(422).send({
+        error: 'VALIDATION_ERROR',
+        message: parsed.error.issues[0]?.message ?? 'Invalid profile update payload.',
+      });
+    }
+
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const prevRes = await client.query<{ bio: string | null }>(
+        `SELECT bio FROM doctor_profiles WHERE user_id = $1 FOR UPDATE`,
+        [ctx.userId],
+      );
+      const prev = prevRes.rows[0];
+      if (!prev) {
+        await client.query('ROLLBACK');
+        return sendUniformNotFound(reply);
+      }
+
+      await client.query(
+        `UPDATE doctor_profiles SET bio = $2, updated_at = now() WHERE user_id = $1`,
+        [ctx.userId, parsed.data.bio],
+      );
+
+      await client.query(
+        `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+         VALUES ($1, $2, $3, 'DOCTOR_PROFILE_UPDATED', 'SUCCESS', $4::jsonb)`,
+        [
+          ctx.userId,
+          ctx.role,
+          ctx.userId,
+          JSON.stringify({
+            updatedFields: ['bio'],
+            previousBioLength: (prev.bio ?? '').length,
+            newBioLength: parsed.data.bio.length,
+          }),
+        ],
+      );
+      await client.query('COMMIT');
+
+      return reply.code(200).send({
+        bio: parsed.data.bio,
+        updated: true,
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post(
+    '/api/doctor/credentials',
+    { config: { rateLimit: { max: 15, timeWindow: '1 minute' } } },
+    async (req, reply) => {
+      setNoStoreHeaders(reply);
+      if (!checkCsrf(req, reply)) return;
+      const ctx = await requireDoctor(req, reply);
+      if (!ctx) return;
+
+      if (!req.isMultipart()) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: 'Attach a PDF file using multipart form data.',
+        });
+      }
+
+      const fields: Record<string, string> = {};
+      let pdfBuffer: Buffer | null = null;
+      let pdfFilename = '';
+      let pdfMime = '';
+
+      try {
+        const parts = req.parts({ limits: { fileSize: MAX_MEDIA_BYTES, files: 1 } });
+        for await (const part of parts) {
+          if (part.type === 'file') {
+            pdfFilename = part.filename ?? '';
+            pdfMime = part.mimetype ?? '';
+            const buf = await part.toBuffer();
+            if (part.file.truncated || buf.byteLength > MAX_MEDIA_BYTES) {
+              return reply.code(422).send({
+                error: 'INVALID_PDF',
+                message: 'Credential PDF must be 5 MB or smaller.',
+              });
+            }
+            pdfBuffer = buf;
+          } else {
+            fields[part.fieldname] =
+              typeof part.value === 'string' ? part.value : String(part.value ?? '');
+          }
+        }
+      } catch {
+        return reply.code(422).send({
+          error: 'INVALID_PDF',
+          message: 'Could not read credential upload. Upload a valid PDF file <= 5 MB.',
+        });
+      }
+
+      const metaParsed = doctorCredentialUploadMetaSchema.safeParse({
+        credentialType: fields.credentialType?.trim().toUpperCase(),
+        licenseNumber: fields.licenseNumber?.trim() || undefined,
+      });
+      if (!metaParsed.success) {
+        return reply.code(422).send({
+          error: 'VALIDATION_ERROR',
+          message: metaParsed.error.issues[0]?.message ?? 'Invalid credential metadata.',
+        });
+      }
+
+      if (!pdfBuffer) {
+        return reply.code(422).send({
+          error: 'INVALID_PDF',
+          message: 'Attach a valid .pdf credential file.',
+        });
+      }
+
+      try {
+        validateCredentialPdf({
+          buffer: pdfBuffer,
+          filename: pdfFilename,
+          mimeType: pdfMime,
+        });
+      } catch (err) {
+        return reply.code(422).send({
+          error: 'INVALID_PDF',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Invalid PDF file. Only clean .pdf files <= 5 MB are allowed.',
+        });
+      }
+
+      const objectKey = storage.generateCredentialPdfKey();
+      await storage.putObject(objectKey, pdfBuffer, 'application/pdf');
+
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const normalizedLicense = metaParsed.data.licenseNumber
+          ? metaParsed.data.credentialType === 'SIP'
+            ? metaParsed.data.licenseNumber.toUpperCase()
+            : metaParsed.data.licenseNumber
+          : null;
+
+        const inserted = await client.query<{
+          id: string;
+          credential_type: 'STR' | 'SIP';
+          license_number: string | null;
+          status: 'PENDING_VERIFICATION';
+          submitted_at: string | Date;
+        }>(
+          `INSERT INTO doctor_credential_submissions (
+             doctor_id, credential_type, object_key, license_number, status
+           ) VALUES ($1, $2::doctor_credential_type_enum, $3, $4, 'PENDING_VERIFICATION')
+           RETURNING id, credential_type, license_number, status, submitted_at`,
+          [ctx.userId, metaParsed.data.credentialType, objectKey, normalizedLicense],
+        );
+        const row = inserted.rows[0]!;
+
+        await client.query(
+          `INSERT INTO audit_logs (actor_id, actor_role, entity_id, action, status, metadata)
+           VALUES ($1, $2, $3, 'DOCTOR_CREDENTIAL_SUBMITTED', 'SUCCESS', $4::jsonb)`,
+          [
+            ctx.userId,
+            ctx.role,
+            row.id,
+            JSON.stringify({
+              credentialType: row.credential_type,
+              status: 'PENDING_VERIFICATION',
+              activeLicenseUnchanged: true,
+            }),
+          ],
+        );
+        await client.query('COMMIT');
+
+        return reply.code(201).send({
+          id: row.id,
+          credentialType: row.credential_type,
+          licenseNumber: row.license_number,
+          status: row.status,
+          submittedAt: new Date(row.submitted_at).toISOString(),
+          submittedAtWib: getWibClock(new Date(row.submitted_at)).timestampLabel,
+          previewUrl: `/api/doctor/credentials/${row.id}/stream`,
+        });
+      } catch (err) {
+        await client.query('ROLLBACK');
+        await storage.deleteObject(objectKey);
+        throw err;
+      } finally {
+        client.release();
+      }
+    },
+  );
+
+  // Explicit self-approval block: doctors can NEVER approve or mutate review status
+  app.post('/api/doctor/credentials/:id/approve', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+    return reply.code(403).send({
+      error: 'FORBIDDEN',
+      message: 'Credential submissions require independent Admin verification.',
+    });
+  });
+
+  app.patch('/api/doctor/credentials/:id', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+    return reply.code(403).send({
+      error: 'FORBIDDEN',
+      message: 'Credential submissions cannot be self-approved or edited after upload.',
+    });
+  });
+
+  app.get('/api/doctor/credentials/:id/stream', async (req, reply) => {
+    setNoStoreHeaders(reply);
+    reply.header('X-Content-Type-Options', 'nosniff');
+    reply.header('Content-Security-Policy', "default-src 'none'");
+    reply.header('Referrer-Policy', 'no-referrer');
+    reply.header('Cache-Control', 'no-store, private');
+
+    const ctx = await requireDoctor(req, reply);
+    if (!ctx) return;
+
+    const params = req.params as { id?: string };
+    const rawId = params.id ?? '';
+    let objectKey: string | null = null;
+
+    if (rawId === 'active-str' || rawId === 'active-sip') {
+      const col = rawId === 'active-str' ? 'str_pdf_media_key' : 'sip_pdf_media_key';
+      const activeRes = await pool.query<{ media_key: string | null }>(
+        `SELECT ${col} AS media_key FROM doctor_profiles WHERE user_id = $1 LIMIT 1`,
+        [ctx.userId],
+      );
+      objectKey = activeRes.rows[0]?.media_key ?? null;
+    } else {
+      const parsedId = uuidSchema.safeParse(rawId);
+      if (!parsedId.success) return sendUniformNotFound(reply);
+      const subRes = await pool.query<{ object_key: string }>(
+        `SELECT object_key
+         FROM doctor_credential_submissions
+         WHERE id = $1 AND doctor_id = $2
+         LIMIT 1`,
+        [parsedId.data, ctx.userId],
+      );
+      objectKey = subRes.rows[0]?.object_key ?? null;
+    }
+
+    if (!objectKey) return sendUniformNotFound(reply);
+    const pdfBytes = await storage.getObject(objectKey);
+    if (!pdfBytes) return sendUniformNotFound(reply);
+
+    // Strictly inline even if ?download=1 is supplied
+    reply.header('Content-Type', 'application/pdf');
+    reply.header('Content-Disposition', 'inline');
+    return reply.code(200).send(pdfBytes);
   });
 }

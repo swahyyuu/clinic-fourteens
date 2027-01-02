@@ -316,6 +316,13 @@ export async function appointmentsRoutes(app: FastifyInstance) {
       const ctx = await requireAuth(req, reply);
       if (!ctx) return;
 
+      if (ctx.role === 'DOCTOR') {
+        return reply.code(403).send({
+          error: 'DOCTOR_CANNOT_INTERACT_WITH_DOCTOR',
+          message: 'Doctor accounts cannot book clinic appointments with other doctors.',
+        });
+      }
+
       // Explicit BOPLA guard rejecting fee/discount/status/coupon tampering with 422
       const rawBody =
         req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};

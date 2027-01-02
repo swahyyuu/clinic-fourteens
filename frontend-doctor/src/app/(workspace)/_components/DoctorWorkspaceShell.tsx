@@ -3,11 +3,13 @@
 import {
   Bell,
   CalendarClock,
+  ExternalLink,
   FileSignature,
   LayoutDashboard,
   LogOut,
   MessageSquareHeart,
   Stethoscope,
+  UserRound,
 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
@@ -16,6 +18,8 @@ import { BrandLogo } from '@/components/ui/BrandLogo';
 import { DoctorGroupedNotificationBell } from '@/components/notifications/GroupedNotificationBell';
 import { LoadingSkeleton, PermissionGuardState } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
+
+const SHOP_ORIGIN = process.env.NEXT_PUBLIC_SHOP_ORIGIN ?? 'http://shop.localhost';
 
 export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname() ?? '';
@@ -82,6 +86,13 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
       exact: false,
       prefetch: true,
     },
+    {
+      href: '/profile',
+      label: 'Profile',
+      icon: UserRound,
+      exact: false,
+      prefetch: true,
+    },
   ];
 
   return (
@@ -98,6 +109,18 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
           </div>
 
           <div className="flex items-center gap-2">
+            {authChecked && user?.role === 'DOCTOR' ? (
+              <a
+                href={SHOP_ORIGIN}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="doctor-browse-storefront-link"
+                className="inline-flex items-center gap-1.5 rounded-pill border border-cf-border-strong bg-white px-3.5 py-1.5 text-xs font-semibold text-cf-navy no-underline transition-colors duration-micro hover:bg-cf-cyan/60"
+              >
+                <span>Browse Storefront</span>
+                <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+              </a>
+            ) : null}
             {authChecked && user?.role === 'DOCTOR' ? <DoctorGroupedNotificationBell /> : null}
             {user?.doctorBadge ? (
               <span className="rounded-pill bg-cf-cyan px-2.5 py-1 text-[11px] font-semibold text-cf-navy">
@@ -141,7 +164,7 @@ export function DoctorWorkspaceShell({ children }: { children: ReactNode }) {
                   href={item.href}
                   prefetch={item.prefetch ? undefined : false}
                   aria-current={active ? 'page' : undefined}
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors duration-micro ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-pill px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap no-underline transition-colors duration-micro ${
                     active
                       ? 'bg-cf-sky text-cf-navy'
                       : 'border border-cf-border bg-white text-cf-muted hover:bg-cf-cyan/50 hover:text-cf-navy'

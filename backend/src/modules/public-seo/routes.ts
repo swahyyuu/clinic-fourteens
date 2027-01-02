@@ -810,6 +810,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
         totalPages,
       },
       viewerAuthenticated: isAuthenticated,
+      viewerIsDoctor: authCtx?.role === 'DOCTOR',
       generatedAtWib: getWibClock(now).timestampLabel,
     });
   });
@@ -894,6 +895,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
     return reply.code(200).send({
       ...summary,
       viewerAuthenticated: isAuthenticated,
+      viewerIsDoctor: authCtx?.role === 'DOCTOR',
       strNumber: row.str_number,
       strValidityLabel: 'Valid Seumur Hidup',
       sipNumber: row.sip_number,

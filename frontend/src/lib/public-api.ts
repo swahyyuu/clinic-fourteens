@@ -78,6 +78,7 @@ export interface PublicDoctorSummary {
 
 export interface PublicDoctorDetail extends PublicDoctorSummary {
   viewerAuthenticated?: boolean;
+  viewerIsDoctor?: boolean;
   strNumber: string;
   strValidityLabel: string;
   sipNumber: string;
@@ -175,6 +176,7 @@ export interface DoctorsListResponse {
     totalPages: number;
   };
   viewerAuthenticated?: boolean;
+  viewerIsDoctor?: boolean;
   generatedAtWib: string;
 }
 

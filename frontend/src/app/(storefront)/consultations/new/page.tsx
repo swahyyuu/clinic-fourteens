@@ -1,6 +1,8 @@
 import { isSafeRelativeRedirect } from '@clinic-fourteens/shared';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { StorefrontShell } from '@/components/layout/StorefrontShell';
+import { PermissionGuardState } from '@/components/ui/UiStates';
 import type { PharmacyProductDetail } from '@/lib/pharmacy-api';
 import { fetchServerPublicJson, type PublicDoctorDetail } from '@/lib/public-api';
 import { fetchServerSessionUser, getServerCookieHeader } from '@/lib/server-auth';
@@ -36,6 +38,27 @@ export default async function NewConsultationPage({ searchParams }: NewConsultat
 
   if (!user) {
     redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+  }
+
+  if (user.role === 'DOCTOR') {
+    return (
+      <StorefrontShell>
+        <div className="mx-auto max-w-[720px] px-4 py-12">
+          <PermissionGuardState
+            title="Unavailable for doctor accounts"
+            description="Doctor accounts cannot start live consultations with other doctors on the storefront. You can still browse and purchase eligible pharmacy medicines."
+            action={
+              <Link
+                href="/pharmacy"
+                className="rounded-pill bg-cf-sky px-5 py-2.5 text-sm font-semibold text-cf-navy no-underline hover:bg-cf-sky-hover"
+              >
+                Browse Pharmacy
+              </Link>
+            }
+          />
+        </div>
+      </StorefrontShell>
+    );
   }
 
   const cookieHeader = await getServerCookieHeader();

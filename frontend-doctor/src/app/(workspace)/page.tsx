@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
+import { useToast } from '@/components/providers/ToastProvider';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
 import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
@@ -26,6 +27,7 @@ const MAX_SIGNATURE_BYTES = 2 * 1024 * 1024;
 const ALLOWED_MIME = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 export default function DoctorWorkspaceOverviewPage() {
+  const toast = useToast();
   const [data, setData] = useState<DoctorAvailabilityResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +74,13 @@ export default function DoctorWorkspaceOverviewPage() {
     setUpdatingStatus(false);
     setPendingStatus(null);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not update availability status.');
+      const msg = res.message ?? 'Could not update availability status.';
+      setActionError(msg);
+      if (res.status === 429) {
+        toast.warning('Availability cooldown active', msg);
+      } else {
+        toast.error('Availability update failed', msg);
+      }
       return;
     }
     const details = res.data.alertSuppressedByCooldown
@@ -81,6 +89,11 @@ export default function DoctorWorkspaceOverviewPage() {
         ? `Availability updated. Sent ${res.data.notificationsSent} Doctor Online alert(s).`
         : res.data.note ?? `Availability updated to ${res.data.availabilityStatus}.`;
     setStatusNotice(details);
+    if (res.data.alertSuppressedByCooldown) {
+      toast.warning('Status updated (cooldown active)', details);
+    } else {
+      toast.success('Availability updated', details);
+    }
     await load();
   };
 
@@ -108,17 +121,23 @@ export default function DoctorWorkspaceOverviewPage() {
     );
     setUpdatingVisibility(false);
     if (!res.ok || !res.data) {
-      setActionError(res.message ?? 'Could not update online indicator visibility.');
+      const msg = res.message ?? 'Could not update online indicator visibility.';
+      setActionError(msg);
+      if (res.status === 429) {
+        toast.warning('Rate limit reached', msg);
+      } else {
+        toast.error('Visibility update failed', msg);
+      }
       return;
     }
     setData((prev) =>
       prev ? { ...prev, showOnlineIndicator: res.data!.showOnlineIndicator } : prev,
     );
-    setStatusNotice(
-      res.data.showOnlineIndicator
-        ? 'Online badge and Notify alerts are now visible to signed-in patients.'
-        : 'Online badge and Notify alerts are now hidden. Patients can still start Live Consultations while you are accepting sessions.',
-    );
+    const visMessage = res.data.showOnlineIndicator
+      ? 'Online badge and Notify alerts are now visible to signed-in patients.'
+      : 'Online badge and Notify alerts are now hidden. Patients can still start Live Consultations while you are accepting sessions.';
+    setStatusNotice(visMessage);
+    toast.success('Visibility updated', visMessage);
   };
 
   const handleSignatureChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -249,7 +268,7 @@ export default function DoctorWorkspaceOverviewPage() {
           </p>
           <Link
             href="/calendar"
-            className="mt-2 inline-block text-xs font-semibold text-cf-navy hover:underline"
+            className="mt-2 inline-block text-xs font-semibold text-cf-navy no-underline hover:text-cf-ink"
           >
             Review incoming queue
           </Link>
@@ -262,7 +281,7 @@ export default function DoctorWorkspaceOverviewPage() {
           </p>
           <Link
             href="/calendar"
-            className="mt-2 inline-block text-xs font-semibold text-cf-navy hover:underline"
+            className="mt-2 inline-block text-xs font-semibold text-cf-navy no-underline hover:text-cf-ink"
           >
             Toggle break window
           </Link>

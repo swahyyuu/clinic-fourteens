@@ -47,6 +47,7 @@ export default function AdminOrdersPage() {
 
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [modeFilter, setModeFilter] = useState('ALL');
+  const [doctorOnlyFilter, setDoctorOnlyFilter] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
@@ -68,6 +69,7 @@ export default function AdminOrdersPage() {
     const params = new URLSearchParams();
     if (statusFilter !== 'ALL') params.set('status', statusFilter);
     if (modeFilter !== 'ALL') params.set('fulfillmentMode', modeFilter);
+    if (doctorOnlyFilter) params.set('placedByRole', 'DOCTOR');
     if (searchQuery.trim()) params.set('q', searchQuery.trim());
     if (fromDate) params.set('from', fromDate);
     if (toDate) params.set('to', toDate);
@@ -76,7 +78,7 @@ export default function AdminOrdersPage() {
     if (res.ok && res.data) setData(res.data);
     else setError(res.message ?? 'Unable to load orders.');
     setLoading(false);
-  }, [adminPrefix, statusFilter, modeFilter, searchQuery, fromDate, toDate]);
+  }, [adminPrefix, statusFilter, modeFilter, doctorOnlyFilter, searchQuery, fromDate, toDate]);
 
   useEffect(() => {
     void loadOrders();
@@ -163,12 +165,14 @@ export default function AdminOrdersPage() {
   const activeFilters: ActiveFilterChip[] = [];
   if (statusFilter !== 'ALL') activeFilters.push({ key: 'status', label: 'Status', value: statusFilter });
   if (modeFilter !== 'ALL') activeFilters.push({ key: 'mode', label: 'Mode', value: modeFilter });
+  if (doctorOnlyFilter) activeFilters.push({ key: 'buyerRole', label: 'Buyer Role', value: 'Doctor' });
   if (fromDate) activeFilters.push({ key: 'from', label: 'From', value: fromDate });
   if (toDate) activeFilters.push({ key: 'to', label: 'To', value: toDate });
 
   const clearFilter = (key: string) => {
     if (key === 'status') setStatusFilter('ALL');
     if (key === 'mode') setModeFilter('ALL');
+    if (key === 'buyerRole') setDoctorOnlyFilter(false);
     if (key === 'from') setFromDate('');
     if (key === 'to') setToDate('');
   };
@@ -206,6 +210,7 @@ export default function AdminOrdersPage() {
             onClearAllFilters={() => {
               setStatusFilter('ALL');
               setModeFilter('ALL');
+              setDoctorOnlyFilter(false);
               setFromDate('');
               setToDate('');
             }}
@@ -243,6 +248,16 @@ export default function AdminOrdersPage() {
                 <option value="CLINIC_SELF_PICKUP">Clinic Self-Pickup</option>
               </select>
             </div>
+            <label className="flex cursor-pointer items-center gap-2 rounded-md border border-cf-border bg-white px-2.5 py-1.5 text-xs font-medium text-cf-ink hover:bg-cf-cyan/30">
+              <input
+                type="checkbox"
+                data-testid="ops-orders-doctor-filter"
+                checked={doctorOnlyFilter}
+                onChange={(e) => setDoctorOnlyFilter(e.target.checked)}
+                className="h-3.5 w-3.5 rounded border-cf-border-strong accent-[#0F2942]"
+              />
+              <span>Buyer Role: Doctor only</span>
+            </label>
             <div className="grid grid-cols-2 gap-2">
               <div>
                 <label htmlFor="orders-from" className="block text-[11px] font-semibold text-cf-muted">
@@ -301,7 +316,19 @@ export default function AdminOrdersPage() {
                     <td className="py-3 pr-4 font-mono text-xs font-semibold text-cf-navy tabular-nums">
                       {row.orderRef}
                     </td>
-                    <td className="py-3 pr-4 text-xs text-cf-ink">{row.customerLabel}</td>
+                    <td className="py-3 pr-4 text-xs text-cf-ink">
+                      <span className="inline-flex flex-wrap items-center gap-1.5">
+                        <span>{row.customerLabel}</span>
+                        {row.placedByRole === 'DOCTOR' ? (
+                          <span
+                            data-testid={`ops-order-doctor-badge-${row.id}`}
+                            className="inline-flex items-center rounded-pill bg-cf-navy px-2 py-0.5 text-[10px] font-bold tracking-wide text-white"
+                          >
+                            Doctor
+                          </span>
+                        ) : null}
+                      </span>
+                    </td>
                     <td className="py-3 pr-4 text-xs text-cf-muted">
                       {row.fulfillmentMode.replace(/_/g, ' ')}
                     </td>
@@ -342,8 +369,16 @@ export default function AdminOrdersPage() {
         >
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-cf-border pb-3">
             <div>
-              <h2 className="font-display text-lg font-bold text-cf-ink">
-                {selectedOrder.orderRef}
+              <h2 className="flex flex-wrap items-center gap-2 font-display text-lg font-bold text-cf-ink">
+                <span>{selectedOrder.orderRef}</span>
+                {selectedOrder.placedByRole === 'DOCTOR' ? (
+                  <span
+                    data-testid="ops-order-detail-doctor-badge"
+                    className="inline-flex items-center rounded-pill bg-cf-navy px-2.5 py-0.5 text-[11px] font-bold tracking-wide text-white"
+                  >
+                    Doctor
+                  </span>
+                ) : null}
               </h2>
               <p className="text-xs text-cf-muted">
                 {selectedOrder.customerLabel} · {selectedOrder.fulfillmentMode.replace(/_/g, ' ')} ·{' '}

@@ -60,6 +60,7 @@ export interface AdminOrderListItem {
   id: string;
   orderRef: string;
   customerLabel: string;
+  placedByRole?: 'CUSTOMER' | 'DOCTOR' | string;
   fulfillmentMode: string;
   courierCode: string | null;
   trackingNumber: string | null;
@@ -86,6 +87,7 @@ export interface AdminOrderDetail {
   id: string;
   orderRef: string;
   customerLabel: string;
+  placedByRole?: 'CUSTOMER' | 'DOCTOR' | string;
   fulfillmentMode: string;
   courierCode: string | null;
   trackingNumber: string | null;

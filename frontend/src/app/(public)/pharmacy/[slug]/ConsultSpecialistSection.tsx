@@ -21,6 +21,7 @@ interface ConsultSpecialistSectionProps {
   isObatKeras: boolean;
   initialDoctors: RecommendedSpecialist[];
   initialPagination: RecommendedSpecialistPagination;
+  viewerIsDoctor?: boolean;
 }
 
 export function ConsultSpecialistSection({
@@ -30,6 +31,7 @@ export function ConsultSpecialistSection({
   isObatKeras,
   initialDoctors,
   initialPagination,
+  viewerIsDoctor = false,
 }: ConsultSpecialistSectionProps) {
   const [doctors, setDoctors] = useState<RecommendedSpecialist[]>(initialDoctors);
   const [pagination, setPagination] = useState<RecommendedSpecialistPagination>(initialPagination);
@@ -152,7 +154,17 @@ export function ConsultSpecialistSection({
                         >
                           View Profile
                         </Link>
-                        {isBusy || isOffline ? (
+                        {viewerIsDoctor ? (
+                          <button
+                            type="button"
+                            disabled
+                            data-testid={`drug-consult-disabled-${doc.doctorId}`}
+                            className="inline-flex cursor-not-allowed items-center gap-1.5 rounded-pill border border-cf-border-strong bg-[#F1F5F9] px-3.5 py-1.5 text-xs font-semibold text-cf-muted"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Unavailable for doctor accounts</span>
+                          </button>
+                        ) : isBusy || isOffline ? (
                           <button
                             type="button"
                             disabled

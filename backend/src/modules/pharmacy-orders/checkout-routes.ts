@@ -1004,12 +1004,14 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
         const orderRef = generateOrderRef(now);
         const trackingNumber = courier.generateTrackingNumber(fulfillmentMode);
 
+        const placedByRole = ctx.role === 'DOCTOR' ? 'DOCTOR' : 'CUSTOMER';
         const orderRes = await client.query<{ id: string }>(
           `INSERT INTO orders (
              order_ref, user_id, prescription_id, fulfillment_mode, courier_code, tracking_number,
              shipping_address_snapshot, otc_subtotal_idr, rx_subtotal_idr, coupon_id,
-             coupon_discount_idr, shipping_fee_idr, grand_total_idr, status, payment_expires_at
-           ) VALUES ($1,$2,$3,$4::fulfillment_enum,$5,$6,$7::jsonb,$8::bigint,$9::bigint,$10,$11::bigint,$12::bigint,$13::bigint,'PENDING_PAYMENT',$14::timestamptz)
+             coupon_discount_idr, shipping_fee_idr, grand_total_idr, status, payment_expires_at,
+             placed_by_role
+           ) VALUES ($1,$2,$3,$4::fulfillment_enum,$5,$6,$7::jsonb,$8::bigint,$9::bigint,$10,$11::bigint,$12::bigint,$13::bigint,'PENDING_PAYMENT',$14::timestamptz,$15::user_role_enum)
            RETURNING id`,
           [
             orderRef,
@@ -1026,6 +1028,7 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
             shippingFeeIdr.toString(),
             grandTotalIdr.toString(),
             expiresAt.toISOString(),
+            placedByRole,
           ],
         );
         const orderId = orderRes.rows[0]!.id;
