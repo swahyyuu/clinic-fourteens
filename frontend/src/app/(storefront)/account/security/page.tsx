@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -221,14 +222,12 @@ export default function AccountSecurityPage() {
               <label htmlFor="pin-current-password" className="block text-xs font-semibold text-cf-ink">
                 Current password
               </label>
-              <input
+              <PasswordInput
                 id="pin-current-password"
-                type="password"
                 autoComplete="current-password"
                 value={currentPassword}
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="Verify current password"
-                className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
               />
             </div>
             <div>

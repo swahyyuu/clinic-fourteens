@@ -75,3 +75,7 @@ export const PUBLIC_LANDING_BANNER_KEYS = [
   'landing-page/landing-page-3.webp',
 ] as const;
 export const PUBLIC_AUTH_VISUAL_KEY = 'login-register/fourteens-1.webp';
+export const PUBLIC_MASTERCARD_LOGO_KEY = 'brand-logo/mastercard.webp';
+export const PUBLIC_BRAND_LOGO_KEYS = {
+  MASTERCARD: PUBLIC_MASTERCARD_LOGO_KEY,
+} as const;

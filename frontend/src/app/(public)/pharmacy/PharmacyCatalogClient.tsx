@@ -686,16 +686,33 @@ export function PharmacyCatalogClient({
 
       <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
         <aside className="lg:col-span-3">
+          {(() => {
+            const activeFilterCount =
+              appliedFacets.classification.length +
+              appliedFacets.dosageForm.length +
+              (appliedFacets.inStock ? 1 : 0) +
+              (appliedFacets.minPriceIdr || appliedFacets.maxPriceIdr ? 1 : 0);
+            return (
+              <>
           <button
             type="button"
             aria-expanded={mobileFiltersOpen}
             aria-controls="catalog-filters-panel"
+            data-testid="pharmacy-filters-toggle"
             onClick={() => setMobileFiltersOpen((prev) => !prev)}
             className="mb-3 inline-flex w-full items-center justify-between rounded-lg border border-cf-border-strong bg-cf-surface px-4 py-2.5 text-sm font-semibold text-cf-navy shadow-card lg:hidden"
           >
             <span className="inline-flex items-center gap-2">
               <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
               <span>Filters</span>
+              {activeFilterCount > 0 ? (
+                <span
+                  data-testid="pharmacy-filters-count"
+                  className="inline-flex h-5 min-w-[1.25rem] items-center justify-center rounded-pill bg-cf-navy px-1.5 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                >
+                  {activeFilterCount}
+                </span>
+              ) : null}
             </span>
             <span className="text-xs font-medium text-cf-muted">
               {mobileFiltersOpen ? 'Hide' : 'Show'}
@@ -710,6 +727,14 @@ export function PharmacyCatalogClient({
               <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-cf-ink">
                 <SlidersHorizontal className="h-4 w-4 text-cf-navy" aria-hidden="true" />
                 <span>Filters</span>
+                {activeFilterCount > 0 ? (
+                  <span
+                    data-testid="pharmacy-sidebar-filters-count"
+                    className="inline-flex h-4 min-w-[1rem] items-center justify-center rounded-pill bg-cf-navy px-1 font-mono text-[10px] font-bold leading-none text-white tabular-nums"
+                  >
+                    {activeFilterCount}
+                  </span>
+                ) : null}
               </h2>
               <button
                 type="button"
@@ -863,6 +888,9 @@ export function PharmacyCatalogClient({
               </button>
             </div>
           </div>
+              </>
+            );
+          })()}
         </aside>
 
         <section aria-label="Pharmacy products" className="lg:col-span-9">

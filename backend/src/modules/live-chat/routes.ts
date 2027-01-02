@@ -20,7 +20,7 @@ import {
 import { resolveSingleConsultationFee } from '../public-seo/consultation-discounts.js';
 import { computeDoctorAvailability, getWibClock } from '../public-seo/helpers.js';
 import {
-  ACTIVE_CHAT_CAP_STATUSES,
+  ACTIVE_LIVE_CHAT_STATUSES,
   buildChatMessageAad,
   CHAT_DURATION_MS,
   CLOSEABLE_CHAT_STATUSES,
@@ -281,13 +281,13 @@ export async function liveChatRoutes(app: FastifyInstance) {
           `SELECT COUNT(*)::int AS cnt
            FROM consultation_sessions
            WHERE doctor_id = $1 AND status = ANY($2::chat_status_enum[])`,
-          [doctorId, [...ACTIVE_CHAT_CAP_STATUSES]],
+          [doctorId, [...ACTIVE_LIVE_CHAT_STATUSES]],
         );
         const activeCount = countRes.rows[0]?.cnt ?? 0;
         if (activeCount >= MAX_ACTIVE_CHATS_PER_DOCTOR) {
           await client.query('ROLLBACK');
           return reply.code(409).send({
-            error: 'DOCTOR_BUSY',
+            error: 'DOCTOR_BUSY_CAP_REACHED',
             message: 'Doctor is currently busy (5/5 active chats). Please try again shortly.',
           });
         }
@@ -640,7 +640,7 @@ export async function liveChatRoutes(app: FastifyInstance) {
        LEFT JOIN products p ON p.id = cs.trigger_product_id
        WHERE cs.id = $1
        LIMIT 1`,
-      [parsedId.data, [...ACTIVE_CHAT_CAP_STATUSES]],
+      [parsedId.data, [...ACTIVE_LIVE_CHAT_STATUSES]],
     );
     const row = detailRes.rows[0];
     if (!row) return sendUniformNotFound(reply);

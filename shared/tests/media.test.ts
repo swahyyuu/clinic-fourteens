@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   isValidPublicMediaKey,
+  PUBLIC_BRAND_LOGO_KEYS,
+  PUBLIC_MASTERCARD_LOGO_KEY,
   resolvePublicMediaUrl,
   toMediaSlug,
 } from '../src/index.js';
@@ -17,6 +19,11 @@ describe('Public object-key media URL resolver', () => {
       );
       expect(resolvePublicMediaUrl('brand-logo/gosend.webp')).toBe(
         '/media/brand-logo/gosend.webp',
+      );
+      expect(PUBLIC_MASTERCARD_LOGO_KEY).toBe('brand-logo/mastercard.webp');
+      expect(PUBLIC_BRAND_LOGO_KEYS.MASTERCARD).toBe('brand-logo/mastercard.webp');
+      expect(resolvePublicMediaUrl(PUBLIC_MASTERCARD_LOGO_KEY)).toBe(
+        '/media/brand-logo/mastercard.webp',
       );
       expect(resolvePublicMediaUrl('medicine-image/paracetamol-500mg.webp')).toBe(
         '/media/medicine-image/paracetamol-500mg.webp',

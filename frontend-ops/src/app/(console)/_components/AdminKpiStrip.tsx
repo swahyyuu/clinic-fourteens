@@ -2,6 +2,7 @@
 
 import { Info } from 'lucide-react';
 import { useEffect, useState } from 'react';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
 
 export interface AdminKpiItem {
   id: string;
@@ -47,14 +48,14 @@ export function AdminKpiStrip({ items }: { items: readonly AdminKpiItem[] }) {
       aria-label="Key operational metrics"
       className={`grid grid-cols-1 gap-4 ${gridCols}`}
     >
-      {items.map((item) => {
+      {items.map((item, idx) => {
         const tone = item.tone ?? 'default';
         const tooltipOpen = openTooltipId === item.id;
         const tooltipId = `kpi-tip-${item.id}`;
 
         return (
+          <ScrollReveal3D key={item.id} index={idx}>
           <div
-            key={item.id}
             className={`cf-card-interactive relative h-full rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card ${
               item.onFilter
                 ? 'cursor-pointer hover:border-cf-border-strong'
@@ -101,6 +102,7 @@ export function AdminKpiStrip({ items }: { items: readonly AdminKpiItem[] }) {
             </p>
             <p className={`mt-2 text-xs ${TONE_CLASS[tone]} ${TREND_PILL[tone]}`}>{item.trend}</p>
           </div>
+          </ScrollReveal3D>
         );
       })}
     </section>

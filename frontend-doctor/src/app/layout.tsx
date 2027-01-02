@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { Geist_Mono, Inter, Plus_Jakarta_Sans } from 'next/font/google';
 import { MotionProvider } from '@/components/providers/MotionProvider';
 import { PostHogProvider } from '@/components/providers/PostHogProvider';
+import { ToastProvider } from '@/components/providers/ToastProvider';
 import '@/styles/globals.css';
 
 const plusJakartaSans = Plus_Jakarta_Sans({
@@ -39,7 +40,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     >
       <body className="antialiased">
         <PostHogProvider>
-          <MotionProvider>{children}</MotionProvider>
+          <MotionProvider>
+            <ToastProvider>{children}</ToastProvider>
+          </MotionProvider>
         </PostHogProvider>
       </body>
     </html>

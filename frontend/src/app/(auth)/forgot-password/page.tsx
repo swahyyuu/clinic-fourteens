@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useState, type FormEvent } from 'react';
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest } from '@/lib/auth-api';
 
@@ -167,28 +168,24 @@ export default function ForgotPasswordPage() {
             <label htmlFor="reset-new-password" className="block text-xs font-semibold text-cf-ink">
               New password
             </label>
-            <input
+            <PasswordInput
               id="reset-new-password"
-              type="password"
               autoComplete="new-password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder="Min 10 chars, upper, lower, number, symbol"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
           <div>
             <label htmlFor="reset-confirm-password" className="block text-xs font-semibold text-cf-ink">
               Confirm new password
             </label>
-            <input
+            <PasswordInput
               id="reset-confirm-password"
-              type="password"
               autoComplete="new-password"
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Repeat new password"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
           <button

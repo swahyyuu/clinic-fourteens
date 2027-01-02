@@ -1209,7 +1209,7 @@ export async function checkoutOrdersRoutes(app: FastifyInstance) {
           if (chatOutcome.kind === 'DOCTOR_BUSY') {
             await client.query('COMMIT');
             return reply.code(409).send({
-              error: 'DOCTOR_BUSY',
+              error: 'DOCTOR_BUSY_CAP_REACHED',
               message: chatOutcome.message,
               status: 'PAYMENT_FAILED',
             });

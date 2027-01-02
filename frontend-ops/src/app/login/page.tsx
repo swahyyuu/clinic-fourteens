@@ -4,6 +4,7 @@ import { Loader2, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 
@@ -128,15 +129,13 @@ export default function OpsLoginPage() {
             <label htmlFor="ops-password" className="block text-xs font-semibold text-cf-ink">
               Password
             </label>
-            <input
+            <PasswordInput
               id="ops-password"
-              type="password"
               autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
 

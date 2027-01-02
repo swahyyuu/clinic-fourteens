@@ -3,6 +3,7 @@
 import { Bell } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 import type { NotificationItem } from '@/lib/appointments-api';
 import { apiRequest } from '@/lib/auth-api';
 import {
@@ -135,53 +136,29 @@ export function GroupedNotificationBell({
             ) : null}
           </div>
 
-          <div
-            role="tablist"
-            aria-label="Filter notifications by area"
-            className="mt-2.5 flex flex-wrap gap-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeArea === 'ALL'}
-              onClick={() => setActiveArea('ALL')}
-              className={`inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10px] font-semibold transition-colors ${
-                activeArea === 'ALL'
-                  ? 'bg-cf-navy text-white'
-                  : 'bg-cf-cyan/70 text-cf-navy hover:bg-cf-sky'
-              }`}
-            >
-              <span>All</span>
-              {unreadCount > 0 ? (
-                <span className="font-mono tabular-nums">
-                  {unreadCount > 99 ? '99+' : unreadCount}
-                </span>
-              ) : null}
-            </button>
-            {CUSTOMER_NOTIFICATION_TABS.map((cat) => {
-              const cnt = countsByCategory[cat] ?? 0;
-              const selected = activeArea === cat;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => setActiveArea(cat)}
-                  className={`inline-flex items-center gap-1 rounded-pill px-2 py-0.5 text-[10px] font-semibold transition-colors ${
-                    selected
-                      ? 'bg-cf-navy text-white'
-                      : 'bg-cf-cyan/60 text-cf-navy hover:bg-cf-sky'
-                  }`}
-                >
-                  <span>{cat}</span>
-                  {cnt > 0 ? (
-                    <span className="font-mono tabular-nums">{cnt > 99 ? '99+' : cnt}</span>
-                  ) : null}
-                </button>
-              );
-            })}
-          </div>
+          <TabPillGlide
+            items={[
+              {
+                id: 'ALL',
+                label: 'All',
+                badge: unreadCount > 0 ? (unreadCount > 99 ? '99+' : unreadCount) : null,
+              },
+              ...CUSTOMER_NOTIFICATION_TABS.map((cat) => {
+                const cnt = countsByCategory[cat] ?? 0;
+                return {
+                  id: cat,
+                  label: cat,
+                  badge: cnt > 0 ? (cnt > 99 ? '99+' : cnt) : null,
+                };
+              }),
+            ]}
+            activeId={activeArea}
+            onChange={setActiveArea}
+            ariaLabel="Filter notifications by area"
+            variant="pill"
+            size="sm"
+            className="mt-2.5"
+          />
 
           <div className="mt-2.5 max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
             {visibleAreas.length === 0 ? (

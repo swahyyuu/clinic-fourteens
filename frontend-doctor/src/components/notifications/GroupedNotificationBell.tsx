@@ -3,6 +3,7 @@
 import { Bell } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 import { apiRequest } from '@/lib/auth-api';
 import {
   DOCTOR_NOTIFICATION_TABS,
@@ -109,38 +110,29 @@ export function DoctorGroupedNotificationBell() {
             ) : null}
           </div>
 
-          <div role="tablist" aria-label="Filter notifications by area" className="mt-2.5 flex flex-wrap gap-1">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeArea === 'ALL'}
-              onClick={() => setActiveArea('ALL')}
-              className={`inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-[10px] font-semibold ${
-                activeArea === 'ALL' ? 'bg-cf-navy text-white' : 'bg-cf-cyan/70 text-cf-navy hover:bg-cf-sky'
-              }`}
-            >
-              <span>All</span>
-              {totalUnread > 0 ? <span className="font-mono tabular-nums">{totalUnread}</span> : null}
-            </button>
-            {DOCTOR_NOTIFICATION_TABS.map((cat) => {
-              const cnt = counts[cat] ?? 0;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeArea === cat}
-                  onClick={() => setActiveArea(cat)}
-                  className={`inline-flex items-center gap-1 rounded-pill px-2.5 py-0.5 text-[10px] font-semibold ${
-                    activeArea === cat ? 'bg-cf-navy text-white' : 'bg-cf-cyan/60 text-cf-navy hover:bg-cf-sky'
-                  }`}
-                >
-                  <span>{cat}</span>
-                  {cnt > 0 ? <span className="font-mono tabular-nums">{cnt}</span> : null}
-                </button>
-              );
-            })}
-          </div>
+          <TabPillGlide
+            items={[
+              {
+                id: 'ALL',
+                label: 'All',
+                badge: totalUnread > 0 ? totalUnread : null,
+              },
+              ...DOCTOR_NOTIFICATION_TABS.map((cat) => {
+                const cnt = counts[cat] ?? 0;
+                return {
+                  id: cat,
+                  label: cat,
+                  badge: cnt > 0 ? cnt : null,
+                };
+              }),
+            ]}
+            activeId={activeArea}
+            onChange={setActiveArea}
+            ariaLabel="Filter notifications by area"
+            variant="pill"
+            size="sm"
+            className="mt-2.5"
+          />
 
           <div className="mt-2.5 max-h-72 space-y-2.5 overflow-y-auto pr-0.5">
             {visibleAreas.length === 0 ? (

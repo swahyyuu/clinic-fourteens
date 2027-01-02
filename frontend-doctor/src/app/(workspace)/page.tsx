@@ -12,6 +12,8 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
 import { DoctorStatusBadge } from '@/components/ui/DoctorStatusBadge';
+import { ScrollReveal3D } from '@/components/ui/ScrollReveal3D';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import {
   ApiErrorBanner,
   LoadingSkeleton,
@@ -269,7 +271,8 @@ export default function DoctorWorkspaceOverviewPage() {
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         {/* Availability controls */}
-        <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+        <ScrollReveal3D index={0}>
+        <section className="cf-card-interactive rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
           <h2 className="font-display text-base font-bold text-cf-ink">
             Live Consultation Availability Toggle
           </h2>
@@ -322,24 +325,13 @@ export default function DoctorWorkspaceOverviewPage() {
                 Signed-in patients can still start a Live Consultation while you are accepting sessions.
               </p>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={data.showOnlineIndicator ?? true}
-              aria-label="Show Online status to patients"
-              data-testid="doctor-online-visibility-toggle"
+            <ToggleSwitch
+              checked={data.showOnlineIndicator ?? true}
+              onChange={() => void handleToggleOnlineVisibility()}
+              ariaLabel="Show Online status to patients"
+              testId="doctor-online-visibility-toggle"
               disabled={updatingVisibility}
-              onClick={() => void handleToggleOnlineVisibility()}
-              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors disabled:opacity-60 ${
-                (data.showOnlineIndicator ?? true) ? 'bg-[#15803D]' : 'bg-slate-300'
-              }`}
-            >
-              <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                  (data.showOnlineIndicator ?? true) ? 'translate-x-6' : 'translate-x-1'
-                }`}
-              />
-            </button>
+            />
           </div>
 
           {data.activeChatCount > 0 ? (
@@ -352,9 +344,11 @@ export default function DoctorWorkspaceOverviewPage() {
             </p>
           ) : null}
         </section>
+        </ScrollReveal3D>
 
         {/* Handwritten signature .webp upload card */}
-        <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
+        <ScrollReveal3D index={1}>
+        <section className="cf-card-interactive rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
           <h2 className="font-display text-base font-bold text-cf-ink">
             Handwritten Signature Stamp (.webp)
           </h2>
@@ -406,6 +400,7 @@ export default function DoctorWorkspaceOverviewPage() {
             </div>
           ) : null}
         </section>
+        </ScrollReveal3D>
       </div>
 
       <CrudConfirmModal

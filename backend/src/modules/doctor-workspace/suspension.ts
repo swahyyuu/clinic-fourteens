@@ -1,4 +1,5 @@
 import type { PoolClient } from 'pg';
+import { ACTIVE_LIVE_CHAT_STATUSES } from '../live-chat/helpers.js';
 
 export interface DoctorSuspensionResult {
   doctorUserId: string;
@@ -99,8 +100,8 @@ export async function suspendDoctorAndProtectPaidSessionsInTx(
     client.query<{ cnt: number }>(
       `SELECT COUNT(*)::int AS cnt
        FROM consultation_sessions
-       WHERE doctor_id = $1 AND status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')`,
-      [doctorUserId],
+       WHERE doctor_id = $1 AND status = ANY($2::chat_status_enum[])`,
+      [doctorUserId, [...ACTIVE_LIVE_CHAT_STATUSES]],
     ),
   ]);
 

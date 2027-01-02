@@ -9,6 +9,7 @@ import {
 import { MoreVertical, Percent, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 import { SearchAutocomplete } from '@/components/ui/SearchAutocomplete';
 import {
   ApiErrorBanner,
@@ -294,34 +295,16 @@ export default function AdminConsultationDiscountsPage() {
       {error ? <ApiErrorBanner message={error} onRetry={() => void load()} /> : null}
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-2" role="tablist" aria-label="Discount scope tabs">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'specialty'}
-            onClick={() => setTab('specialty')}
-            className={`rounded-pill border px-4 py-1.5 text-xs font-semibold ${
-              tab === 'specialty'
-                ? 'border-cf-navy bg-cf-sky text-cf-navy'
-                : 'border-cf-border-strong bg-white text-cf-muted hover:text-cf-navy'
-            }`}
-          >
-            Specialty Defaults
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={tab === 'doctor'}
-            onClick={() => setTab('doctor')}
-            className={`rounded-pill border px-4 py-1.5 text-xs font-semibold ${
-              tab === 'doctor'
-                ? 'border-cf-navy bg-cf-sky text-cf-navy'
-                : 'border-cf-border-strong bg-white text-cf-muted hover:text-cf-navy'
-            }`}
-          >
-            Per-Doctor Overrides
-          </button>
-        </div>
+        <TabPillGlide
+          items={[
+            { id: 'specialty', label: 'Specialty Defaults' },
+            { id: 'doctor', label: 'Per-Doctor Overrides' },
+          ]}
+          activeId={tab}
+          onChange={setTab}
+          ariaLabel="Discount scope tabs"
+          variant="pill"
+        />
 
         {tab === 'doctor' ? (
           <SearchAutocomplete

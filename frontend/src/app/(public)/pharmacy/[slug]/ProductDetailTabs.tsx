@@ -1,7 +1,8 @@
 'use client';
 
 import { Building2, Calendar, ShieldCheck, Thermometer } from 'lucide-react';
-import { useId, useState, type KeyboardEvent } from 'react';
+import { useId, useState } from 'react';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 
 interface ProductDetailTabsProps {
   activeIngredients: string;
@@ -45,52 +46,16 @@ export function ProductDetailTabs({
   const baseId = useId();
   const [activeTab, setActiveTab] = useState<TabId>('description');
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let nextIndex = index;
-    if (event.key === 'ArrowRight') nextIndex = (index + 1) % TABS.length;
-    else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + TABS.length) % TABS.length;
-    else if (event.key === 'Home') nextIndex = 0;
-    else if (event.key === 'End') nextIndex = TABS.length - 1;
-    else return;
-
-    event.preventDefault();
-    const targetTab = TABS[nextIndex]!;
-    setActiveTab(targetTab.id);
-    const targetEl = document.getElementById(`${baseId}-tab-${targetTab.id}`);
-    targetEl?.focus();
-  };
-
   return (
     <div className="mt-6 border-t border-cf-border pt-5">
-      <div
-        role="tablist"
-        aria-label="Product information tabs"
-        className="flex flex-wrap gap-1 border-b border-cf-border"
-      >
-        {TABS.map((tab, idx) => {
-          const selected = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              id={`${baseId}-tab-${tab.id}`}
-              type="button"
-              role="tab"
-              aria-selected={selected}
-              aria-controls={`${baseId}-panel-${tab.id}`}
-              tabIndex={selected ? 0 : -1}
-              onClick={() => setActiveTab(tab.id)}
-              onKeyDown={(e) => handleKeyDown(e, idx)}
-              className={`-mb-px border-b-2 px-4 py-2.5 text-xs font-semibold transition-colors duration-micro focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cf-navy ${
-                selected
-                  ? 'border-cf-navy bg-cf-cyan/40 text-cf-navy'
-                  : 'border-transparent text-cf-muted hover:text-cf-navy'
-              }`}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      <TabPillGlide
+        items={TABS}
+        activeId={activeTab}
+        onChange={setActiveTab}
+        ariaLabel="Product information tabs"
+        variant="underline"
+        idPrefix={baseId}
+      />
 
       <div
         id={`${baseId}-panel-${activeTab}`}

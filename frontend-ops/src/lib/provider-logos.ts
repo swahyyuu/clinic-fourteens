@@ -1,4 +1,5 @@
 import {
+  PUBLIC_MASTERCARD_LOGO_KEY,
   resolvePublicMediaUrl,
   type FulfillmentMode,
   type PaymentMethod,
@@ -7,6 +8,7 @@ import {
 export type ProviderLogoKey =
   | PaymentMethod
   | FulfillmentMode
+  | 'MASTERCARD'
   | 'GOSEND'
   | 'GRAB_EXPRESS'
   | 'JNE'
@@ -119,6 +121,16 @@ export const PROVIDER_LOGO_REGISTRY: Record<ProviderLogoKey, ProviderLogoEntry> 
     hasAsset: false,
     kind: 'payment',
     accentClass: 'bg-[#F1F5F9] text-[#0F172A] border-[#CBD5E1]',
+  },
+  MASTERCARD: {
+    key: 'MASTERCARD',
+    label: 'Mastercard',
+    shortCode: 'MC',
+    objectKey: PUBLIC_MASTERCARD_LOGO_KEY,
+    assetPath: logoAssetPath(PUBLIC_MASTERCARD_LOGO_KEY),
+    hasAsset: true,
+    kind: 'payment',
+    accentClass: 'bg-[#FFF7ED] text-[#7C2D12] border-[#FED7AA]',
   },
   REGULAR: {
     key: 'REGULAR',

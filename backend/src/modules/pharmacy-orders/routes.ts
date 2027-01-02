@@ -20,6 +20,7 @@ import {
   type AuthenticatedContext,
 } from '../auth-identity/helpers.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
+import { ACTIVE_LIVE_CHAT_STATUSES } from '../live-chat/helpers.js';
 import {
   buildDoctorPricing,
   loadDiscountMaps,
@@ -611,7 +612,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
            dp.appointment_fee_idr::text,
            dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            COUNT(cs.id) FILTER (
-             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+             WHERE cs.status = ANY($4::chat_status_enum[])
            )::int AS active_chat_count
          FROM product_specialties ps
          JOIN doctor_profiles dp ON dp.specialization_id = ps.specialty_id
@@ -625,7 +626,7 @@ export async function pharmacyOrdersRoutes(app: FastifyInstance) {
                   dp.availability_status, dp.show_online_indicator, dp.break_blocked, dp.str_number
          ORDER BY dp.str_number ASC
          LIMIT $2 OFFSET $3`,
-        [productId, pageSize, offset],
+        [productId, pageSize, offset, [...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
     ]);
 

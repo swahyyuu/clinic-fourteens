@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser } from '@/lib/auth-api';
 
@@ -157,30 +158,26 @@ export default function RegisterPage() {
             <label htmlFor="reg-password" className="block text-xs font-semibold text-cf-ink">
               Password
             </label>
-            <input
+            <PasswordInput
               id="reg-password"
-              type="password"
               autoComplete="new-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Min 10 chars"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
           <div>
             <label htmlFor="reg-confirm-password" className="block text-xs font-semibold text-cf-ink">
               Confirm password
             </label>
-            <input
+            <PasswordInput
               id="reg-confirm-password"
-              type="password"
               autoComplete="new-password"
               required
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
               placeholder="Repeat password"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
         </div>
