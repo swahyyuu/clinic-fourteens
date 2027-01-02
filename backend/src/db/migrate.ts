@@ -779,12 +779,18 @@ async function migrate() {
       '../../drizzle/0003_iteration3_profile_otp.sql',
     );
     const iter3OtpSql = await fs.readFile(iter3OtpSqlPath, 'utf8');
+    const iter4SqlPath = path.resolve(
+      path.dirname(fileURLToPath(import.meta.url)),
+      '../../drizzle/0004_iteration4_iter4.sql',
+    );
+    const iter4Sql = await fs.readFile(iter4SqlPath, 'utf8');
 
     await client.query('BEGIN');
     await client.query(SCHEMA_SQL);
     await client.query(iter2AdditiveSql);
     await client.query(iter3QuotaSql);
     await client.query(iter3OtpSql);
+    await client.query(iter4Sql);
 
     if (appPassword) {
       const escapedPassword = appPassword.replace(/'/g, "''");

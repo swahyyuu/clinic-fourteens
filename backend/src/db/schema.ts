@@ -238,6 +238,14 @@ export const auditStatusEnum = pgEnum('audit_status_enum', [
   'CONFLICT',
 ]);
 
+export const doctorCredentialTypeEnum = pgEnum('doctor_credential_type_enum', ['STR', 'SIP']);
+
+export const credentialSubmissionStatusEnum = pgEnum('credential_submission_status_enum', [
+  'PENDING_VERIFICATION',
+  'APPROVED',
+  'REJECTED',
+]);
+
 // ---------------------------------------------------------------------------
 // 2.1 Identity, Auth Security, Addresses, Wallets & UU PDP Consent
 // ---------------------------------------------------------------------------
@@ -662,6 +670,9 @@ export const ePrescriptions = pgTable('e_prescriptions', {
   redeemedAt: timestamp('redeemed_at', { withTimezone: true }),
   redeemedBy: uuid('redeemed_by').references(() => users.id),
   voidReason: text('void_reason'),
+  signedPdfObjectKey: text('signed_pdf_object_key'),
+  signaturePlacementJson: jsonb('signature_placement_json'),
+  signedLockedAt: timestamp('signed_locked_at', { withTimezone: true }),
 });
 
 export const ePrescriptionItems = pgTable(
@@ -767,6 +778,7 @@ export const orders = pgTable(
     userId: uuid('user_id')
       .notNull()
       .references(() => users.id),
+    placedByRole: userRoleEnum('placed_by_role').notNull().default('CUSTOMER'),
     prescriptionId: uuid('prescription_id').references(() => ePrescriptions.id),
     fulfillmentMode: fulfillmentEnum('fulfillment_mode').notNull(),
     courierCode: text('courier_code'),
@@ -785,7 +797,10 @@ export const orders = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('idx_orders_user_created_status').on(t.userId, t.createdAt, t.status)],
+  (t) => [
+    index('idx_orders_user_created_status').on(t.userId, t.createdAt, t.status),
+    index('idx_orders_placed_by_role_created').on(t.placedByRole, t.createdAt),
+  ],
 );
 
 export const orderItems = pgTable(
@@ -1269,5 +1284,56 @@ export const auditLogs = pgTable(
   (t) => [
     index('idx_audit_logs_action_created').on(t.action, t.createdAt),
     index('idx_audit_logs_actor_created').on(t.actorId, t.createdAt),
+  ],
+);
+
+// ---------------------------------------------------------------------------
+// Iteration 4 (v1.0.0-rc.3 Wave rc3-1) — Additive Tables
+// ---------------------------------------------------------------------------
+export const doctorCredentialSubmissions = pgTable(
+  'doctor_credential_submissions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    doctorId: uuid('doctor_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    credentialType: doctorCredentialTypeEnum('credential_type').notNull(),
+    objectKey: text('object_key').notNull(),
+    licenseNumber: text('license_number'),
+    status: credentialSubmissionStatusEnum('status').notNull().default('PENDING_VERIFICATION'),
+    submittedAt: timestamp('submitted_at', { withTimezone: true }).notNull().defaultNow(),
+    reviewedBy: uuid('reviewed_by').references(() => users.id),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    reviewNote: text('review_note'),
+  },
+  (t) => [
+    index('idx_doctor_credential_submissions_doctor_status').on(t.doctorId, t.status),
+    index('idx_doctor_credential_submissions_status_submitted').on(t.status, t.submittedAt),
+  ],
+);
+
+export const signedClinicalDocuments = pgTable(
+  'signed_clinical_documents',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    doctorId: uuid('doctor_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    patientId: uuid('patient_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'restrict' }),
+    sessionId: uuid('session_id').references(() => consultationSessions.id, {
+      onDelete: 'set null',
+    }),
+    sourcePdfKey: text('source_pdf_key'),
+    signedPdfKey: text('signed_pdf_key').notNull(),
+    signaturePlacementJson: jsonb('signature_placement_json').notNull(),
+    title: text('title').notNull(),
+    signedLockedAt: timestamp('signed_locked_at', { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    index('idx_signed_clinical_documents_doctor_created').on(t.doctorId, t.createdAt),
+    index('idx_signed_clinical_documents_patient_created').on(t.patientId, t.createdAt),
   ],
 );

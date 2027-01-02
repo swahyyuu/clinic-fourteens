@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -246,18 +247,19 @@ export default function DoctorCalendarPage() {
             onChange={(e) => e.target.value && setStartDate(e.target.value)}
             className="rounded-pill border border-cf-border-strong bg-white px-3 py-1.5 font-mono text-xs text-cf-ink"
           />
-          <button
-            type="button"
-            data-testid="doctor-break-toggle-btn"
-            onClick={() => setBreakConfirmOpen(true)}
-            className={`rounded-pill border px-3.5 py-1.5 text-xs font-semibold ${
-              data.breakBlocked
-                ? 'border-[#F5C690] bg-cf-apricot text-cf-umber'
-                : 'border-[#86EFAC] bg-[#DCFCE7] text-[#14532D]'
-            }`}
-          >
-            11:30–13:00 Break: {data.breakBlocked ? 'Blocked' : 'Open'}
-          </button>
+          <div className="inline-flex items-center gap-2 rounded-pill border border-cf-border-strong bg-white px-3 py-1">
+            <span className="text-xs font-semibold text-cf-ink">
+              11:30–13:00 Break: {data.breakBlocked ? 'Blocked' : 'Open'}
+            </span>
+            <ToggleSwitch
+              checked={data.breakBlocked}
+              onChange={() => setBreakConfirmOpen(true)}
+              ariaLabel="Toggle 11:30 to 13:00 WIB break window"
+              testId="doctor-break-toggle-btn"
+              size="sm"
+              onToneClass="bg-[#D97706]"
+            />
+          </div>
         </div>
       </div>
 

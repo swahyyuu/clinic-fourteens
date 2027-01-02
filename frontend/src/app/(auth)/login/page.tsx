@@ -10,6 +10,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell';
+import { PasswordInput } from '@/components/ui/PasswordInput';
 import { LoadingSkeleton, ValidationErrorBanner } from '@/components/ui/UiStates';
 import { apiRequest, fetchCurrentUser, type AuthUser } from '@/lib/auth-api';
 
@@ -297,15 +298,13 @@ function LoginForm() {
                 Forgot password?
               </Link>
             </div>
-            <input
+            <PasswordInput
               id="login-password"
-              type="password"
               autoComplete="current-password"
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
-              className="mt-1.5 w-full rounded-md border border-cf-border-strong bg-white px-3.5 py-2.5 text-sm text-cf-ink focus:border-cf-navy focus:outline-none focus:ring-2 focus:ring-cf-sky"
             />
           </div>
 

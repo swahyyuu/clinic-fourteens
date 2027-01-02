@@ -4,8 +4,9 @@ import { getWibClock } from '../public-seo/helpers.js';
 export type ApiConsultationType = 'GENERAL_SPECIALIST' | 'OBAT_KERAS_PRODUCT';
 export type DbConsultationType = 'GENERAL' | 'OBAT_KERAS_DISCOUNTED';
 
-export const ACTIVE_CHAT_CAP_STATUSES = ['WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP'] as const;
-export const OPEN_CHAT_MESSAGING_STATUSES = ['WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP'] as const;
+export const ACTIVE_LIVE_CHAT_STATUSES = ['WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP'] as const;
+export const ACTIVE_CHAT_CAP_STATUSES = ACTIVE_LIVE_CHAT_STATUSES;
+export const OPEN_CHAT_MESSAGING_STATUSES = ACTIVE_LIVE_CHAT_STATUSES;
 export const CLOSEABLE_CHAT_STATUSES = [
   'WAITING_DOCTOR',
   'ACTIVE',

@@ -3,6 +3,7 @@
 import { Lock, ShieldCheck } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { CrudConfirmModal } from '@/components/ui/CrudConfirmModal';
+import { TabPillGlide } from '@/components/ui/TabPillGlide';
 import {
   ApiErrorBanner,
   EmptyState,
@@ -139,34 +140,16 @@ export default function AdminClinicalOpsPage() {
 
       {actionError ? <ValidationErrorBanner message={actionError} /> : null}
 
-      <div className="flex gap-2" role="tablist" aria-label="Clinical ops sections">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'appointments'}
-          onClick={() => setTab('appointments')}
-          className={`rounded-pill border px-4 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-            tab === 'appointments'
-              ? 'border-cf-navy bg-cf-sky text-cf-navy'
-              : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50'
-          }`}
-        >
-          Clinic Appointments ({appointments.length})
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === 'chats'}
-          onClick={() => setTab('chats')}
-          className={`rounded-pill border px-4 py-1.5 text-xs font-semibold transition-colors duration-micro ${
-            tab === 'chats'
-              ? 'border-cf-navy bg-cf-sky text-cf-navy'
-              : 'border-cf-border-strong bg-white text-cf-muted hover:bg-cf-cyan/50'
-          }`}
-        >
-          Live Chat Metadata ({chats.length})
-        </button>
-      </div>
+      <TabPillGlide
+        items={[
+          { id: 'appointments', label: 'Clinic Appointments', badge: appointments.length },
+          { id: 'chats', label: 'Live Chat Metadata', badge: chats.length },
+        ]}
+        activeId={tab}
+        onChange={setTab}
+        ariaLabel="Clinical ops sections"
+        variant="pill"
+      />
 
       <section className="rounded-lg border border-cf-border bg-cf-surface p-5 shadow-card">
         {loading ? (

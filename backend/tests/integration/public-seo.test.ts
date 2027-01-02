@@ -74,13 +74,21 @@ describe('public-seo API integration', () => {
       }
     }
 
-    // Create 5 active consultation sessions for busyDoctorId to verify 5/5 BUSY computation
+    // Bring busyDoctorId cleanly to exact 5/5 active sessions (accounting for any existing seeded active chats)
     const customerRes = await adminDb.query<{ id: string }>(
-      `SELECT id FROM users WHERE role = 'CUSTOMER' LIMIT 1`,
+      `SELECT id FROM users WHERE role = 'CUSTOMER' AND status = 'ACTIVE' ORDER BY email ASC LIMIT 1`,
     );
     const patientId = customerRes.rows[0]!.id;
+    const existingActiveRes = await adminDb.query<{ cnt: number }>(
+      `SELECT COUNT(*)::int AS cnt
+       FROM consultation_sessions
+       WHERE doctor_id = $1 AND status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')`,
+      [busyDoctorId],
+    );
+    const needed = Math.max(0, 5 - (existingActiveRes.rows[0]?.cnt ?? 0));
     const statuses = ['WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP', 'ACTIVE', 'WAITING_DOCTOR'] as const;
-    for (const status of statuses) {
+    for (let i = 0; i < needed; i++) {
+      const status = statuses[i]!;
       const res = await adminDb.query<{ id: string }>(
         `INSERT INTO consultation_sessions (patient_id, doctor_id, consultation_type, fee_idr, status)
          VALUES ($1, $2, 'GENERAL', 50000, $3::chat_status_enum) RETURNING id`,

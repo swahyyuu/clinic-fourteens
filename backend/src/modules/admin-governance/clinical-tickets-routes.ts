@@ -6,6 +6,7 @@ import {
   releasePrescriptionReservationsInTx,
   sweepSinglePrescriptionIfExpired,
 } from '../../jobs/expiry-sweeps.js';
+import { ACTIVE_LIVE_CHAT_STATUSES, MAX_ACTIVE_CHATS_PER_DOCTOR } from '../live-chat/helpers.js';
 import { getWibClock } from '../public-seo/helpers.js';
 import { verifyPickupQrPayload } from '../prescriptions-kyc/helpers.js';
 import {
@@ -655,16 +656,18 @@ export async function adminClinicalTicketsRoutes(app: FastifyInstance) {
       pool.query<{ active_chats: string }>(
         `SELECT count(*)::text AS active_chats
          FROM consultation_sessions
-         WHERE status IN ('WAITING_DOCTOR','ACTIVE','WRAP_UP')`,
+         WHERE status = ANY($1::chat_status_enum[])`,
+        [[...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
       pool.query<{ busy_docs: string }>(
         `SELECT count(*)::text AS busy_docs FROM (
            SELECT doctor_id
            FROM consultation_sessions
-           WHERE status IN ('WAITING_DOCTOR','ACTIVE','WRAP_UP')
+           WHERE status = ANY($1::chat_status_enum[])
            GROUP BY doctor_id
-           HAVING count(*) >= 5
+           HAVING count(*) >= $2
          ) t`,
+        [[...ACTIVE_LIVE_CHAT_STATUSES], MAX_ACTIVE_CHATS_PER_DOCTOR],
       ),
     ]);
 
@@ -885,7 +888,7 @@ export async function adminClinicalTicketsRoutes(app: FastifyInstance) {
                 cs.closure_reason, cs.has_e_prescription, cs.created_at,
                 (SELECT count(*) FROM consultation_sessions cs2
                  WHERE cs2.doctor_id = cs.doctor_id
-                   AND cs2.status IN ('WAITING_DOCTOR','ACTIVE','WRAP_UP'))::text AS doctor_active_load
+                   AND cs2.status = ANY($${params.length + 1}::chat_status_enum[]))::text AS doctor_active_load
          FROM consultation_sessions cs
          JOIN users du ON du.id = cs.doctor_id
          JOIN doctor_profiles dp ON dp.user_id = cs.doctor_id
@@ -894,7 +897,7 @@ export async function adminClinicalTicketsRoutes(app: FastifyInstance) {
          ${whereSql}
          ORDER BY cs.created_at DESC
          LIMIT $${params.length - 1} OFFSET $${params.length}`,
-        params,
+        [...params, [...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
     ]);
 

@@ -18,6 +18,7 @@ import {
   loadSessionContext,
 } from '../auth-identity/helpers.js';
 import { createMediaStorageAdapter } from '../../adapters/media-storage.adapter.js';
+import { ACTIVE_LIVE_CHAT_STATUSES } from '../live-chat/helpers.js';
 import {
   buildDoctorPricing,
   loadDiscountMaps,
@@ -227,7 +228,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
            dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            dp.updated_at,
            COUNT(cs.id) FILTER (
-             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+             WHERE cs.status = ANY($1::chat_status_enum[])
            )::int AS active_chat_count
          FROM doctor_profiles dp
          JOIN users u ON u.id = dp.user_id
@@ -241,6 +242,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
                   dp.updated_at
          ORDER BY dp.str_number ASC
          LIMIT 4`,
+        [[...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
       pool.query<{
         id: string;
@@ -692,6 +694,9 @@ export async function publicSeoRoutes(app: FastifyInstance) {
       conditions.push(`(u.full_name ILIKE $${values.length} OR ds.name ILIKE $${values.length})`);
     }
 
+    const activeStatusParamIndex = values.length + 1;
+    const doctorQueryValues = [...values, [...ACTIVE_LIVE_CHAT_STATUSES]];
+
     const [docsRes, specsRes, authCtx] = await Promise.all([
       pool.query<DoctorDbRow>(
         `SELECT
@@ -703,7 +708,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
            dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            dp.updated_at,
            COUNT(cs.id) FILTER (
-             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+             WHERE cs.status = ANY($${activeStatusParamIndex}::chat_status_enum[])
            )::int AS active_chat_count
          FROM doctor_profiles dp
          JOIN users u ON u.id = dp.user_id
@@ -716,7 +721,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
                   dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
                   dp.updated_at
          ORDER BY dp.str_number ASC`,
-        values,
+        doctorQueryValues,
       ),
       pool.query<{ slug: string; name: string }>(
         `SELECT slug, name FROM doctor_specializations WHERE is_active = true ORDER BY name ASC`,
@@ -828,7 +833,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
            dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
            dp.updated_at,
            COUNT(cs.id) FILTER (
-             WHERE cs.status IN ('WAITING_DOCTOR', 'ACTIVE', 'WRAP_UP')
+             WHERE cs.status = ANY($2::chat_status_enum[])
            )::int AS active_chat_count
          FROM doctor_profiles dp
          JOIN users u ON u.id = dp.user_id
@@ -841,7 +846,7 @@ export async function publicSeoRoutes(app: FastifyInstance) {
                   dp.sip_expiry_date, dp.availability_status, dp.show_online_indicator, dp.break_blocked,
                   dp.updated_at
          LIMIT 1`,
-        [parsedId.data],
+        [parsedId.data, [...ACTIVE_LIVE_CHAT_STATUSES]],
       ),
       pool.query<{
         id: string;
