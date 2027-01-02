@@ -29,32 +29,45 @@ export function DoctorAvatar3D({
 }: {
   name: string;
   specialtySlug?: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'sm' | 'md' | 'lg' | 'xl';
 }) {
   const palette = PALETTES[hashIndex(`${specialtySlug ?? ''}:${name}`)] ?? PALETTES[0];
   const dims =
-    size === 'lg'
-      ? 'h-20 w-20 rounded-2xl'
-      : size === 'sm'
-        ? 'h-12 w-12 rounded-xl'
-        : 'h-14 w-14 rounded-2xl';
-  const textSize = size === 'lg' ? 'text-xl' : size === 'sm' ? 'text-sm' : 'text-base';
+    size === 'xl'
+      ? 'h-24 w-24 rounded-3xl sm:h-28 sm:w-28'
+      : size === 'lg'
+        ? 'h-20 w-20 rounded-2xl'
+        : size === 'sm'
+          ? 'h-12 w-12 rounded-xl'
+          : 'h-14 w-14 rounded-2xl';
+  const innerRadius = size === 'xl' ? 'rounded-2xl' : 'rounded-xl';
+  const textSize =
+    size === 'xl'
+      ? 'text-2xl sm:text-3xl'
+      : size === 'lg'
+        ? 'text-xl'
+        : size === 'sm'
+          ? 'text-sm'
+          : 'text-base';
+  const badgeDims = size === 'xl' ? 'h-7 w-7' : 'h-5 w-5';
+  const iconDims = size === 'xl' ? 'h-4 w-4' : 'h-3 w-3';
 
   return (
     <div
       aria-hidden="true"
       data-testid="doctor-avatar-3d"
+      data-avatar-size={size}
       className={`relative inline-flex ${dims} shrink-0 items-center justify-center bg-gradient-to-br ${palette.shell} p-1 shadow-[0_8px_18px_rgba(15,41,66,0.12),inset_0_2px_4px_rgba(255,255,255,0.85),inset_0_-3px_6px_rgba(15,41,66,0.12)] ring-1 ring-white/80`}
     >
       <div
-        className={`flex h-full w-full items-center justify-center rounded-xl ${palette.badge} font-display ${textSize} font-bold tracking-tight shadow-[inset_0_2px_3px_rgba(255,255,255,0.22),0_2px_6px_rgba(15,41,66,0.2)]`}
+        className={`flex h-full w-full items-center justify-center ${innerRadius} ${palette.badge} font-display ${textSize} font-bold tracking-tight shadow-[inset_0_2px_3px_rgba(255,255,255,0.22),0_2px_6px_rgba(15,41,66,0.2)]`}
       >
         {getInitials(name)}
       </div>
       <span
-        className={`absolute -bottom-1 -right-1 inline-flex h-5 w-5 items-center justify-center rounded-full border border-white ${palette.accent} shadow-sm`}
+        className={`absolute -bottom-1 -right-1 inline-flex ${badgeDims} items-center justify-center rounded-full border border-white ${palette.accent} shadow-sm`}
       >
-        <Stethoscope className="h-3 w-3" />
+        <Stethoscope className={iconDims} />
       </span>
     </div>
   );

@@ -285,8 +285,8 @@ describe('Wave rc1-4 Specific Drug Page Components', () => {
     render(React.createElement(ProductFlowsSection));
 
     expect(container.textContent).toContain('Buy a drug');
-    expect(container.textContent).toContain('GoSend');
-    expect(container.textContent).toContain('GrabExpress');
+    expect(container.querySelector('img[alt="GoSend"]')).not.toBeNull();
+    expect(container.querySelector('img[alt="GrabExpress"]')).not.toBeNull();
     expect(container.textContent).toContain('Home');
     const imgs = Array.from(container.querySelectorAll('img')).map((img) => img.getAttribute('src') ?? '');
     expect(imgs.some((s) => s.includes('brand-logo/gosend.webp'))).toBe(true);
